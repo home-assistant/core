@@ -14,16 +14,19 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.solaredge_modbus.const import SCAN_INTERVAL
+from homeassistant.components.solaredge_modbus.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import (
     BATTERY_RATED_ENERGY,
+    METER_SERIAL_NUMBER,
+    SERIAL_NUMBER,
     STORAGE_CAPACITY_BASE,
     add_second_meter,
     add_storage_capacity,
+    set_meter_option,
 )
 
 LIFETIME_ENERGY_ENTITY = "sensor.solaredge_se10000h_energy"
@@ -180,6 +183,136 @@ async def test_two_meters_are_told_apart(
 
     assert hass.states.get("sensor.meter_2_power").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.meter_1_power").state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_meters_sharing_a_serial_number(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """Two meters that report one serial number are still two meters.
+
+    An inverter with a built-in production meter and an import/export meter
+    reports both under the same serial number. The first keeps the identity it
+    always had, so its history carries on; the second is told apart by its slot.
+    """
+    add_second_meter(mock_modbus_unit, METER_SERIAL_NUMBER)
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    first = entity_registry.async_get("sensor.meter_1_power")
+    second = entity_registry.async_get("sensor.meter_2_power")
+    assert first is not None
+    assert second is not None
+    assert first.unique_id == f"{SERIAL_NUMBER}_meter_{METER_SERIAL_NUMBER}_ac_power"
+    assert second.unique_id == (
+        f"{SERIAL_NUMBER}_meter_{METER_SERIAL_NUMBER}_slot_2_ac_power"
+    )
+    assert first.device_id != second.device_id
+    assert hass.states.get("sensor.meter_2_power") is not None
+
+    second_device = device_registry.async_get(second.device_id)
+    assert second_device is not None
+    assert second_device.serial_number == METER_SERIAL_NUMBER
+
+
+@pytest.mark.parametrize(
+    ("first_option", "second_option", "first_name", "second_name"),
+    [
+        ("Production", "Export+Import", "Production meter", "Import/export meter"),
+        ("Consumption", "Export+Import", "Consumption meter", "Import/export meter"),
+        # SolarEdge spells these with and without spaces, and in either case.
+        ("consumption", "Export + Import", "Consumption meter", "Import/export meter"),
+        ("Production", "Import + Export", "Production meter", "Import/export meter"),
+        # A place not known here is named as the inverter reports it.
+        (
+            "Site Production",
+            "Export+Import",
+            "Site Production meter",
+            "Import/export meter",
+        ),
+        # Nothing to go by keeps the slot.
+        ("", "", "Meter 1", "Meter 2"),
+        # Two meters in the same place would share a name, so neither takes it.
+        ("Production", "Production", "Meter 1", "Meter 2"),
+        ("Export+Import", "Export + Import", "Meter 1", "Meter 2"),
+        ("Export+Import", "Import+Export", "Meter 1", "Meter 2"),
+    ],
+)
+async def test_meters_are_named_for_where_they_are_installed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+    first_option: str,
+    second_option: str,
+    first_name: str,
+    second_name: str,
+) -> None:
+    """A meter's name says what it measures, when the inverter says so."""
+    add_second_meter(mock_modbus_unit, "7E5B22D3")
+    set_meter_option(mock_modbus_unit, 1, first_option)
+    set_meter_option(mock_modbus_unit, 2, second_option)
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    names = {
+        device.serial_number: device.name
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    assert names[METER_SERIAL_NUMBER] == first_name
+    assert names["7E5B22D3"] == second_name
+
+
+async def test_meters_keep_the_name_they_had(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """A meter named for its slot before meters were named for their place keeps it.
+
+    Renaming it would rename every one of its entities on an update. A meter
+    seen for the first time is named for where it is installed.
+    """
+    add_second_meter(mock_modbus_unit, "7E5B22D3")
+    set_meter_option(mock_modbus_unit, 1, "Production")
+    set_meter_option(mock_modbus_unit, 2, "Export+Import")
+    mock_config_entry.add_to_hass(hass)
+    identifiers = {(DOMAIN, f"{SERIAL_NUMBER}_meter_{METER_SERIAL_NUMBER}")}
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers=identifiers,
+        name="Meter 1",
+    )
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    names = {
+        device.serial_number: device.name
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    assert names[METER_SERIAL_NUMBER] == "Meter 1"
+    assert names["7E5B22D3"] == "Import/export meter"
+
+    # And so it stays when the integration loads again.
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    names = {
+        device.serial_number: device.name
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    assert names[METER_SERIAL_NUMBER] == "Meter 1"
+    assert names["7E5B22D3"] == "Import/export meter"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

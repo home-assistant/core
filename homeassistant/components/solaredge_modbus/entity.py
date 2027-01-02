@@ -6,6 +6,7 @@ identities derive from the inverter's serial number, which the config flow
 stores as the config entry unique ID.
 """
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, override
 
 from solaredged import (
@@ -68,7 +69,9 @@ def _control_subsystem(component: ControlComponent) -> str:
     return SUBSYSTEM_SITE_CONTROL
 
 
-def attachment_identity(component: Battery | Meter, index: int) -> str:
+def attachment_identity(
+    components: Sequence[Battery] | Sequence[Meter], index: int
+) -> str:
     """Return what tells an attached device apart from the next in its place.
 
     One that reports a serial number is known by it, so replacing it is a
@@ -76,8 +79,60 @@ def attachment_identity(component: Battery | Meter, index: int) -> str:
     every meter or battery reports one, and then the slot it is wired to is all
     there is. That fallback says so, since a bare number could be a serial
     itself.
+
+    A serial number is not always unique, either: an inverter with a built-in
+    production meter and an import/export meter reports both under one. The
+    first in slot order keeps the serial number alone, which is the identity it
+    had before this was told apart, and any later one adds its slot.
     """
-    return component.serial_number or f"slot_{index}"
+    serial_number = components[index - 1].serial_number
+    if not serial_number:
+        return f"slot_{index}"
+    if any(
+        earlier.serial_number == serial_number for earlier in components[: index - 1]
+    ):
+        return f"{serial_number}_slot_{index}"
+    return serial_number
+
+
+# What a meter reports as its option is where the installer said it measures,
+# which names it better than the slot it is wired to. SolarEdge writes these with
+# and without spaces, and in either case, so they are matched without either.
+_METER_NAME_KEYS = {
+    "consumption": "consumption_meter",
+    "export+import": "export_import_meter",
+    "import+export": "export_import_meter",
+    "production": "production_meter",
+}
+
+
+def _meter_location(meter: Meter) -> str:
+    """Return where a meter is installed, as compared with the others.
+
+    Two spellings of one place, like "Export+Import" and "Import+Export",
+    are the same place, and would give two meters the same name.
+    """
+    location = "".join((meter.option or "").split()).casefold()
+    return _METER_NAME_KEYS.get(location, location)
+
+
+def meter_name(meters: Sequence[Meter], index: int) -> tuple[str, dict[str, str]]:
+    """Return the translation key and placeholders for a meter's name.
+
+    A meter is named for where it is installed when the inverter says so: by a
+    translated name where the place is known here, and as the inverter reports
+    it otherwise. Two in the same place would get the same name, and nothing
+    would tell them apart, so they keep their slot, as does a meter that says
+    nothing.
+    """
+    meter = meters[index - 1]
+    location = _meter_location(meter)
+    placeholders = {"index": str(index), "location": (meter.option or "").strip()}
+    if not location or sum(_meter_location(m) == location for m in meters) > 1:
+        return "meter", placeholders
+    if location in _METER_NAME_KEYS.values():
+        return location, placeholders
+    return "installed_meter", placeholders
 
 
 def inverter_device_info(solaredge: SolarEdge, serial_number: str) -> DeviceInfo:
@@ -155,8 +210,9 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
         index: int,
     ) -> None:
         """Initialize a SolarEdge Modbus meter entity."""
-        meter = entry.runtime_data.solaredge.meters[index - 1]
-        identity = attachment_identity(meter, index)
+        meters = entry.runtime_data.solaredge.meters
+        meter = meters[index - 1]
+        identity = attachment_identity(meters, index)
         super().__init__(
             entry=entry,
             subsystem=f"meters[{index - 1}]",
@@ -171,10 +227,15 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
             # What a meter reports is a part number, like "SE-MTR-3Y-400V-A",
             # and there is no shorter name it is sold under to put beside it.
             model_id=meter.model or None,
-            name=f"Meter {index}",
             serial_number=meter.serial_number or None,
             via_device_id=entry.runtime_data.inverter_device_id,
         )
+        if index in entry.runtime_data.slot_named_meters:
+            self._attr_device_info.name = f"Meter {index}"
+        else:
+            name_key, name_placeholders = meter_name(meters, index)
+            self._attr_device_info.translation_key = name_key
+            self._attr_device_info.translation_placeholders = name_placeholders
 
 
 class SolarEdgeModbusBatteryEntity(SolarEdgeModbusEntity):
@@ -188,8 +249,9 @@ class SolarEdgeModbusBatteryEntity(SolarEdgeModbusEntity):
         index: int,
     ) -> None:
         """Initialize a SolarEdge Modbus battery entity."""
-        battery = entry.runtime_data.solaredge.batteries[index - 1]
-        identity = attachment_identity(battery, index)
+        batteries = entry.runtime_data.solaredge.batteries
+        battery = batteries[index - 1]
+        identity = attachment_identity(batteries, index)
         super().__init__(
             entry=entry,
             subsystem=f"batteries[{index - 1}]",
