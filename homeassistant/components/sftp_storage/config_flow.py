@@ -1,5 +1,6 @@
 """Config flow to configure the SFTP Storage integration."""
 
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 import shutil
@@ -24,7 +25,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.util.ulid import ulid
 
-from . import SFTPConfigEntryData
+from . import SFTPConfigEntry, SFTPConfigEntryData
 from .client import get_client_options
 from .const import (
     CONF_BACKUP_LOCATION,
@@ -54,6 +55,17 @@ DATA_SCHEMA = probatio.Schema(
 RECONFIGURE_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_USERNAME): str,
+        probatio.Optional(probatio.Secret(CONF_PASSWORD)): TextSelector(
+            config=TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+        probatio.Optional(CONF_PRIVATE_KEY_FILE): FileSelector(
+            FileSelectorConfig(accept="*")
+        ),
+    }
+)
+
+REAUTH_SCHEMA = probatio.Schema(
+    {
         probatio.Optional(probatio.Secret(CONF_PASSWORD)): TextSelector(
             config=TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
@@ -252,6 +264,55 @@ class SFTPFlowHandler(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def _async_save_login(
+        self, entry: SFTPConfigEntry, *, title: str, data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Save the login, and remove a private key file it no longer uses."""
+        old_key_file = entry.data.get(CONF_PRIVATE_KEY_FILE)
+        if old_key_file and old_key_file != data.get(CONF_PRIVATE_KEY_FILE):
+            await self.hass.async_add_executor_job(_remove_key_file, old_key_file)
+        return self.async_update_reload_and_abort(entry, title=title, data=data)
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Ask for a new login when the server no longer accepts the current one."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the password or private key."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {
+            "username": entry.data[CONF_USERNAME],
+            "host": entry.data[CONF_HOST],
+        }
+
+        if user_input is not None:
+            new_data, errors = await self._async_validate_input(
+                {
+                    CONF_HOST: entry.data[CONF_HOST],
+                    CONF_PORT: entry.data[CONF_PORT],
+                    CONF_USERNAME: entry.data[CONF_USERNAME],
+                    CONF_BACKUP_LOCATION: entry.data[CONF_BACKUP_LOCATION],
+                    **user_input,
+                },
+                placeholders,
+            )
+            if not errors:
+                return await self._async_save_login(
+                    entry, title=entry.title, data=new_data
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=REAUTH_SCHEMA,
+            description_placeholders=placeholders,
+            errors=errors,
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -283,12 +344,7 @@ class SFTPFlowHandler(ConfigFlow, domain=DOMAIN):
                 new_data, placeholders, save_key_file=not keep_credentials
             )
             if not errors:
-                old_key_file = entry.data.get(CONF_PRIVATE_KEY_FILE)
-                if old_key_file and old_key_file != new_data.get(CONF_PRIVATE_KEY_FILE):
-                    await self.hass.async_add_executor_job(
-                        _remove_key_file, old_key_file
-                    )
-                return self.async_update_reload_and_abort(
+                return await self._async_save_login(
                     entry,
                     title=f"{new_data[CONF_USERNAME]}@{new_data[CONF_HOST]}",
                     data=new_data,

@@ -3,9 +3,15 @@
 from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 from unittest.mock import patch
 
-from asyncssh import KeyImportError, generate_private_key
+from asyncssh import (
+    KeyImportError,
+    SSHClientConnectionOptions,
+    generate_private_key,
+    read_private_key,
+)
 from asyncssh.misc import PermissionDenied
 from asyncssh.sftp import SFTPNoSuchFile, SFTPPermissionDenied
 import pytest
@@ -26,6 +32,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.storage import STORAGE_DIR
 
+from .asyncssh_mock import async_context_manager
 from .conftest import USER_INPUT, SSHClientConnectionMock
 
 type ComponentSetup = Callable[[], Awaitable[None]]
@@ -339,3 +346,129 @@ async def test_reconfigure_error_keeps_current_key(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {**old_data, CONF_USERNAME: "new_user"}
+
+
+def mock_connect(
+    connection: SSHClientConnectionMock,
+    *,
+    password: str | None = None,
+    public_key: bytes | None = None,
+) -> Callable[..., Any]:
+    """Mock a server that only accepts the given password or key."""
+
+    @async_context_manager
+    async def connect(
+        *args: Any, options: SSHClientConnectionOptions, **kwargs: Any
+    ) -> SSHClientConnectionMock:
+        keys = [key.public_data for key in options.client_keys or ()]
+        if options.password != password or keys != ([public_key] if public_key else []):
+            raise PermissionDenied("Denied")
+        return connection
+
+    return connect
+
+
+async def test_reauth_new_password(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ssh_connection: SSHClientConnectionMock,
+) -> None:
+    """Test that a new password replaces the password and private key."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(config_entry, title="My NAS")
+    old_data = dict(config_entry.data)
+    old_key_file = Path(old_data.pop(CONF_PRIVATE_KEY_FILE))
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    with patch(
+        "homeassistant.components.sftp_storage.config_flow.connect",
+        mock_connect(mock_ssh_connection, password="new_password"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "new_password"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.title == "My NAS"
+    assert config_entry.data == {**old_data, CONF_PASSWORD: "new_password"}
+    assert not old_key_file.exists()
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reauth_new_private_key(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ssh_connection: SSHClientConnectionMock,
+    mock_process_uploaded_file: str,
+) -> None:
+    """Test that a new private key replaces the password and old key file."""
+    config_entry.add_to_hass(hass)
+    old_key_file = Path(config_entry.data[CONF_PRIVATE_KEY_FILE])
+
+    new_key = read_private_key(mock_process_uploaded_file)
+
+    result = await config_entry.start_reauth_flow(hass)
+    with patch(
+        "homeassistant.components.sftp_storage.config_flow.connect",
+        mock_connect(mock_ssh_connection, public_key=new_key.public_data),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PRIVATE_KEY_FILE: USER_INPUT[CONF_PRIVATE_KEY_FILE]},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert CONF_PASSWORD not in config_entry.data
+    assert config_entry.data[CONF_PRIVATE_KEY_FILE] == mock_process_uploaded_file
+    assert not old_key_file.exists()
+
+
+@pytest.mark.parametrize(
+    ("user_input", "connect_error", "error_base"),
+    [
+        ({}, None, "key_or_password_needed"),
+        ({CONF_PASSWORD: "wrong_password"}, None, "permission_denied"),
+        ({CONF_PASSWORD: "new_password"}, OSError("No route to host"), "os_error"),
+    ],
+    ids=["nothing_entered", "wrong_password", "server_offline"],
+)
+async def test_reauth_errors(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ssh_connection: SSHClientConnectionMock,
+    user_input: dict[str, str],
+    connect_error: Exception | None,
+    error_base: str,
+) -> None:
+    """Test that a failed login keeps the entry, and that trying again works."""
+    config_entry.add_to_hass(hass)
+    old_data = dict(config_entry.data)
+    connect = mock_connect(mock_ssh_connection, password="new_password")
+
+    result = await config_entry.start_reauth_flow(hass)
+    with patch(
+        "homeassistant.components.sftp_storage.config_flow.connect",
+        side_effect=connect_error or connect,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": error_base}
+    assert config_entry.data == old_data
+    assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
+
+    with patch("homeassistant.components.sftp_storage.config_flow.connect", connect):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "new_password"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert config_entry.data[CONF_PASSWORD] == "new_password"

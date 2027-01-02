@@ -14,6 +14,18 @@
       "unknown": "Unexpected exception ({exception}) occurred during config flow. {error_message}"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "private_key_file": "[%key:component::sftp_storage::config::step::user::data::private_key_file%]"
+        },
+        "data_description": {
+          "password": "New password. Provide this or a new private key file.",
+          "private_key_file": "New private key file. Provide this or a new password."
+        },
+        "description": "{host} no longer accepts the login for {username}. Enter a new password or upload a new private key file. It replaces both the old password and the old private key.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "reconfigure": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]",

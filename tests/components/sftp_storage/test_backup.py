@@ -9,7 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import ClientPayloadError
-from asyncssh.misc import ConnectionLost
+from asyncssh.misc import ConnectionLost, PermissionDenied
 from asyncssh.sftp import SFTPError, SFTPNoSuchFile, SFTPPermissionDenied
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -35,6 +35,8 @@ from homeassistant.components.sftp_storage.const import (
     DATA_BACKUP_AGENT_LISTENERS,
     DOMAIN,
 )
+from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -171,6 +173,50 @@ async def test_agents_list_backups_fail(
     assert response["result"]["agent_errors"] == {
         f"{DOMAIN}.{TEST_AGENT_ID}": "Failed to list backups"
     }
+
+
+@pytest.mark.parametrize(
+    ("connect_error", "expected_error", "expected_flows"),
+    [
+        (
+            PermissionDenied("Permission denied"),
+            "Authentication failed for username@127.0.0.1."
+            " Check the password or private key",
+            [("reauth_confirm", SOURCE_REAUTH, TEST_AGENT_ID)],
+        ),
+        (
+            ConnectionLost("Connection lost"),
+            "Cannot connect to the SSH server 127.0.0.1",
+            [],
+        ),
+    ],
+    ids=["login_rejected", "connection_lost"],
+)
+async def test_agents_rejected_login_starts_reauth(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    connect_error: Exception,
+    expected_error: str,
+    expected_flows: list[tuple[str, str, str]],
+) -> None:
+    """Test that only a rejected login asks for a new one, and only once."""
+    client = await hass_ws_client(hass)
+    with patch(
+        "homeassistant.components.sftp_storage.client.connect",
+        side_effect=connect_error,
+    ):
+        for _ in range(2):
+            await client.send_json_auto_id({"type": "backup/info"})
+            response = await client.receive_json()
+            assert response["result"]["agent_errors"] == {
+                f"{DOMAIN}.{TEST_AGENT_ID}": expected_error
+            }
+    await hass.async_block_till_done()
+
+    assert [
+        (flow["step_id"], flow["context"]["source"], flow["context"]["entry_id"])
+        for flow in hass.config_entries.flow.async_progress()
+    ] == expected_flows
 
 
 async def test_agents_list_backups_closes_connection_on_open_error(
@@ -1082,6 +1128,85 @@ async def test_agents_download_closes_connection_on_open_error(
 
     assert not downloaded_files
     assert [conn.close.call_count for conn in ssh_connections] == [1, 1, 1]
+
+
+@pytest.mark.usefixtures("downloaded_files")
+async def test_agents_download_rejected_login_starts_reauth(
+    hass: HomeAssistant,
+) -> None:
+    """Test a login that is rejected when the download opens its own connection."""
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    stream = await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+    assert not hass.config_entries.flow.async_progress()
+
+    with (
+        patch(
+            "homeassistant.components.sftp_storage.client.connect",
+            side_effect=PermissionDenied("Permission denied"),
+        ),
+        pytest.raises(BackupAgentError, match="Authentication failed for username"),
+    ):
+        await anext(stream)
+    await stream.aclose()
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "reauth_confirm"
+    assert flows[0]["context"]["entry_id"] == TEST_AGENT_ID
+
+
+@pytest.mark.usefixtures("downloaded_files")
+async def test_agents_old_login_rejected_after_new_login(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test no login is asked for if the rejected one was replaced meanwhile."""
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    stream = await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+
+    connect = sftp_client.connect.side_effect
+
+    @async_context_manager
+    async def reject_after_new_login(*args: Any, **kwargs: Any) -> None:
+        sftp_client.connect.side_effect = connect
+        hass.config_entries.async_update_entry(
+            config_entry, data=config_entry.data | {CONF_PASSWORD: "new_password"}
+        )
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        raise PermissionDenied("Permission denied")
+
+    sftp_client.connect.side_effect = reject_after_new_login
+    with pytest.raises(BackupAgentError, match="Authentication failed for username"):
+        await anext(stream)
+    await stream.aclose()
+    await hass.async_block_till_done()
+
+    assert config_entry.runtime_data.password == "new_password"
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.usefixtures("downloaded_files")
+async def test_agents_login_rejected_after_unload(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test no login is asked for if the entry was unloaded meanwhile."""
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    stream = await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+
+    @async_context_manager
+    async def reject_after_unload(*args: Any, **kwargs: Any) -> None:
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        raise PermissionDenied("Permission denied")
+
+    sftp_client.connect.side_effect = reject_after_unload
+    with pytest.raises(BackupAgentError, match="Authentication failed for username"):
+        await anext(stream)
+    await stream.aclose()
+    await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress()
 
 
 async def test_agents_download_closed_while_connecting(

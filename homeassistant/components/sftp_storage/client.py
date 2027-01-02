@@ -35,6 +35,10 @@ if TYPE_CHECKING:
 CLEANUP_TIMEOUT = 60
 
 
+class SFTPAuthenticationError(BackupAgentError):
+    """Error raised when the SSH server does not accept the login."""
+
+
 class SFTPConnectionError(BackupAgentError):
     """Error raised when the SSH connection could not be established."""
 
@@ -389,7 +393,10 @@ class BackupAgentClient:
                 ),
             )
         except PermissionDenied as e:
-            raise BackupAgentError(
+            # The entry may have been reloaded or unloaded while waiting for the server
+            if self._data is getattr(self.cfg, "runtime_data", None):
+                self.cfg.async_start_reauth(self.hass)
+            raise SFTPAuthenticationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_auth",
                 translation_placeholders={

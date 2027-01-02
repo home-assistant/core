@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sftp_storage import SFTPConfigEntryData
 from homeassistant.components.sftp_storage.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.util.ulid import ulid
@@ -142,7 +142,7 @@ async def test_setup_invalid_credentials(
     setup_integration: ComponentSetup,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test that rejected credentials are not retried."""
+    """Test that rejected credentials are not retried, but start a reauth flow."""
     with patch(
         "homeassistant.components.sftp_storage.client.connect",
         side_effect=PermissionDenied("Permission denied"),
@@ -156,6 +156,11 @@ async def test_setup_invalid_credentials(
         "Authentication failed for username@127.0.0.1."
         " Check the password or private key" in caplog.text
     )
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "reauth_confirm"
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == entries[0].entry_id
 
 
 async def test_async_remove_entry(
