@@ -6,7 +6,7 @@
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/gpsd",
-  "iot_class": "local_polling",
-  "loggers": ["gps3"],
-  "requirements": ["gps3==0.33.3"]
+  "iot_class": "local_push",
+  "loggers": ["gps.aiogps"],
+  "requirements": ["gpsd==3.27.5.0.480"]
 }

@@ -2,10 +2,8 @@
 
 from unittest.mock import AsyncMock, patch
 
-from gps3.agps3threaded import GPSD_PORT as DEFAULT_PORT
-
 from homeassistant import config_entries
-from homeassistant.components.gpsd.const import DOMAIN
+from homeassistant.components.gpsd.const import DEFAULT_PORT, DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType

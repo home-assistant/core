@@ -1,3 +1,13 @@
 """Constants for the GPSD integration."""
 
 DOMAIN = "gpsd"
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 2947
+
+RECONNECT_MIN_DELAY = 5
+RECONNECT_MAX_DELAY = 60
+RX_TIMEOUT = 30
+
+SIGNAL_UPDATE = f"{DOMAIN}_update"
+SIGNAL_CONNECTION_STATE = f"{DOMAIN}_connection_state"

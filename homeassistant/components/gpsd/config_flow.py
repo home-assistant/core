@@ -3,13 +3,12 @@
 import socket
 from typing import Any, override
 
-from gps3.agps3threaded import GPSD_PORT as DEFAULT_PORT, HOST as DEFAULT_HOST
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 
-from .const import DOMAIN
+from .const import DEFAULT_HOST, DEFAULT_PORT, DOMAIN
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
