@@ -36,9 +36,11 @@ from .coordinator import (
     EngieBePeaksCoordinator,
     EngieBePricesCoordinator,
     EngieBeRelationsCoordinator,
+    EngieBeSolarSurplusCoordinator,
     EngieBeTouCoordinator,
     invalid_auth_error,
     mask_identifier,
+    normalized_energy_type,
 )
 
 _PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
@@ -66,6 +68,7 @@ class EngieBeHouseholdCoordinators:
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
     happy_hours: EngieBeHappyHoursCoordinator
+    solar_surplus: EngieBeSolarSurplusCoordinator
     is_dynamic: bool | None
     ban_device_id: str
     canonical_eans: dict[str, set[str]] | None = None
@@ -78,7 +81,13 @@ class EngieBeHouseholdCoordinators:
         """Return the coordinators the household runs."""
         return tuple(
             coordinator
-            for coordinator in (self.prices, self.peaks, self.happy_hours, self.tou)
+            for coordinator in (
+                self.prices,
+                self.peaks,
+                self.happy_hours,
+                self.solar_surplus,
+                self.tou,
+            )
             if coordinator is not None
         )
 
@@ -144,6 +153,18 @@ class EngieBeHouseholdCoordinators:
         """Update the service point state from a fresh fetch."""
         self.canonical_eans = fetched.canonical_eans
         self.ean_divisions = fetched.divisions
+        self.solar_surplus.eans = tuple(
+            sorted(
+                ean
+                for bare, forms in fetched.canonical_eans.items()
+                if normalized_energy_type(
+                    fetched.divisions.get(bare)
+                    or self.prices.ean_energy_types.get(bare)
+                )
+                == "ELECTRICITY"
+                for ean in forms
+            )
+        )
 
     def ean_device_info(self, canonical_ean: str) -> dr.ChildDeviceInfo:
         """Return the child device info for a canonical EAN."""
@@ -450,6 +471,7 @@ async def _async_create_households(
             prices=prices,
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
             happy_hours=EngieBeHappyHoursCoordinator(hass, entry, client, ban),
+            solar_surplus=EngieBeSolarSurplusCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
             ban_device_id=ban_device.id,
             tou=_new_tou_coordinator(hass, entry, client, ban, is_dynamic),
@@ -460,6 +482,7 @@ async def _async_create_households(
             coordinator.async_refresh()
             for household in households.values()
             for coordinator in household.coordinators
+            if coordinator is not household.solar_surplus
         )
     )
     reconcile_results = await asyncio.gather(
@@ -474,6 +497,9 @@ async def _async_create_households(
             entry.async_start_reauth(hass)
         elif isinstance(result, BaseException):
             raise result
+    await asyncio.gather(
+        *(household.solar_surplus.async_refresh() for household in households.values())
+    )
     return households
 
 
@@ -669,6 +695,10 @@ async def _async_sync_households(
         if removed_bans := runtime_data.households.keys() - agreements.keys():
             await _async_remove_households(runtime_data, removed_bans)
         _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
+        previous_solar_eans = {
+            ban: household.solar_surplus.eans
+            for ban, household in runtime_data.households.items()
+        }
         results = await asyncio.gather(
             *(
                 _async_reconcile_ean_devices(
@@ -692,6 +722,13 @@ async def _async_sync_households(
             runtime_data.async_notify_ean_device_removed(ean)
         for ean in all_created:
             runtime_data.async_notify_ean_device_changed(ean)
+        await asyncio.gather(
+            *(
+                household.solar_surplus.async_refresh()
+                for ban, household in runtime_data.households.items()
+                if household.solar_surplus.eans != previous_solar_eans[ban]
+            )
+        )
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()

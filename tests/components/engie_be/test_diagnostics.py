@@ -7,8 +7,10 @@ from aioengiebelgium import (
     EngieBeCommunicationError,
     EpexGranularity,
     EpexPayload,
+    FeatureFlag,
     MonthlyPeaks,
     TouSchedule,
+    bare_ean,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -22,12 +24,14 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .conftest import (
+    OFFTAKE_INJECTION_EAN,
     build_bi_horaire_tou_schedule,
     build_epex_payload,
     build_happy_hour_event,
     build_happy_hours_flag,
     build_monthly_peaks,
     build_peak,
+    build_solar_forecasts,
     build_tou_schedules,
     setup_dynamic_entry,
     setup_entry,
@@ -100,6 +104,29 @@ async def test_diagnostics_happy_hours(
     assert [
         household["happy_hours"] for household in diagnostics["households"].values()
     ] == snapshot
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_solar_surplus(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the diagnostics of a household with solar surplus forecasts."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = FeatureFlag(value=True)
+    client.async_get_solar_surplus_forecasts.return_value = build_solar_forecasts()
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    (household,) = diagnostics["households"].values()
+    assert household["solar_surplus"] == snapshot
+    assert bare_ean(OFFTAKE_INJECTION_EAN) not in str(diagnostics)
 
 
 @pytest.mark.usefixtures("frozen_afternoon")

@@ -282,6 +282,27 @@
           "total_hours": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::total_hours%]"
         }
       },
+      "solar_surplus_current_hour": {
+        "name": "Solar Surplus current hour"
+      },
+      "solar_surplus_forecast": {
+        "name": "Solar Surplus forecast",
+        "state": {
+          "high_surplus": "High surplus",
+          "low_surplus": "Low surplus",
+          "minimal_surplus": "Minimal surplus",
+          "no_surplus": "No surplus"
+        }
+      },
+      "solar_surplus_next_hour": {
+        "name": "Solar Surplus next hour"
+      },
+      "solar_surplus_today_peak": {
+        "name": "Solar Surplus peak today"
+      },
+      "solar_surplus_today_total": {
+        "name": "Solar Surplus total today"
+      },
       "supplier_injection_slot": {
         "name": "Supplier injection slot",
         "state": {

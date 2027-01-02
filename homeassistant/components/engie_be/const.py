@@ -29,6 +29,7 @@ EPEX_SCAN_INTERVAL = timedelta(hours=1)
 PEAKS_SCAN_INTERVAL = timedelta(hours=1)
 TOU_SCAN_INTERVAL = timedelta(hours=1)
 HAPPY_HOURS_SCAN_INTERVAL = timedelta(hours=1)
+SOLAR_SURPLUS_SCAN_INTERVAL = timedelta(hours=1)
 
 
 class EngieBeTouDirection(StrEnum):

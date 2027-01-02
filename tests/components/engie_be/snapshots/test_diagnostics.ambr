@@ -118,6 +118,13 @@
             }),
           }),
         }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
+        }),
         'tou': None,
         'update_interval': '1:00:00',
       }),
@@ -248,6 +255,13 @@
             }),
           }),
         }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
+        }),
         'tou': None,
         'update_interval': '1:00:00',
       }),
@@ -355,6 +369,12 @@
               }),
             }),
           }),
+        }),
+        'solar_surplus': dict({
+          'enabled': None,
+          'forecasts': None,
+          'last_update_success': False,
+          'update_interval': '1:00:00',
         }),
         'tou': dict({
           'last_update_success': True,
@@ -465,6 +485,13 @@
             }),
           }),
         }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
+        }),
         'tou': dict({
           'last_update_success': True,
           'meters': dict({
@@ -564,6 +591,13 @@
           'update_interval': '1:00:00',
         }),
         'slots': dict({
+        }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
         }),
         'tou': dict({
           'last_update_success': True,
@@ -693,6 +727,13 @@
             }),
           }),
         }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
+        }),
         'tou': dict({
           'last_update_success': False,
           'meters': None,
@@ -805,6 +846,13 @@
               }),
             }),
           }),
+        }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
         }),
         'tou': dict({
           'last_update_success': True,
@@ -946,6 +994,13 @@
               }),
             }),
           }),
+        }),
+        'solar_surplus': dict({
+          'enabled': False,
+          'forecasts': dict({
+          }),
+          'last_update_success': True,
+          'update_interval': '1:00:00',
         }),
         'tou': dict({
           'last_update_success': True,
@@ -1089,6 +1144,21 @@
       'unique_id': '**REDACTED**',
       'version': 1,
     }),
+  })
+# ---
+# name: test_diagnostics_solar_surplus
+  dict({
+    'enabled': True,
+    'forecasts': dict({
+      '**REDACTED_473550ae0ee79134': dict({
+        'day_count': 1,
+        'has_solar': True,
+        'skipped_entries': 0,
+        'slot_count': 4,
+      }),
+    }),
+    'last_update_success': True,
+    'update_interval': '1:00:00',
   })
 # ---
 # name: test_diagnostics_tou_with_network_schedule

@@ -23,6 +23,7 @@ from aioengiebelgium import (
     Peak,
     PriceSlot,
     ServicePoint,
+    SolarSurplusForecasts,
     TouGridMeterSchedule,
     bare_ean,
 )
@@ -48,6 +49,7 @@ from .const import (
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
+    SOLAR_SURPLUS_SCAN_INTERVAL,
     TOU_SCAN_INTERVAL,
     EngieBeTouDirection,
 )
@@ -63,6 +65,11 @@ _SERVICE_POINT_REFRESH_INTERVAL = timedelta(days=1)
 def mask_identifier(identifier: str) -> str:
     """Mask an account/meter identifier down to its last four characters."""
     return f"…{identifier[-4:]}"
+
+
+def normalized_energy_type(energy_type: str | None) -> str:
+    """Return the energy type in upper case, or an empty string when unknown."""
+    return (energy_type or "").upper()
 
 
 def invalid_auth_error() -> ConfigEntryAuthFailed:
@@ -618,6 +625,114 @@ class EngieBeHappyHoursCoordinator(_EngieBeBoundaryCoordinator[EngieBeHappyHours
             ),
             default=None,
         )
+
+
+@dataclass(frozen=True)
+class EngieBeSolarSurplusData:
+    """Solar surplus availability and forecasts of one business agreement."""
+
+    enabled: bool
+    forecasts: dict[str, SolarSurplusForecasts]
+
+
+class EngieBeSolarSurplusCoordinator(
+    _EngieBeBoundaryCoordinator[EngieBeSolarSurplusData]
+):
+    """Coordinator that fetches the solar surplus forecasts of one business agreement."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the solar surplus coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            config_entry,
+            client,
+            ban,
+            name="solar_surplus",
+            update_interval=SOLAR_SURPLUS_SCAN_INTERVAL,
+        )
+        self.eans: tuple[str, ...] = ()
+        self._failed_eans: set[str] = set()
+
+    def unique_id(self, ean: str, key: str) -> str:
+        """Return the unique ID of the solar surplus entity of an EAN."""
+        return f"{self.ban}_{ean}_{key}"
+
+    @callback
+    def async_remove_entities(self, platform: Platform, keys: tuple[str, ...]) -> None:
+        """Remove the solar surplus entities of this household that this entry owns."""
+        entity_registry = er.async_get(self.hass)
+        suffixes = tuple(f"_{key}" for key in keys)
+        for entity_entry in er.async_entries_for_config_entry(
+            entity_registry, self.config_entry.entry_id
+        ):
+            if (
+                entity_entry.domain == platform
+                and entity_entry.unique_id.startswith(f"{self.ban}_")
+                and entity_entry.unique_id.endswith(suffixes)
+            ):
+                entity_registry.async_remove(entity_entry.entity_id)
+
+    @override
+    async def _async_update_data(self) -> EngieBeSolarSurplusData:
+        """Fetch the feature flag and, when enabled, the forecast of each EAN."""
+        with _raise_update_errors():
+            flag = await self.client.async_get_feature_flag(
+                self.ban, FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD
+            )
+        data = EngieBeSolarSurplusData(
+            enabled=flag.value,
+            forecasts=await self._async_fetch_forecasts() if flag.value else {},
+        )
+        self._async_arm_next_boundary(data)
+        return data
+
+    async def _async_fetch_forecasts(self) -> dict[str, SolarSurplusForecasts]:
+        """Fetch the forecasts, leaving out the EANs whose request failed."""
+        eans = self.eans
+        results = await asyncio.gather(
+            *(
+                self.client.async_get_solar_surplus_forecasts(self.ban, ean)
+                for ean in eans
+            ),
+            return_exceptions=True,
+        )
+        forecasts: dict[str, SolarSurplusForecasts] = {}
+        for ean, result in zip(eans, results, strict=True):
+            if isinstance(result, EngieBeAuthenticationError):
+                raise invalid_auth_error() from result
+            if isinstance(result, EngieBeError):
+                if ean not in self._failed_eans:
+                    self._failed_eans.add(ean)
+                    LOGGER.info(
+                        "Solar surplus forecast for %s is unavailable: %s",
+                        mask_identifier(bare_ean(ean)),
+                        result,
+                    )
+                continue
+            if isinstance(result, BaseException):
+                raise result
+            if ean in self._failed_eans:
+                self._failed_eans.remove(ean)
+                LOGGER.info(
+                    "Solar surplus forecast for %s is available again",
+                    mask_identifier(bare_ean(ean)),
+                )
+            forecasts[ean] = result
+        return forecasts
+
+    @override
+    def _next_transition(self, data: EngieBeSolarSurplusData) -> datetime | None:
+        """Return the next full hour, when the hourly forecast slots change."""
+        if not data.forecasts:
+            return None
+        this_hour = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+        return this_hour + timedelta(hours=1)
 
 
 class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):

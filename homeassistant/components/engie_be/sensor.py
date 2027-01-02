@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
@@ -11,6 +11,8 @@ from aioengiebelgium import (
     EpexSlot,
     HappyHourWindow,
     Peak,
+    SolarSurplusForecasts,
+    SolarSurplusLevel,
     TouSlotCode,
     bare_ean,
 )
@@ -48,11 +50,13 @@ from .coordinator import (
     EngieBePeaksData,
     EngieBePricesCoordinator,
     EngieBePricesData,
+    EngieBeSolarSurplusCoordinator,
     EngieBeTouCoordinator,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
     normalize_slot_code,
+    normalized_energy_type,
 )
 
 if TYPE_CHECKING:
@@ -70,6 +74,9 @@ _SLOT_CODE_SUFFIXES = {
 }
 _FALLBACK_SLOT_SUFFIX = "_slot"
 _TOU_SLOT_CODES = [code.value for code in TouSlotCode]
+_SOLAR_SURPLUS_LEVELS = [
+    level.value for level in SolarSurplusLevel if level is not SolarSurplusLevel.NO_DATA
+]
 _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
@@ -96,14 +103,24 @@ class _TouSensorKey(NamedTuple):
     direction: EngieBeTouDirection
 
 
+class _SolarSensorKey(NamedTuple):
+    """Identify the solar surplus sensors of one meter."""
+
+    ban: str
+    device_ean: str
+    ean: str
+
+
 @dataclass
 class _SensorTracker:
     """Track created sensors and handle EAN device changes."""
 
     known_price: set[_PriceSensorKey] = field(default_factory=set)
     known_tou: set[_TouSensorKey] = field(default_factory=set)
+    known_solar: set[_SolarSensorKey] = field(default_factory=set)
     add_price_sensors: Callable[[str | None], None] = field(init=False)
     add_tou_sensors: Callable[[str | None], None] = field(init=False)
+    add_solar_sensors: Callable[[str | None], None] = field(init=False)
 
     @staticmethod
     def _clear_where[_T](known: set[_T], predicate: Callable[[_T], bool]) -> None:
@@ -115,12 +132,14 @@ class _SensorTracker:
         """Clear the known sensors of a device EAN so they get recreated."""
         self._clear_where(self.known_price, lambda k: k.device_ean == ean)
         self._clear_where(self.known_tou, lambda k: k.device_ean == ean)
+        self._clear_where(self.known_solar, lambda k: k.device_ean == ean)
 
     @callback
     def ensure_ean_sensors(self, ean: str) -> None:
         """Add the sensors of an EAN whose child device was created or recreated."""
         self.add_price_sensors(ean)
         self.add_tou_sensors(ean)
+        self.add_solar_sensors(ean)
 
     @callback
     def clear_ban_price(self, ban: str) -> None:
@@ -132,10 +151,15 @@ class _SensorTracker:
         """Clear the known ToU sensors of a BAN."""
         self._clear_where(self.known_tou, lambda k: k.ban == ban)
 
+    @callback
+    def clear_ban_solar(self, ban: str) -> None:
+        """Clear the known solar surplus sensors of a BAN."""
+        self._clear_where(self.known_solar, lambda k: k.ban == ban)
+
 
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
     """Resolve the translation-key type dimension for an EAN."""
-    energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
+    energy_type = normalized_energy_type(ean_energy_types.get(bare_ean(ean)))
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
 
 
@@ -265,6 +289,7 @@ async def async_setup_entry(
 
     tracker.add_price_sensors = _async_add_new_entities
     tracker.add_tou_sensors = _async_add_new_tou_sensors
+    _async_setup_solar_sensors(entry, async_add_entities, tracker)
 
     @callback
     def _async_add_household_sensors(bans: list[str]) -> None:
@@ -328,6 +353,67 @@ async def async_setup_entry(
         runtime_data.async_add_ean_device_removed_listener(tracker.clear_ean)
     )
     _async_setup_happy_hours_sensors(entry, async_add_entities)
+
+
+@callback
+def _async_setup_solar_sensors(
+    entry: EngieBeConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    tracker: _SensorTracker,
+) -> None:
+    """Add the solar surplus sensors and follow each household."""
+    runtime_data = entry.runtime_data
+
+    @callback
+    def _async_add_new_solar_sensors(ean: str | None = None) -> None:
+        """Add the sensors of meters with solar data and remove them when disabled."""
+        new_entities: list[EngieBeSolarSurplusSensor] = []
+        for ban, household in runtime_data.households.items():
+            coordinator = household.solar_surplus
+            if not coordinator.last_update_success:
+                continue
+            if not coordinator.data.enabled:
+                tracker.clear_ban_solar(ban)
+                coordinator.async_remove_entities(
+                    Platform.SENSOR,
+                    tuple(description.key for description in _SOLAR_SURPLUS_SENSORS),
+                )
+                continue
+            for raw_ean, canonical, forecasts in _iter_scanned(
+                household, coordinator.data.forecasts.items(), ean
+            ):
+                key = _SolarSensorKey(ban, canonical, raw_ean)
+                if key in tracker.known_solar or not forecasts.has_solar():
+                    continue
+                tracker.known_solar.add(key)
+                new_entities.extend(
+                    EngieBeSolarSurplusSensor(
+                        coordinator,
+                        device_info=household.ean_device_info(canonical),
+                        ean=raw_ean,
+                        description=description,
+                    )
+                    for description in _SOLAR_SURPLUS_SENSORS
+                )
+        if new_entities:
+            async_add_entities(new_entities)
+
+    @callback
+    def _async_follow_households(bans: list[str]) -> None:
+        """Follow the solar surplus of new households."""
+        for ban in bans:
+            tracker.clear_ban_solar(ban)
+            entry.async_on_unload(
+                runtime_data.households[ban].solar_surplus.async_add_listener(
+                    _async_add_new_solar_sensors
+                )
+            )
+        _async_add_new_solar_sensors()
+
+    tracker.add_solar_sensors = _async_add_new_solar_sensors
+    entry.async_on_unload(
+        runtime_data.async_add_household_entities(_async_follow_households)
+    )
 
 
 @callback
@@ -751,3 +837,131 @@ class EngieBeHappyHoursSensor(
         """Return the bound of the running or next Happy Hours window."""
         window = self.coordinator.data.current_or_next_window(dt_util.utcnow())
         return None if window is None else self.entity_description.value_fn(window)
+
+
+def _brussels_today() -> date:
+    """Return the current date in Brussels."""
+    return dt_util.now(BRUSSELS_TIME_ZONE).date()
+
+
+def _solar_today_level(forecasts: SolarSurplusForecasts) -> str | None:
+    """Return the surplus level of today, or None when ENGIE has none."""
+    today = _brussels_today()
+    level = next(
+        (day.level for day in forecasts.forecasts if day.forecast_date == today), None
+    )
+    return level if level in _SOLAR_SURPLUS_LEVELS else None
+
+
+def _solar_value_at(forecasts: SolarSurplusForecasts, moment: datetime) -> float | None:
+    """Return the surplus of the hourly slot covering the given moment."""
+    slot = forecasts.slot_covering(moment)
+    return None if slot is None else slot.value
+
+
+def _solar_today_values(forecasts: SolarSurplusForecasts) -> list[float]:
+    """Return the surplus values of today's slots."""
+    today = _brussels_today()
+    return [
+        slot.value
+        for slot in forecasts.slots_for_local_date(today, BRUSSELS_TIME_ZONE)
+        if slot.value is not None
+    ]
+
+
+def _solar_today_total(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the total surplus of today."""
+    values = _solar_today_values(forecasts)
+    return round(sum(values), 3) if values else None
+
+
+@dataclass(frozen=True, kw_only=True)
+class EngieBeSolarSurplusSensorEntityDescription(SensorEntityDescription):
+    """Describes a solar surplus sensor entity."""
+
+    value_fn: Callable[[SolarSurplusForecasts], float | str | None]
+
+
+_SOLAR_SURPLUS_SENSORS: tuple[EngieBeSolarSurplusSensorEntityDescription, ...] = (
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_forecast",
+        translation_key="solar_surplus_forecast",
+        device_class=SensorDeviceClass.ENUM,
+        options=_SOLAR_SURPLUS_LEVELS,
+        value_fn=_solar_today_level,
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_current_hour",
+        translation_key="solar_surplus_current_hour",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda forecasts: _solar_value_at(forecasts, dt_util.utcnow()),
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_next_hour",
+        translation_key="solar_surplus_next_hour",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda forecasts: _solar_value_at(
+            forecasts, dt_util.utcnow() + timedelta(hours=1)
+        ),
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_today_total",
+        translation_key="solar_surplus_today_total",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        value_fn=_solar_today_total,
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_today_peak",
+        translation_key="solar_surplus_today_peak",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda forecasts: max(_solar_today_values(forecasts), default=None),
+    ),
+)
+
+
+class EngieBeSolarSurplusSensor(
+    CoordinatorEntity[EngieBeSolarSurplusCoordinator], SensorEntity
+):
+    """Solar surplus sensor on an EAN child device."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_has_entity_name = True
+
+    entity_description: EngieBeSolarSurplusSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: EngieBeSolarSurplusCoordinator,
+        *,
+        device_info: ChildDeviceInfo,
+        ean: str,
+        description: EngieBeSolarSurplusSensorEntityDescription,
+    ) -> None:
+        """Initialize the solar surplus sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._ean = ean
+        self._attr_device_info = device_info
+        self._attr_unique_id = coordinator.unique_id(ean, description.key)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True while the last fetch holds a forecast for this meter."""
+        return super().available and self._ean in self.coordinator.data.forecasts
+
+    @property
+    @override
+    def native_value(self) -> float | str | None:
+        """Return the value read from the forecast of this meter."""
+        return self.entity_description.value_fn(
+            self.coordinator.data.forecasts[self._ean]
+        )
