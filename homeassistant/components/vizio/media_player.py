@@ -410,8 +410,10 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
         await async_device_command(self._device.volume_up(steps=self._volume_step))
 
         if self._attr_volume_level is not None:
-            self._attr_volume_level = min(
-                1.0, self._attr_volume_level + self._volume_step / self._max_volume
+            device_volume = round(self._attr_volume_level * self._max_volume)
+            self._attr_volume_level = (
+                min(self._max_volume, device_volume + self._volume_step)
+                / self._max_volume
             )
             self.async_write_ha_state()
 
@@ -421,8 +423,9 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
         await async_device_command(self._device.volume_down(steps=self._volume_step))
 
         if self._attr_volume_level is not None:
-            self._attr_volume_level = max(
-                0.0, self._attr_volume_level - self._volume_step / self._max_volume
+            device_volume = round(self._attr_volume_level * self._max_volume)
+            self._attr_volume_level = (
+                max(0, device_volume - self._volume_step) / self._max_volume
             )
             self.async_write_ha_state()
 

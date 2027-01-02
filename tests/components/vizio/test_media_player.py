@@ -635,6 +635,41 @@ async def test_volume_commands_update_state(
     assert hass.states.get(ENTITY_ID).attributes[attribute] == expected
 
 
+@pytest.mark.parametrize(
+    ("initial_volume", "service", "expected"),
+    [
+        pytest.param(20, MediaPlayerService.VOLUME_UP, 0.21, id="volume_up"),
+        pytest.param(21, MediaPlayerService.VOLUME_DOWN, 0.2, id="volume_down"),
+    ],
+)
+async def test_volume_step_reports_device_volume(
+    hass: HomeAssistant,
+    mock_tv_config_entry: MockConfigEntry,
+    mock_vizio: AsyncMock,
+    initial_volume: int,
+    service: MediaPlayerService,
+    expected: float,
+) -> None:
+    """Test volume up and down report the value the next poll will report.
+
+    As floats, 0.2 + 0.01 is not 0.21 and 0.21 - 0.01 is not 0.2.
+    """
+    mock_vizio.get_settings.return_value = {
+        "volume": audio_setting("volume", initial_volume),
+        "mute": audio_setting("mute", "Off"),
+    }
+    await setup_integration(hass, mock_tv_config_entry)
+
+    await hass.services.async_call(
+        MP_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == (
+        expected
+    )
+
+
 @pytest.mark.usefixtures("vizio_connect", "vizio_update")
 async def test_options_update(
     hass: HomeAssistant, mock_speaker_config_entry: MockConfigEntry
