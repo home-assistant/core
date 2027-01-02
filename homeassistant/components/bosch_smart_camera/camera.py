@@ -11,10 +11,7 @@ from bosch_shc_camera_client.cameras import (
     BoschCameraInvalidResponseError,
 )
 
-from homeassistant.components.camera import (
-    Camera,
-    CameraEntityFeature,
-)
+from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.components.stream import CONF_RTSP_TRANSPORT, Stream
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError

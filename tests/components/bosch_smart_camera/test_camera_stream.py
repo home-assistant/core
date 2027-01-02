@@ -24,7 +24,6 @@ from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVA
 from homeassistant.components.camera import (
     DATA_COMPONENT,
     CameraWebRTCProvider,
-    DynamicStreamSettings,
     async_get_stream_source,
     async_register_webrtc_provider,
 )
