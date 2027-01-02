@@ -306,8 +306,12 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
             for flow in flow_manager.async_progress_by_init_data_type(
                 HassioServiceInfo, lambda info: info.config.get(CONF_URL) == url
             ):
-                if flow["handler"] == DOMAIN:
-                    flow_manager.async_abort(flow["flow_id"])
+                if flow["handler"] != DOMAIN:
+                    continue
+                # The user is already adding the server of the app
+                if flow["context"].get("dismiss_protected"):
+                    return self.async_abort(reason="already_in_progress")
+                flow_manager.async_abort(flow["flow_id"])
         elif flow_manager.async_progress_by_init_data_type(
             MCPServerDiscoveryInfo, lambda info: info.url == url
         ):

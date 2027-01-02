@@ -2225,6 +2225,28 @@ async def test_integration_discovery_wins_over_app(
     assert flows[0]["context"]["source"] == config_entries.SOURCE_INTEGRATION_DISCOVERY
 
 
+async def test_integration_discovery_keeps_app_in_use(hass: HomeAssistant) -> None:
+    """Test the discovery of an app stays when the user is already adding it."""
+    app_result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_HASSIO},
+        data=ADDON_DISCOVERY_INFO,
+    )
+    # The user opens the discovery
+    await hass.config_entries.flow.async_configure(app_result["flow_id"])
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["flow_id"] for flow in flows] == [app_result["flow_id"]]
+
+
 async def test_integration_discovery_keeps_app_with_other_url(
     hass: HomeAssistant,
 ) -> None:
