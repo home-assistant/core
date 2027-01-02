@@ -269,14 +269,16 @@ async def test_user_flow_ac_with_heat_and_receiver(hass: HomeAssistant) -> None:
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")
 @pytest.mark.parametrize(
-    ("field", "error"),
+    ("field", "error", "selection"),
     [
-        pytest.param(CONF_HVAC_MODES, "no_hvac_modes", id="hvac_modes"),
-        pytest.param(CONF_FAN_MODES, "no_fan_modes", id="fan_modes"),
+        pytest.param(
+            CONF_HVAC_MODES, "no_hvac_modes", [HVACMode.COOL], id="hvac_modes"
+        ),
+        pytest.param(CONF_FAN_MODES, "no_fan_modes", [FAN_AUTO], id="fan_modes"),
     ],
 )
 async def test_user_flow_ac_requires_selection(
-    hass: HomeAssistant, field: str, error: str
+    hass: HomeAssistant, field: str, error: str, selection: list[str]
 ) -> None:
     """Test AC flow rejects an empty list of supported modes or fan speeds."""
     result = await _async_start_flow(hass, LGDeviceType.AC)
@@ -291,6 +293,17 @@ async def test_user_flow_ac_requires_selection(
         )
 
     assert err.value.schema_errors == {field: error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_INFRARED_ENTITY_ID: mock_infrared_emitter_entity_id,
+            field: selection,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][field] == selection
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")

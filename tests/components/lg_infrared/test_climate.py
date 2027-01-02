@@ -704,13 +704,13 @@ async def test_receiver_keeps_fan_mode_on_unconfigured_fan_speed(
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
 ) -> None:
     """Test a speed that is not offered still updates the mode and temperature."""
-    for temperature, fan in ((24, LgAcFanSpeed.HIGH), (20, LgAcFanSpeed.QUIET)):
+    for command in (
+        LgAcCommand(mode=LgAcMode.COOL, temperature=24, fan=LgAcFanSpeed.HIGH),
+        LgAcCommand(mode=LgAcMode.OFF),
+        LgAcCommand(mode=LgAcMode.COOL, temperature=20, fan=LgAcFanSpeed.QUIET),
+    ):
         mock_infrared_receiver_entity._handle_received_signal(
-            InfraredReceivedSignal(
-                timings=LgAcCommand(
-                    mode=LgAcMode.COOL, temperature=temperature, fan=fan
-                ).get_raw_timings()
-            )
+            InfraredReceivedSignal(timings=command.get_raw_timings())
         )
         await hass.async_block_till_done()
 
