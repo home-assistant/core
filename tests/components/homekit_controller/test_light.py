@@ -9,7 +9,6 @@ from aiohomekit.model.services import Service, ServicesTypes
 from aiohomekit.testing import FakeController
 import pytest
 
-from homeassistant.components.homekit_controller.const import KNOWN_DEVICES
 from homeassistant.components.light import (
     ColorMode,
     LightEntityCapabilityAttribute,
@@ -462,6 +461,8 @@ async def test_light_unloaded_removed(
     state = await helper.poll_and_get_state()
     assert state.state == "off"
 
+    conn = helper.config_entry.runtime_data
+
     unload_result = await hass.config_entries.async_unload(helper.config_entry.entry_id)
     assert unload_result is True
 
@@ -469,7 +470,6 @@ async def test_light_unloaded_removed(
     assert hass.states.get(helper.entity_id).state == STATE_UNAVAILABLE
 
     # Make sure HKDevice is no longer set to poll this accessory
-    conn = hass.data[KNOWN_DEVICES]["00:00:00:00:00:00"]
     assert not conn.pollable_characteristics
 
     await hass.config_entries.async_remove(helper.config_entry.entry_id)

@@ -15,14 +15,12 @@ from homeassistant.components.humidifier import (
     HumidifierEntity,
     HumidifierEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType
 
-from .connection import HKDevice
-from .const import KNOWN_DEVICES
+from .connection import HKDevice, HomeKitControllerConfigEntry
 from .entity import HomeKitEntity
 
 HK_MODE_TO_HA = {
@@ -178,12 +176,11 @@ class HomeKitDehumidifier(HomeKitBaseHumidifier):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: HomeKitControllerConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Homekit humidifer."""
-    hkid: str = config_entry.data["AccessoryPairingID"]
-    conn: HKDevice = hass.data[KNOWN_DEVICES][hkid]
+    conn = config_entry.runtime_data
 
     @callback
     def async_add_service(service: Service) -> bool:

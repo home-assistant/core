@@ -10,16 +10,15 @@ from aiohomekit.utils import clamp_enum_to_char
 import probatio
 
 from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_PLATFORM, CONF_TYPE
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, KNOWN_DEVICES, TRIGGERS
+from .const import DOMAIN, TRIGGERS
 
 if TYPE_CHECKING:
-    from .connection import HKDevice
+    from .connection import HKDevice, HomeKitControllerConfigEntry
 
 TRIGGER_TYPES = {
     "doorbell",
@@ -205,14 +204,13 @@ TRIGGER_FINDERS = {
 
 
 async def async_setup_triggers_for_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant, config_entry: HomeKitControllerConfigEntry
 ) -> None:
     """Set up triggers for a config entry.
 
     Triggers aren't entities as they have no state.
     """
-    hkid = config_entry.data["AccessoryPairingID"]
-    conn: HKDevice = hass.data[KNOWN_DEVICES][hkid]
+    conn = config_entry.runtime_data
 
     @callback
     def async_add_characteristic(service: Service) -> bool:
