@@ -65,3 +65,19 @@ async def test_update_error_marks_unavailable(
     await async_update_entity(hass, ENTITY_ID)
 
     assert hass.states.get(ENTITY_ID).state == "High tide at 1:05 PM"
+
+
+async def test_setup_api_error_retries(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test setup is retried when the station metadata cannot be loaded."""
+    with patch(
+        "homeassistant.components.noaa_tides.sensor.coops.Station",
+        side_effect=COOPSAPIError("Status code: 404. Reason: Not Found"),
+    ):
+        assert await async_setup_component(hass, SENSOR_DOMAIN, YAML_CONFIG)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+    assert "Platform noaa_tides not ready yet" in caplog.text
+    assert "Could not load NOAA station 9414290" in caplog.text
