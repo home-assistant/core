@@ -73,6 +73,9 @@
       "parental_control_blocked": {
         "name": "Parental control blocked"
       },
+      "protection_resumes": {
+        "name": "Protection resumes"
+      },
       "rules_count": {
         "name": "Rules count"
       },
