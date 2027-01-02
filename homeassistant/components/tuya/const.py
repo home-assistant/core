@@ -656,6 +656,7 @@ class DPCode(StrEnum):
     CHARGE_CUR_SET = "charge_cur_set"
     CHARGE_DISCHARGE = "charge_discharge"
     CHARGE_ENERGY_ONCE = "charge_energy_once"
+    CHARGE_POWER = "charge_power"
     CHARGE_STATE = "charge_state"
     CHILD_LOCK = "child_lock"  # Child lock
     CISTERN = "cistern"
@@ -738,6 +739,7 @@ class DPCode(StrEnum):
     ECO2 = "eco2"
     EDGE_BRUSH = "edge_brush"
     ELECTRICITY_LEFT = "electricity_left"
+    EVSE_STATE = "evse_state"
     EXCRETION_TIME_DAY = "excretion_time_day"
     EXCRETION_TIMES_DAY = "excretion_times_day"
     EXT_TEMP = "ext_temp"
