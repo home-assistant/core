@@ -31,11 +31,16 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.components.vesync.const import DOMAIN, UPDATE_INTERVAL
+from homeassistant.components.vesync.const import (
+    DOMAIN,
+    UPDATE_INTERVAL,
+    UPDATE_INTERVAL_FIRMWARE,
+)
 from homeassistant.const import Platform, TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 
 from .common import mock_devices_response, mock_firmware
@@ -570,6 +575,103 @@ async def test_fryer_send_cook_waits_for_poll(
         await hass.async_block_till_done()
 
     assert calls[:3] == ["update", "send", "poll"]
+
+
+async def test_fryer_send_cook_waits_for_running_poll(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the basket is checked after a running poll is completely done."""
+    mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    calls: list[str] = []
+
+    async def check_firmware() -> None:
+        # Send is pressed during the last step of the poll
+        hass.async_create_task(
+            hass.services.async_call(
+                BUTTON_DOMAIN,
+                ButtonService.PRESS,
+                {
+                    TargetKey.ENTITY_ID: (
+                        "button.cs158_af_air_fryer_standby_send_to_fryer"
+                    )
+                },
+                blocking=True,
+            )
+        )
+        for _ in range(5):
+            await asyncio.sleep(0)
+        calls.append("firmware")
+
+    async def update(fryer: VeSyncFryer) -> None:
+        calls.append("update")
+        fryer.state_chamber_1.cook_status = AirFryerCookStatus.STANDBY
+
+    with (
+        patch(f"{FRYER_CLASS}.update", autospec=True, side_effect=update),
+        patch(f"{FRYER_CLASS}.set_mode_from_recipe", return_value=True) as send_mock,
+        patch(UPDATE_ALL_DEVICES),
+        patch("pyvesync.vesync.VeSync.check_firmware", side_effect=check_firmware),
+    ):
+        freezer.tick(timedelta(seconds=UPDATE_INTERVAL_FIRMWARE))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert calls == ["firmware", "update"]
+    send_mock.assert_called_once()
+
+
+async def test_fryer_send_cook_keeps_status_during_check(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a setting changed during the check doesn't make the status unknown."""
+    mock_devices_response(aioclient_mock, "CS158-AF Air Fryer Standby")
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    cook_time = "number.cs158_af_air_fryer_standby_cooking_time"
+    status = "sensor.cs158_af_air_fryer_standby_cooking_status"
+    assert hass.states.get(status).state == "standby"
+
+    changes: list[Event[EventStateChangedData]] = []
+    async_track_state_change_event(hass, status, changes.append)
+
+    async def update(fryer: VeSyncFryer) -> None:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: cook_time, NumberServiceArgument.VALUE: 7},
+            blocking=True,
+        )
+        fryer.state_chamber_1.cook_status = AirFryerCookStatus.STANDBY
+
+    with (
+        patch(f"{FRYER_CLASS}.update", autospec=True, side_effect=update),
+        patch(f"{FRYER_CLASS}.set_mode_from_recipe", return_value=True) as send_mock,
+        patch(UPDATE_ALL_DEVICES),
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.cs158_af_air_fryer_standby_send_to_fryer"},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    send_mock.assert_called_once()
+    assert changes == []
+    assert hass.states.get(status).state == "standby"
+    # The changed setting shows once the check is done
+    assert hass.states.get(cook_time).state == "7"
 
 
 def _status(status: AirFryerCookStatus | None) -> Callable[[VeSyncFryer], None]:

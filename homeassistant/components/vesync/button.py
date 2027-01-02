@@ -257,6 +257,7 @@ class VeSyncFryerCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
         # pyvesync keeps the last status if the fryer doesn't report a valid one,
         # so clear it for the update and put it back if no new one came in
         last_status, last_timestamp = state.cook_status, state.last_timestamp
+        self.coordinator.checked_fryer = self.device
         state.cook_status = None
         try:
             await self.device.update()
@@ -269,4 +270,5 @@ class VeSyncFryerCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
             if cook_status is None:
                 state.cook_status = last_status
                 state.last_timestamp = last_timestamp
+            self.coordinator.checked_fryer = None
         return cook_status

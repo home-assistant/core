@@ -86,6 +86,8 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
         self.device_list_lock = asyncio.Lock()
         # Held while devices are polled, or while a cook is checked and sent
         self.update_lock = asyncio.Lock()
+        # The fryer being checked; its entities keep their state until that is done
+        self.checked_fryer: VeSyncFryer | None = None
 
         super().__init__(
             hass,
@@ -128,6 +130,8 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
     @callback
     def async_update_device_listeners(self, device: VeSyncBaseDevice[Any]) -> None:
         """Update the entities of one device, without touching the others."""
+        if device is self.checked_fryer:
+            return
         for update_callback, context in list(self._listeners.values()):
             if context == device_id(device):
                 update_callback()
@@ -139,14 +143,14 @@ class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
             async with self.update_lock:
                 await self.manager.update_all_devices()
 
-            if self.should_update_energy():
-                self.update_time = time.time()
-                for outlet in self.manager.devices.outlets:
-                    await outlet.update_energy()
+                if self.should_update_energy():
+                    self.update_time = time.time()
+                    for outlet in self.manager.devices.outlets:
+                        await outlet.update_energy()
 
-            if self.should_check_firmware():
-                await self.manager.check_firmware()
-                self.firmware_update_time = time.time()
+                if self.should_check_firmware():
+                    await self.manager.check_firmware()
+                    self.firmware_update_time = time.time()
         except VeSyncLoginError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
