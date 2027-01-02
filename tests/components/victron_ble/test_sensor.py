@@ -55,6 +55,8 @@ from .fixtures import (
     VICTRON_SMART_LITHIUM_TOKEN,
     VICTRON_SOLAR_CHARGER_SERVICE_INFO,
     VICTRON_SOLAR_CHARGER_TOKEN,
+    VICTRON_SOLAR_SENSE_SERVICE_INFO,
+    VICTRON_SOLAR_SENSE_TOKEN,
     VICTRON_VEBUS_BAD_KEY_SERVICE_INFO,
     VICTRON_VEBUS_SERVICE_INFO,
     VICTRON_VEBUS_TOKEN,
@@ -127,6 +129,7 @@ def test_sensor_descriptions_are_json_serializable() -> None:
         ),
         (VICTRON_SMART_LITHIUM_SERVICE_INFO, VICTRON_SMART_LITHIUM_TOKEN),
         (VICTRON_SOLAR_CHARGER_SERVICE_INFO, VICTRON_SOLAR_CHARGER_TOKEN),
+        (VICTRON_SOLAR_SENSE_SERVICE_INFO, VICTRON_SOLAR_SENSE_TOKEN),
         (VICTRON_VEBUS_SERVICE_INFO, VICTRON_VEBUS_TOKEN),
     ],
     ids=[
@@ -140,6 +143,7 @@ def test_sensor_descriptions_are_json_serializable() -> None:
         "smart_battery_protect",
         "smart_lithium",
         "solar_charger",
+        "solar_sense",
         "vebus",
     ],
 )

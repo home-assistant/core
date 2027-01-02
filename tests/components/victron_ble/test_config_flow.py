@@ -22,6 +22,8 @@ from homeassistant.data_entry_flow import FlowResultType
 from .fixtures import (
     NOT_VICTRON_SERVICE_INFO,
     VICTRON_INVERTER_RS_SERVICE_INFO,
+    VICTRON_SOLAR_SENSE_SERVICE_INFO,
+    VICTRON_SOLAR_SENSE_TOKEN,
     VICTRON_TEST_WRONG_TOKEN,
     VICTRON_VEBUS_BAD_KEY_SERVICE_INFO,
     VICTRON_VEBUS_SERVICE_INFO,
@@ -36,12 +38,25 @@ def mock_bluetooth(enable_bluetooth: None) -> None:
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_async_step_bluetooth_valid_device(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("service_info", "access_token"),
+    [
+        pytest.param(VICTRON_VEBUS_SERVICE_INFO, VICTRON_VEBUS_TOKEN, id="vebus"),
+        pytest.param(
+            VICTRON_SOLAR_SENSE_SERVICE_INFO,
+            VICTRON_SOLAR_SENSE_TOKEN,
+            id="solar_sense",
+        ),
+    ],
+)
+async def test_async_step_bluetooth_valid_device(
+    hass: HomeAssistant, service_info: BluetoothServiceInfo, access_token: str
+) -> None:
     """Test discovery via bluetooth with a valid device."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_BLUETOOTH},
-        data=VICTRON_VEBUS_SERVICE_INFO,
+        data=service_info,
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "access_token"
@@ -49,17 +64,14 @@ async def test_async_step_bluetooth_valid_device(hass: HomeAssistant) -> None:
     # test valid access token
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+        user_input={CONF_ACCESS_TOKEN: access_token},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == VICTRON_VEBUS_SERVICE_INFO.name
+    assert result["title"] == service_info.name
     flow_result = result["result"]
     assert flow_result is not None
-    assert flow_result.unique_id == VICTRON_VEBUS_SERVICE_INFO.address
-    assert flow_result.data == {
-        CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN,
-    }
-    assert set(flow_result.data.keys()) == {CONF_ACCESS_TOKEN}
+    assert flow_result.unique_id == service_info.address
+    assert flow_result.data == {CONF_ACCESS_TOKEN: access_token}
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
