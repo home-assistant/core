@@ -30,7 +30,7 @@ from .const import (
     CONTROL4_VOLUME_STATE,
 )
 from .coordinator import Control4DataUpdateCoordinator
-from .entity import Control4Entity
+from .entity import Control4Entity, Control4EntityInfo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -176,12 +176,9 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
         super().__init__(
             runtime_data,
             coordinator,
-            None,
-            room_id,
-            device_name=name,
-            device_manufacturer=None,
-            device_model=None,
-            device_id=room_id,
+            Control4EntityInfo(
+                idx=room_id, name=None, device_id=room_id, device_name=name
+            ),
         )
         self._attr_entity_registry_enabled_default = not room_hidden
         self._id_to_parent = id_to_parent

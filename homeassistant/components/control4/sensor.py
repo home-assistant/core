@@ -14,16 +14,15 @@ from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import Control4ConfigEntry, Control4RuntimeData, get_items_of_category
+from . import Control4ConfigEntry, Control4RuntimeData
 from .const import (
     CONTROL4_CATEGORY_COMFORT,
     CONTROL4_CURRENT_TEMPERATURE_C,
     CONTROL4_CURRENT_TEMPERATURE_F,
-    CONTROL4_ENTITY_TYPE,
     CONTROL4_HUMIDITY,
     CONTROL4_SCALE,
 )
-from .entity import Control4Entity
+from .entity import Control4Entity, Control4EntityInfo, iter_proxies
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -74,18 +73,11 @@ async def async_setup_entry(
     runtime_data = entry.runtime_data
     data = runtime_data.climate_coordinator.data
 
-    items_of_category = await get_items_of_category(
-        hass, entry, CONTROL4_CATEGORY_COMFORT
-    )
-    items_by_id = {item["id"]: item for item in runtime_data.director_all_items}
     async_add_entities(
-        Control4Sensor(
-            runtime_data, description, item, items_by_id.get(item["parentId"], {})
-        )
-        for item in items_of_category
-        if item["type"] == CONTROL4_ENTITY_TYPE
+        Control4Sensor(runtime_data, description, proxy)
+        for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY_COMFORT)
         for description in SENSORS
-        if description.value_fn(data.get(item["id"], {})) is not None
+        if description.value_fn(data.get(proxy.idx, {})) is not None
     )
 
 
@@ -99,25 +91,15 @@ class Control4Sensor(Control4Entity, SensorEntity):
         self,
         runtime_data: Control4RuntimeData,
         description: Control4SensorEntityDescription,
-        item: dict[str, Any],
-        parent: dict[str, Any],
+        proxy: Control4EntityInfo,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(
-            runtime_data,
-            runtime_data.climate_coordinator,
-            None,
-            item["id"],
-            parent.get("roomName"),
-            parent.get("manufacturer"),
-            parent.get("model"),
-            item["parentId"],
-        )
+        super().__init__(runtime_data, runtime_data.climate_coordinator, proxy)
         # Let the device class name the entity
         del self._attr_name
         self.entity_description = description
         self._attr_unique_id = (
-            f"{runtime_data.controller_unique_id}_{item['id']}_{description.key}"
+            f"{runtime_data.controller_unique_id}_{proxy.idx}_{description.key}"
         )
 
     @property

@@ -199,14 +199,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def get_items_of_category(
-    hass: HomeAssistant, entry: Control4ConfigEntry, category: str
-):
-    """Return a list of all Control4 items with the specified category."""
-    return [
-        item
-        for item in entry.runtime_data.director_all_items
-        if "categories" in item and category in item["categories"]
-    ]

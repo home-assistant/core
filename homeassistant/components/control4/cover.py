@@ -14,19 +14,17 @@ from homeassistant.components.cover import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import Control4ConfigEntry, get_items_of_category
+from . import Control4ConfigEntry
 from .const import (
+    CONTROL4_CATEGORY_COVERS,
     CONTROL4_CLOSING,
-    CONTROL4_ENTITY_TYPE,
     CONTROL4_FULLY_CLOSED,
     CONTROL4_LEVEL,
     CONTROL4_OPENING,
 )
-from .entity import Control4Entity
+from .entity import Control4Entity, iter_proxies
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "blinds_shades"
 
 
 async def async_setup_entry(
@@ -39,51 +37,17 @@ async def async_setup_entry(
 
     coordinator = runtime_data.cover_coordinator
 
-    items_of_category = await get_items_of_category(hass, entry, CONTROL4_CATEGORY)
     entity_list = []
-    for item in items_of_category:
-        try:
-            if item["type"] != CONTROL4_ENTITY_TYPE:
-                continue
-            item_name = item["name"]
-            item_id = item["id"]
-            item_parent_id = item["parentId"]
-            item_manufacturer = None
-            item_device_name = None
-            item_model = None
-
-            for parent_item in items_of_category:
-                if parent_item["id"] == item_parent_id:
-                    item_manufacturer = parent_item.get("manufacturer")
-                    item_device_name = parent_item.get("roomName")
-                    item_model = parent_item.get("model")
-        except KeyError:
-            _LOGGER.exception(
-                "Unknown device properties received from Control4: %s",
-                item,
-            )
-            continue
-
-        if item_id not in coordinator.data:
+    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY_COVERS):
+        if proxy.idx not in coordinator.data:
             _LOGGER.warning(
                 "Couldn't get cover state data for %s (ID: %s), skipping setup",
-                item_name,
-                item_id,
+                proxy.name or proxy.device_name,
+                proxy.idx,
             )
             continue
 
-        entity_list.append(
-            Control4Cover(
-                runtime_data,
-                coordinator,
-                item_name,
-                item_id,
-                item_device_name,
-                item_manufacturer,
-                item_model,
-                item_parent_id,
-            )
-        )
+        entity_list.append(Control4Cover(runtime_data, coordinator, proxy))
 
     async_add_entities(entity_list)
 

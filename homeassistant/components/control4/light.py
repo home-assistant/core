@@ -15,14 +15,16 @@ from homeassistant.components.light import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import Control4ConfigEntry, Control4RuntimeData, get_items_of_category
-from .const import CONTROL4_DIMMER_VARS, CONTROL4_ENTITY_TYPE, CONTROL4_NON_DIMMER_VAR
+from . import Control4ConfigEntry, Control4RuntimeData
+from .const import (
+    CONTROL4_CATEGORY_LIGHTS,
+    CONTROL4_DIMMER_VARS,
+    CONTROL4_NON_DIMMER_VAR,
+)
 from .coordinator import Control4DataUpdateCoordinator
-from .entity import Control4Entity
+from .entity import Control4Entity, Control4EntityInfo, iter_proxies
 
 _LOGGER = logging.getLogger(__name__)
-
-CONTROL4_CATEGORY = "lights"
 
 
 async def async_setup_entry(
@@ -36,65 +38,29 @@ async def async_setup_entry(
     dimmer_coordinator = runtime_data.dimmer_coordinator
     non_dimmer_coordinator = runtime_data.non_dimmer_coordinator
 
-    items_of_category = await get_items_of_category(hass, entry, CONTROL4_CATEGORY)
-
     entity_list = []
-    for item in items_of_category:
-        try:
-            if item["type"] == CONTROL4_ENTITY_TYPE:
-                item_name = item["name"]
-                item_id = item["id"]
-                item_parent_id = item["parentId"]
-
-                item_manufacturer = None
-                item_device_name = None
-                item_model = None
-
-                for parent_item in items_of_category:
-                    if parent_item["id"] == item_parent_id:
-                        item_manufacturer = parent_item["manufacturer"]
-                        item_device_name = parent_item["name"]
-                        item_model = parent_item["model"]
-            else:
-                continue
-        except KeyError:
-            _LOGGER.exception(
-                "Unknown device properties received from Control4: %s",
-                item,
-            )
-            continue
-
-        if item_id in dimmer_coordinator.data:
+    for proxy in iter_proxies(hass, runtime_data, CONTROL4_CATEGORY_LIGHTS):
+        if proxy.idx in dimmer_coordinator.data:
             item_is_dimmer = True
             item_coordinator = dimmer_coordinator
-        elif item_id in non_dimmer_coordinator.data:
+        elif proxy.idx in non_dimmer_coordinator.data:
             item_is_dimmer = False
             item_coordinator = non_dimmer_coordinator
         else:
             director = runtime_data.director
-            item_variables = await director.get_item_variables(item_id)
+            item_variables = await director.get_item_variables(proxy.idx)
             _LOGGER.warning(
                 (
                     "Couldn't get light state data for %s, skipping setup. Available"
                     " variables from Control4: %s"
                 ),
-                item_name,
+                proxy.name or proxy.device_name,
                 item_variables,
             )
             continue
 
         entity_list.append(
-            Control4Light(
-                runtime_data,
-                item_coordinator,
-                item_name,
-                item_id,
-                item_device_name,
-                item_manufacturer,
-                item_model,
-                item_parent_id,
-                item_is_dimmer,
-            )
+            Control4Light(runtime_data, item_coordinator, proxy, item_is_dimmer)
         )
 
     async_add_entities(entity_list, True)
@@ -109,25 +75,11 @@ class Control4Light(Control4Entity, LightEntity):
         self,
         runtime_data: Control4RuntimeData,
         coordinator: Control4DataUpdateCoordinator,
-        name: str,
-        idx: int,
-        device_name: str | None,
-        device_manufacturer: str | None,
-        device_model: str | None,
-        device_id: int,
+        proxy: Control4EntityInfo,
         is_dimmer: bool,
     ) -> None:
         """Initialize Control4 light entity."""
-        super().__init__(
-            runtime_data,
-            coordinator,
-            name,
-            idx,
-            device_name,
-            device_manufacturer,
-            device_model,
-            device_id,
-        )
+        super().__init__(runtime_data, coordinator, proxy)
         self._is_dimmer = is_dimmer
         if is_dimmer:
             self._attr_color_mode = ColorMode.BRIGHTNESS
