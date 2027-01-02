@@ -82,6 +82,14 @@ class AidotLight(CoordinatorEntity[AidotDeviceUpdateCoordinator], LightEntity):
 
     @property
     @override
+    def color_mode(self) -> ColorMode | None:
+        """Return the color mode, which is brightness only while an effect runs."""
+        if self._attr_effect:
+            return ColorMode.BRIGHTNESS
+        return self._attr_color_mode
+
+    @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return super().available and self.coordinator.data.online
