@@ -412,8 +412,8 @@ class NetatmoWebhookManager:
             try:
                 await data_handler.auth.async_dropwebhook()
             except pyatmo.ApiError, TimeoutError, aiohttp.ClientError:
-                # The registration may still be there, so adding it again would
-                # not send an activation either. Leave room for another re-arm.
+                # A failed drop can leave the old registration in place, so
+                # adding it again may not trigger an activation.
                 _LOGGER.debug("The webhook could not be dropped to register again")
                 self._rearm_used = self._rearm_attempts >= WEBHOOK_REARM_MAX_ATTEMPTS
             else:
