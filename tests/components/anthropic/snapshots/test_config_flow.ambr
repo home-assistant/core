@@ -2,6 +2,18 @@
 # name: test_model_list
   list([
     dict({
+      'label': 'Claude Sonnet 5.6',
+      'value': 'claude-sonnet-5-6',
+    }),
+    dict({
+      'label': 'Claude Opus 5.6',
+      'value': 'claude-opus-5-6',
+    }),
+    dict({
+      'label': 'Claude Fable 5.2',
+      'value': 'claude-fable-5-2',
+    }),
+    dict({
       'label': 'Claude Haiku 5.5',
       'value': 'claude-haiku-5-5',
     }),
@@ -46,16 +58,12 @@
       'value': 'claude-opus-4-6',
     }),
     dict({
-      'label': 'Claude Opus 4.5',
-      'value': 'claude-opus-4-5-20251101',
-    }),
-    dict({
       'label': 'Claude Haiku 4.5',
       'value': 'claude-haiku-4-5-20251001',
     }),
     dict({
-      'label': 'Claude Sonnet 4.5',
-      'value': 'claude-sonnet-4-5-20250929',
+      'label': 'Claude Opus 4.5',
+      'value': 'claude-opus-4-5-20251101',
     }),
   ])
 # ---

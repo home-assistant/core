@@ -360,7 +360,7 @@ async def test_subentry_options_thinking_budget_more_than_max(
         {
             "prompt": "Speak like a pirate",
             "recommended": False,
-            "chat_model": "claude-sonnet-4-5",
+            "chat_model": "claude-haiku-4-5",
         },
     )
     assert options["type"] is FlowResultType.FORM
@@ -870,7 +870,7 @@ async def test_subentry_web_search_user_location(
         {
             "prompt": "You are a helpful assistant",
             "recommended": False,
-            "chat_model": "claude-sonnet-4-5",
+            "chat_model": "claude-sonnet-4-6",
         },
     )
     assert options["type"] is FlowResultType.FORM
@@ -889,7 +889,7 @@ async def test_subentry_web_search_user_location(
             type="message",
             id="mock_message_id",
             role="assistant",
-            model="claude-sonnet-4-5",
+            model=DEFAULT[CONF_CHAT_MODEL],
             usage=types.Usage(input_tokens=100, output_tokens=100),
             content=[
                 types.TextBlock(
@@ -917,16 +917,17 @@ async def test_subentry_web_search_user_location(
     assert options["type"] is FlowResultType.ABORT
     assert options["reason"] == "reconfigure_successful"
     assert subentry.data == {
-        "chat_model": "claude-sonnet-4-5",
+        "chat_model": "claude-sonnet-4-6",
         "city": "San Francisco",
         "country": "US",
+        "effort": "low",
         "max_tokens": 8192,
         "prompt": "You are a helpful assistant",
         "prompt_caching": "prompt",
         "recommended": False,
         "region": "California",
         "thinking_budget": 1024,
-        "thinking_type": "enabled",
+        "thinking_type": "adaptive",
         "timezone": "America/Los_Angeles",
         "tool_search": False,
         "user_location": True,
@@ -1335,7 +1336,7 @@ async def test_invalid_model(
         pytest.param(  # Model with thinking budget options
             {
                 CONF_RECOMMENDED: False,
-                CONF_CHAT_MODEL: "claude-sonnet-4-5",
+                CONF_CHAT_MODEL: "claude-sonnet-4-6",
                 CONF_PROMPT: "bla",
                 CONF_LLM_HASS_API: ["assist"],
                 CONF_PROMPT_CACHING: "off",
@@ -1346,6 +1347,7 @@ async def test_invalid_model(
                 CONF_WEB_SEARCH_MAX_USES: 5,
                 CONF_WEB_SEARCH_USER_LOCATION: False,
                 CONF_MAX_TOKENS: 8192,
+                CONF_THINKING_TYPE: "enabled",
                 CONF_THINKING_BUDGET: 4096,
                 CONF_CODE_EXECUTION: True,
             },
@@ -1353,7 +1355,7 @@ async def test_invalid_model(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like a pirate",
-                    CONF_CHAT_MODEL: "claude-sonnet-4-5",
+                    CONF_CHAT_MODEL: "claude-sonnet-4-6",
                     CONF_PROMPT_CACHING: "automatic",
                 },
                 {
@@ -1372,8 +1374,9 @@ async def test_invalid_model(
                 CONF_RECOMMENDED: False,
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_PROMPT_CACHING: "automatic",
-                CONF_CHAT_MODEL: "claude-sonnet-4-5",
+                CONF_CHAT_MODEL: "claude-sonnet-4-6",
                 CONF_MAX_TOKENS: DEFAULT[CONF_MAX_TOKENS],
+                CONF_EFFORT: "low",
                 CONF_THINKING_BUDGET: 2048,
                 CONF_THINKING_TYPE: "enabled",
                 CONF_TOOL_SEARCH: True,
@@ -1628,7 +1631,7 @@ async def test_creating_ai_task_subentry_additional(
         {
             "name": "Advanced AI Task",
             CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "claude-sonnet-4-5",
+            CONF_CHAT_MODEL: "claude-sonnet-4-6",
         },
     )
 
@@ -1648,13 +1651,14 @@ async def test_creating_ai_task_subentry_additional(
     assert result4.get("title") == "Advanced AI Task"
     assert result4.get("data") == {
         CONF_RECOMMENDED: False,
-        CONF_CHAT_MODEL: "claude-sonnet-4-5",
+        CONF_CHAT_MODEL: "claude-sonnet-4-6",
         CONF_MAX_TOKENS: 1200,
+        CONF_EFFORT: "low",
         CONF_TOOL_SEARCH: False,
         CONF_WEB_FETCH: False,
         CONF_WEB_SEARCH: False,
         CONF_THINKING_BUDGET: 1024,
-        CONF_THINKING_TYPE: "enabled",
+        CONF_THINKING_TYPE: "adaptive",
         CONF_CODE_EXECUTION: False,
         CONF_PROMPT_CACHING: "prompt",
     }
@@ -2098,7 +2102,7 @@ async def test_reconfigure_legacy_thinking_budget(
         mock_config_entry,
         subentry,
         data={
-            CONF_CHAT_MODEL: "claude-sonnet-4-5",
+            CONF_CHAT_MODEL: "claude-haiku-4-5",
             CONF_THINKING_BUDGET: thinking_budget,
         },
     )
@@ -2108,7 +2112,7 @@ async def test_reconfigure_legacy_thinking_budget(
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "claude-sonnet-4-5"},
+        {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "claude-haiku-4-5"},
     )
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
@@ -2586,7 +2590,7 @@ async def test_reconfigure_model_token_limits(
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "claude-sonnet-4-5"},
+        {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "claude-haiku-4-5"},
     )
     assert result["step_id"] == "model"
     assert {
