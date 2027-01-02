@@ -3,6 +3,36 @@
     "sensor": {
       "air_quality": {
         "default": "mdi:cloud-outline"
+      },
+      "co": {
+        "default": "mdi:molecule-co"
+      },
+      "co_band": {
+        "default": "mdi:molecule-co"
+      },
+      "no2": {
+        "default": "mdi:molecule"
+      },
+      "no2_band": {
+        "default": "mdi:molecule"
+      },
+      "o3": {
+        "default": "mdi:cloud"
+      },
+      "o3_band": {
+        "default": "mdi:cloud"
+      },
+      "pm10_band": {
+        "default": "mdi:air-filter"
+      },
+      "pm25_band": {
+        "default": "mdi:air-filter"
+      },
+      "so2": {
+        "default": "mdi:molecule"
+      },
+      "so2_band": {
+        "default": "mdi:molecule"
       }
     }
   }

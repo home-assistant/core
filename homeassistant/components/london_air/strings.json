@@ -30,6 +30,90 @@
     "sensor": {
       "air_quality": {
         "name": "Air Quality"
+      },
+      "co": {
+        "name": "Carbon monoxide"
+      },
+      "co_band": {
+        "name": "Carbon monoxide band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
+      },
+      "no2": {
+        "name": "Nitrogen dioxide"
+      },
+      "no2_band": {
+        "name": "Nitrogen dioxide band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
+      },
+      "o3": {
+        "name": "Ozone"
+      },
+      "o3_band": {
+        "name": "Ozone band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
+      },
+      "pm10": {
+        "name": "Particulate matter 10"
+      },
+      "pm10_band": {
+        "name": "Particulate matter 10 band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
+      },
+      "pm25": {
+        "name": "Particulate matter 2.5"
+      },
+      "pm25_band": {
+        "name": "Particulate matter 2.5 band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
+      },
+      "so2": {
+        "name": "Sulphur dioxide"
+      },
+      "so2_band": {
+        "name": "Sulphur dioxide band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
+      },
+      "unknown": {
+        "name": "{code}"
+      },
+      "unknown_band": {
+        "name": "{code} band",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "moderate": "Moderate",
+          "very_high": "[%key:common::state::very_high%]"
+        }
       }
     }
   },
