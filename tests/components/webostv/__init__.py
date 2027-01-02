@@ -15,6 +15,8 @@ async def setup_webostv(
     hass: HomeAssistant,
     unique_id: str | None = FAKE_UUID,
     options: dict[str, Any] | None = None,
+    *,
+    pref_disable_polling: bool = False,
 ) -> MockConfigEntry:
     """Initialize webostv and media_player for tests."""
     entry = MockConfigEntry(
@@ -24,6 +26,7 @@ async def setup_webostv(
             CONF_CLIENT_SECRET: CLIENT_KEY,
         },
         options=options or {},
+        pref_disable_polling=pref_disable_polling,
         title=TV_NAME,
         unique_id=unique_id,
     )

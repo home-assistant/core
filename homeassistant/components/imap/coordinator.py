@@ -8,9 +8,10 @@ from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import parseaddr, parsedate_to_datetime
 import logging
+import re
 from typing import TYPE_CHECKING, Any, override
 
-from aioimaplib import AUTH, IMAP4_SSL, NONAUTH, SELECTED, AioImapException
+from aioimaplib import AUTH, IMAP4_SSL, NONAUTH, SELECTED, AioImapException, Response
 
 from homeassistant.const import (
     CONF_PASSWORD,
@@ -63,6 +64,18 @@ MAX_EVENT_DATA_BYTES = 32168
 
 DIAGNOSTICS_ATTRIBUTES = ["date", "initial"]
 
+# Limitation of aioimaplib: it does not parse UIDVALIDITY from the SELECT response
+UID_VALIDITY_RE = re.compile(rb"\[UIDVALIDITY (\d+)\]", re.IGNORECASE)
+
+
+class ImapClient(IMAP4_SSL):  # type: ignore[misc]
+    """IMAP client that keeps the UIDVALIDITY of the selected folder.
+
+    A UID only identifies a message as long as the UIDVALIDITY is the same.
+    """
+
+    uid_validity: str | None = None
+
 
 async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
     """Connect to imap server and return client."""
@@ -71,7 +84,7 @@ async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
         ssl_context = client_context(ssl_cipher_list=SSLCipherList(ssl_cipher_list))
     else:
         ssl_context = create_no_verify_ssl_context()
-    client = IMAP4_SSL(data[CONF_SERVER], data[CONF_PORT], ssl_context=ssl_context)
+    client = ImapClient(data[CONF_SERVER], data[CONF_PORT], ssl_context=ssl_context)
     _LOGGER.debug(
         "Wait for hello message from server %s on port %s, verify_ssl: %s",
         data[CONF_SERVER],
@@ -95,7 +108,11 @@ async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
                 data[CONF_FOLDER],
                 data[CONF_SERVER],
             )
-            await client.select(data[CONF_FOLDER])
+            response = await client.select(data[CONF_FOLDER])
+            if client.protocol.state == SELECTED:
+                for line in response.lines:
+                    if match := UID_VALIDITY_RE.search(line):
+                        client.uid_validity = match[1].decode()
         if client.protocol.state != SELECTED:
             raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
     finally:
@@ -108,7 +125,7 @@ async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
 class ImapMessage:
     """Class to parse an RFC822 email message."""
 
-    def __init__(self, raw_message: bytes) -> None:
+    def __init__(self, raw_message: bytes | bytearray) -> None:
         """Initialize IMAP message."""
         self.email_message = email.message_from_bytes(raw_message)
 
@@ -213,6 +230,15 @@ class ImapMessage:
 
 
 @callback
+def get_message(response: Response) -> ImapMessage | None:
+    """Return the message from a fetch response, or None if it no longer exists."""
+    for line in response.lines:
+        if isinstance(line, bytearray):
+            return ImapMessage(line)
+    return None
+
+
+@callback
 def get_parts(message: Message, prefix: str | None = None) -> dict[str, Any]:
     """Return information about the parts of a multipart message."""
     parts: dict[str, Any] = {}
@@ -249,6 +275,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
     ) -> None:
         """Initiate imap client."""
         self.imap_client = imap_client
+        self.uid_validity = imap_client.uid_validity
         self.auth_errors: int = 0
         self._last_message_uid: str | None = None
         self._last_message_id: str | None = None
@@ -279,12 +306,18 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         if self.imap_client is None:
             self.imap_client = await connect_to_server(self.config_entry.data)
             self.auth_errors = 0
+            if self.imap_client.uid_validity != self.uid_validity:
+                self.uid_validity = self.imap_client.uid_validity
+                # The same UID can now be another message
+                self._last_message_uid = None
 
     async def _async_process_event(self, last_message_uid: str) -> None:
         """Send a event for the last message if the last message was changed."""
-        response = await self.imap_client.fetch(last_message_uid, "BODY.PEEK[]")
+        response = await self.imap_client.uid("FETCH", last_message_uid, "BODY.PEEK[]")
         if response.result == "OK":
-            message = ImapMessage(response.lines[1])
+            if (message := get_message(response)) is None:
+                _LOGGER.debug("Message with UID %s no longer exists", last_message_uid)
+                return
             # Set `initial` to `False` if the last message is triggered again
             initial: bool = True
             if (message_id := message.message_id) == self._last_message_id:
@@ -356,7 +389,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         """Fetch last message and messages count."""
         await self._async_reconnect_if_needed()
         await self.imap_client.noop()
-        result, lines = await self.imap_client.search(
+        result, lines = await self.imap_client.uid_search(
             self.config_entry.data[CONF_SEARCH],
             charset=self.config_entry.data[CONF_CHARSET],
         )

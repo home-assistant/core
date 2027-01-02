@@ -1854,13 +1854,45 @@ async def test_websocket_subscription_not_logged_in(
     assert response["error"]["code"] == "not_logged_in"
 
 
+@pytest.mark.parametrize(
+    ("preference", "config_class"),
+    [
+        ("google_enabled", "google_config.CloudGoogleConfig"),
+        ("alexa_enabled", "alexa_config.CloudAlexaConfig"),
+    ],
+)
+async def test_websocket_update_preferences_enables_assistant(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    cloud: MagicMock,
+    setup_cloud: None,
+    preference: str,
+    config_class: str,
+) -> None:
+    """Test an assistant that was off at start gets the change that enables it."""
+    await cloud.client.prefs.async_update(**{preference: False})
+    client = await hass_ws_client(hass)
+
+    with patch(
+        f"homeassistant.components.cloud.{config_class}._async_prefs_updated"
+    ) as prefs_updated:
+        await client.send_json_auto_id({"type": "cloud/update_prefs", preference: True})
+        response = await client.receive_json()
+        await hass.async_block_till_done()
+
+    assert response["success"]
+    prefs_updated.assert_awaited_once()
+
+
 async def test_websocket_update_preferences(
     hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
     hass_ws_client: WebSocketGenerator,
     cloud: MagicMock,
     setup_cloud: None,
 ) -> None:
     """Test updating preference."""
+    aioclient_mock.post("http://example.com/alexa_endpoint")
     assert cloud.client.prefs.google_enabled
     assert cloud.client.prefs.alexa_enabled
     assert cloud.client.prefs.google_secure_devices_pin is None

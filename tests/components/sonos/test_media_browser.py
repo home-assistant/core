@@ -166,6 +166,41 @@ async def test_build_item_response(
     )
 
 
+@pytest.mark.parametrize(
+    ("parent_id", "media_type"),
+    [
+        pytest.param("A:ALBUMARTIST/Marillion", MediaType.ALBUM, id="artist_album"),
+        pytest.param("S://192.168.42.10/music", MEDIA_TYPE_DIRECTORY, id="share"),
+    ],
+)
+def test_get_media_finds_item_past_first_page(parent_id: str, media_type: str) -> None:
+    """Test an item after the first 100 children can be found."""
+    items = [
+        MockMusicServiceItem(
+            f"Album {number}",
+            f"{parent_id}/Album%20{number}",
+            parent_id,
+            "object.container.album.musicAlbum",
+        )
+        for number in range(150)
+    ]
+
+    def browse_by_idstring(
+        search_type: str,
+        idstring: str,
+        start: int = 0,
+        max_items: int = 100,
+        full_album_art_uri: bool = False,
+    ) -> list[MockMusicServiceItem]:
+        # Like SoCo and the speaker, zero requests every item
+        return items[: max_items or None]
+
+    music_library = MagicMock()
+    music_library.browse_by_idstring.side_effect = browse_by_idstring
+
+    assert get_media(music_library, items[-1].item_id, media_type) is items[-1]
+
+
 def test_get_media_multisegment_album_id_uses_album_segment() -> None:
     """Test `A:ALBUM/<album>/<artist>` uses album name as lookup search term."""
     music_library = MagicMock()

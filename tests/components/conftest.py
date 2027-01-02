@@ -1309,6 +1309,10 @@ async def _check_config_flow_result_translations(
             result.get("translation_domain") or integration,
             f"{key_prefix}{key}",
             result.get("description_placeholders"),
+            # ConfigFlow.async_show_menu passes the entry title as name
+            exempt=frozenset({CONF_NAME})
+            if result["type"] is FlowResultType.MENU and flow.source == SOURCE_REAUTH
+            else frozenset(),
         )
         return
 

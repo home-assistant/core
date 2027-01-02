@@ -12482,6 +12482,47 @@ async def test_add_description_placeholder_automatically_not_overwrites(
 
 
 @pytest.mark.parametrize(
+    ("description_placeholders", "expected"),
+    [
+        pytest.param(None, {"name": "test_title"}, id="entry_title"),
+        pytest.param(
+            {"name": "Custom title"}, {"name": "Custom title"}, id="custom_name"
+        ),
+    ],
+)
+async def test_add_description_placeholder_to_reauth_menu(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    description_placeholders: dict[str, str] | None,
+    expected: dict[str, str],
+) -> None:
+    """Test entry title is added to reauth menu placeholders."""
+    entry = MockConfigEntry(title="test_title", domain="test_menu")
+    entry.add_to_hass(hass)
+    mock_integration(hass, MockModule("test_menu"))
+    mock_platform(hass, "test_menu.config_flow", None)
+
+    class TestFlow(config_entries.ConfigFlow):
+        """Test flow."""
+
+        async def async_step_reauth(
+            self, entry_data: Mapping[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Show a reauth menu."""
+            return self.async_show_menu(
+                step_id="reauth",
+                menu_options=["user"],
+                description_placeholders=description_placeholders,
+            )
+
+    with mock_config_flow("test_menu", TestFlow):
+        result = await entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["description_placeholders"] == expected
+
+
+@pytest.mark.parametrize(
     ("domain", "source", "expected_log"),
     [
         ("some_integration", config_entries.SOURCE_USER, True),
