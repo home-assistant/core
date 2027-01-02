@@ -14,6 +14,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_load_fixture,
     async_load_json_array_fixture,
     async_load_json_object_fixture,
 )
@@ -388,6 +389,44 @@ async def test_settings_refresh_after_interval(
     # The home and its zones are only fetched during setup.
     assert gets["/me"] == 0
     assert gets["/homes/1/zones"] == 0
+
+
+async def test_settings_kept_after_home_fetch_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a failing weather fetch does not make the settings be fetched again."""
+    weather = await async_load_fixture(hass, "weather.json", DOMAIN)
+    failed = False
+
+    def weather_fails_once(request, context):
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise ReadTimeout
+        return weather
+
+    init_integration.get(f"{API}/homes/1/weather", text=weather_fails_once)
+    init_integration.reset_mock()
+
+    # The settings are due, and the weather fails after they are fetched.
+    await _tick(hass, freezer, timedelta(hours=6))
+    assert failed
+    gets = _gets(init_integration)
+    assert gets["/devices/WR1/temperatureOffset"] == 1
+    assert gets["/homes/1/zones/1/defaultOverlay"] == 1
+
+    # The next refresh recovers without fetching the settings again.
+    init_integration.reset_mock()
+    for _ in range(36):
+        await _tick(hass, freezer, timedelta(minutes=10))
+        if _gets(init_integration)["/homes/1/weather"]:
+            break
+    gets = _gets(init_integration)
+    assert gets["/homes/1/weather"] == 1
+    assert gets["/devices/WR1/temperatureOffset"] == 0
+    assert gets["/homes/1/zones/1/defaultOverlay"] == 0
 
 
 @pytest.mark.freeze_time("2026-01-15 10:40:00+00:00")

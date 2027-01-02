@@ -153,10 +153,12 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         devices = await self._async_update_devices()
         zones = await self._async_update_zones()
-        home = await self._async_update_home()
-
+        # The settings are in place now: a failing home fetch below must not
+        # make the next refresh fetch them all again.
         if refresh_settings:
             self._settings_updated = dt_util.utcnow()
+
+        home = await self._async_update_home()
 
         self.data["device"] = devices
         self.data["zone"] = zones
