@@ -20,12 +20,13 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import Undefined
 
 from .const import DOMAIN
 from .coordinator import HikvisionReachabilityCoordinator
+from .migration import async_migrate_random_id, is_random_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +73,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     device_id = camera.get_id
     if device_id is None:
+        if camera.auth_failed:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            )
         raise ConfigEntryNotReady(f"Unable to get device ID from {host}")
+
+    # Here and not in async_migrate_entry: only the device knows its stable ID, and
+    # connecting twice would double the failed logins when the password is rejected.
+    if is_random_id(entry.unique_id) and camera.id_source == "derived":
+        async_migrate_random_id(hass, entry, str(device_id))
 
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"

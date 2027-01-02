@@ -115,6 +115,7 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
     ):
         camera = hikcamera_mock.return_value
         camera.get_id = TEST_DEVICE_ID
+        camera.id_source = "device"
         camera.get_name = TEST_DEVICE_NAME
         camera.get_type = "Camera"
         camera.device_model = TEST_DEVICE_MODEL
