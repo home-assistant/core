@@ -17,9 +17,13 @@ from homeassistant.const import (
     CONF_USERNAME,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import aiohttp_client, device_registry as dr
+from homeassistant.helpers import (
+    aiohttp_client,
+    device_registry as dr,
+    entity_registry as er,
+)
 
 from .const import (
     API_RETRY_TIMES,
@@ -84,6 +88,25 @@ async def call_c4_api_retry(func, *func_args):
         "Failed to connect to Control4 account API after"
         f" {API_RETRY_TIMES} attempts: {exc}"
     ) from exc
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:
+    """Migrate old config entries."""
+    if entry.minor_version < 2:
+
+        @callback
+        def add_controller_id(entity_entry: er.RegistryEntry) -> dict[str, str] | None:
+            # Sensors already include the controller ID
+            if not entity_entry.unique_id.isdecimal():
+                return None
+            return {
+                "new_unique_id": (
+                    f"{entry.data[CONF_CONTROLLER_UNIQUE_ID]}_{entity_entry.unique_id}"
+                )
+            }
+
+        await er.async_migrate_entries(hass, entry.entry_id, add_controller_id)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> None:

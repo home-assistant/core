@@ -13,10 +13,12 @@ from pyControl4.error_handling import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.control4.const import DOMAIN
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 
@@ -140,3 +142,38 @@ async def test_setup_when_only_rooms_have_variables(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.states.async_entity_ids() == ["media_player.living_room"]
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("platform", "old_unique_id", "new_unique_id"),
+    [
+        (Platform.LIGHT, "345", "control4_model_00AA00AA00AA_345"),
+        (
+            Platform.SENSOR,
+            "control4_model_00AA00AA00AA_123_temperature",
+            "control4_model_00AA00AA00AA_123_temperature",
+        ),
+    ],
+)
+async def test_migrate_unique_id(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    platform: Platform,
+    old_unique_id: str,
+    new_unique_id: str,
+) -> None:
+    """Test the controller ID is added to unique IDs and customizations are kept."""
+    mock_config_entry.add_to_hass(hass)
+    entity = entity_registry.async_get_or_create(
+        platform, DOMAIN, old_unique_id, config_entry=mock_config_entry
+    )
+    entity_registry.async_update_entity(entity.entity_id, name="My name")
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.minor_version == 2
+    entity_entry = entity_registry.async_get(entity.entity_id)
+    assert entity_entry.unique_id == new_unique_id
+    assert entity_entry.name == "My name"
