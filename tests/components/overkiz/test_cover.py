@@ -3201,6 +3201,103 @@ async def test_retry_needs_reachable_device(
     assert send.await_count == sent
 
 
+@pytest.mark.parametrize(("position", "retries"), [(0, 1), (50, 0)])
+async def test_movement_during_slow_response(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    position: int,
+    retries: int,
+) -> None:
+    """Test moving a failed cover while another waits for a slow response."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    await _async_poll(
+        hass, freezer, mock_client, [_state_event(OverkizState.CORE_CLOSURE, 1, 0)]
+    )
+    send = mock_client.execute_action_group
+    release = asyncio.Event()
+
+    async def _respond(**kwargs: Any) -> str:
+        if kwargs["actions"][0].device_url == GARAGE.device_url:
+            await release.wait()
+            return "garage"
+        return "retry"
+
+    send.side_effect = _respond
+    call = hass.async_create_task(
+        hass.services.async_call(
+            COVER_DOMAIN,
+            SERVICE_CLOSE_COVER,
+            {ATTR_ENTITY_ID: GARAGE.entity_id},
+            blocking=True,
+        )
+    )
+    while send.await_count < 2:
+        await asyncio.sleep(0)
+
+    for event in (
+        _failed_event("exec-1", SHUTTER.device_url),
+        _state_event(OverkizState.CORE_CLOSURE, 1, position),
+    ):
+        await _async_poll(hass, freezer, mock_client, [event], timedelta(seconds=2))
+    release.set()
+    await call
+    await _async_wait(hass, freezer, 10)
+    assert send.await_count == 2 + retries
+
+
+async def test_external_result_during_send(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an app's command finishing while another cover waits for a response."""
+    mock_client.server_config.api_type = APIType.LOCAL
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    send = mock_client.execute_action_group
+    release = asyncio.Event()
+
+    async def _respond(**kwargs: Any) -> str:
+        await release.wait()
+        return "garage"
+
+    send.side_effect = _respond
+    await _async_poll(
+        hass,
+        freezer,
+        mock_client,
+        [execution_registered_event("app", SHUTTER.device_url, "close")],
+        UPDATE_INTERVAL,
+    )
+    assert hass.states.get(SHUTTER.entity_id).state == CoverState.CLOSING
+
+    call = hass.async_create_task(
+        hass.services.async_call(
+            COVER_DOMAIN,
+            SERVICE_CLOSE_COVER,
+            {ATTR_ENTITY_ID: GARAGE.entity_id},
+            blocking=True,
+        )
+    )
+    while not send.await_count:
+        await asyncio.sleep(0)
+    await _async_poll(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                "app", ExecutionState.COMPLETED, ExecutionState.IN_PROGRESS
+            )
+        ],
+    )
+    release.set()
+    await call
+    assert hass.states.get(SHUTTER.entity_id).state == CoverState.CLOSED
+
+
 async def test_timeout_starts_when_sent(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,

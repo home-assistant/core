@@ -178,6 +178,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         # action queue can return one id to several sends, so keep them until all
         # sends have their response
         self.sends_in_flight = 0
+        self.sent_exec_ids: set[str] = set()
         self.held_results: dict[str, OverkizHeldResult] = {}
         self.sent_commands: dict[str, OverkizSentCommands] = {}
         config_entry.async_on_unload(self.async_drop_all_retries)
@@ -238,6 +239,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             raise UpdateFailedUnreachable("Failed to connect.") from exception
         except ServerDisconnectedError:
             self.executions = {}
+            self.sent_exec_ids.clear()
 
             # During the relogin, similar exceptions can be thrown.
             try:
@@ -384,6 +386,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             }
             held.handled |= device_urls
             self.async_handle_result(held.event, device_urls)
+        else:
+            self.sent_exec_ids.add(exec_id)
         self.async_update_listeners()
         if not self.is_stateless and self.update_interval != UPDATE_INTERVAL_EXECUTION:
             self.update_interval = UPDATE_INTERVAL_EXECUTION
@@ -402,6 +406,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             command for command in commands if command.device_url not in device_urls
         }:
             self.executions[event.exec_id] = remaining
+        else:
+            self.sent_exec_ids.discard(event.exec_id)
 
     @callback
     def _async_record_positions(self) -> None:
@@ -726,7 +732,17 @@ async def on_execution_state_changed(
     if event.new_state not in (ExecutionState.COMPLETED, ExecutionState.FAILED):
         return
 
-    if coordinator.sends_in_flight:
-        coordinator.held_results[event.exec_id] = OverkizHeldResult(event)
-    else:
+    if not coordinator.sends_in_flight:
         coordinator.async_handle_result(event)
+        return
+
+    held = coordinator.held_results[event.exec_id] = OverkizHeldResult(event)
+    # Do not let a slow response for one device delay the result of another, as
+    # it could be moved in the meantime. Devices which still wait for a response
+    # handle the result once they have it
+    if event.exec_id in coordinator.sent_exec_ids:
+        held.handled = {
+            command.device_url
+            for command in coordinator.executions.get(event.exec_id, ())
+        } - coordinator.pending_sends.keys()
+        coordinator.async_handle_result(event, held.handled)
