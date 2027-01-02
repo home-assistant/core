@@ -733,13 +733,6 @@ def _local_storage_device(
     )
 
 
-@pytest.mark.parametrize(
-    ("linked", "kept_by"),
-    [
-        pytest.param(True, "pve2", id="linked_node"),
-        pytest.param(False, "pve1", id="linked_node_left_cluster"),
-    ],
-)
 async def test_migrate_local_storage_device(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
@@ -747,8 +740,6 @@ async def test_migrate_local_storage_device(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    linked: bool,
-    kept_by: str,
 ) -> None:
     """Test a device shared by the local storages of two nodes is split."""
     mock_pve2_node.storage.return_value = (
@@ -763,7 +754,7 @@ async def test_migrate_local_storage_device(
     old_device = device_registry.async_get_or_create(
         config_entry_id=entry_id,
         identifiers={(DOMAIN, f"{entry_id}_storage_local")},
-        via_device_id=node_device.id if linked else None,
+        via_device_id=node_device.id,
     )
     entity_ids = {
         node: entity_registry.async_get_or_create(
@@ -783,8 +774,52 @@ async def test_migrate_local_storage_device(
     for node, entity_id in entity_ids.items():
         device = _local_storage_device(device_registry, entry_id, node)
         assert entity_registry.async_get(entity_id).device_id == device.id
-    device = _local_storage_device(device_registry, entry_id, kept_by)
+    device = _local_storage_device(device_registry, entry_id, "pve2")
     assert device.id == old_device.id
+
+
+async def test_migrate_local_storage_device_of_departed_node(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test another node gets the old device if its node left, without its entities."""
+    mock_proxmox_client.cluster_resources.resources = [
+        resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+        if resource.node != "pve2"
+    ]
+    mock_config_entry.add_to_hass(hass)
+    entry_id = mock_config_entry.entry_id
+    old_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{entry_id}_storage_local")},
+    )
+    entity_ids = {
+        node: entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{entry_id}_{node}_local_storage_used",
+            config_entry=mock_config_entry,
+            device_id=old_device.id,
+        ).entity_id
+        for node in ("pve1", "pve2")
+    }
+    helper = entity_registry.async_get_or_create(
+        "sensor", "template", "helper", device_id=old_device.id
+    )
+    # The registry only converts devices that were not set up in this run
+    device_registry.async_config_entry_unloaded(entry_id)
+
+    await setup_integration(hass, mock_config_entry)
+
+    device = _local_storage_device(device_registry, entry_id, "pve1")
+    assert device.id == old_device.id
+    assert entity_registry.async_get(entity_ids["pve1"]).device_id == device.id
+    assert entity_registry.async_get(entity_ids["pve2"]) is None
+    assert entity_registry.async_get(helper.entity_id).device_id == device.id
 
 
 async def test_migrate_local_storage_device_of_offline_node(

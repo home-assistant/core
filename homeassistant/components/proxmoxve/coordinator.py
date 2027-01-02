@@ -638,7 +638,9 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         keeping its id.
         """
         registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
         entry_id = self.config_entry.entry_id
+        node_prefixes = tuple(f"{entry_id}_{node_name}_" for node_name in data)
         unread_nodes = self._unread_nodes(data)
         # A device that is in use waits for a reload
         in_use = {name for (_, name), shared in self.known_storages.items() if shared}
@@ -667,6 +669,15 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                         identifier, entry_id
                     )
                 ):
+                    # Entities of nodes that left the cluster would stay on the device
+                    for entity in er.async_entries_for_device(
+                        entity_registry, device.id, include_disabled_entities=True
+                    ):
+                        if (
+                            entity.config_entry_id == entry_id
+                            and not entity.unique_id.startswith(node_prefixes)
+                        ):
+                            entity_registry.async_remove(entity.entity_id)
                     registry.async_update_device(
                         device.id, new_identifiers={identifier}
                     )
