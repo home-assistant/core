@@ -19,7 +19,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.miele.const import DOMAIN
 from homeassistant.components.miele.sensor import _convert_temperature, _get_plate_count
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
+    SensorEntityCapabilityAttribute,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
@@ -657,6 +660,77 @@ async def test_laundry_wash_scenario(
     check_sensor_state(
         hass, "sensor.washing_machine_finish", "2025-05-31T16:31:00+00:00", step
     )
+
+
+@pytest.mark.parametrize("load_device_file", ["laundry.json"])
+@pytest.mark.parametrize(
+    ("protocol_version", "program_id", "expected"),
+    [
+        pytest.param(4, 2, "cottons", id="normal"),
+        pytest.param(4, 20, "large_pillows", id="pillows"),
+        pytest.param(4, 6, "warm_air", id="time-dry"),
+        pytest.param(4, 60, "dry_fresh", id="dry-fresh"),
+        pytest.param(3, 20, "large_pillows", id="protocol-3"),
+        pytest.param(2, 20, "cottons", id="legacy-cottons"),
+        pytest.param(2, 60, "warm_air", id="legacy-warm-air"),
+        pytest.param(7, 60, "warm_air", id="unsupported-protocol"),
+    ],
+)
+async def test_dryer_program(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    protocol_version: int,
+    program_id: int,
+    expected: str,
+) -> None:
+    """Test dryer program IDs shared by different protocol generations."""
+    dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
+    dryer["ident"]["protocolVersion"] = protocol_version
+    dryer["state"]["ProgramID"]["value_raw"] = program_id
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.tumble_dryer_program")
+    assert state is not None
+    assert state.state == expected
+    assert expected in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+
+
+@pytest.mark.parametrize("load_device_file", ["laundry.json"])
+async def test_dryer_program_protocol_updates(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Learn the dryer protocol when it arrives and retain it across partial updates."""
+    dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
+    del dryer["ident"]["protocolVersion"]
+    dryer["state"]["ProgramID"]["value_raw"] = 60
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "sensor.tumble_dryer_program"
+    state = hass.states.get(entity_id)
+    assert state.state == "warm_air"
+    assert "dry_fresh" not in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+
+    push = get_data_callback(mock_miele_client)
+    update = await async_load_json_object_fixture(hass, "laundry.json", DOMAIN)
+    update["DummyDryer"]["state"]["ProgramID"]["value_raw"] = 60
+    await push(update)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "dry_fresh"
+
+    dryer["state"]["ProgramID"]["value_raw"] = 20
+    await push({"DummyDryer": dryer})
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "large_pillows"
+
+    update["DummyDryer"]["ident"]["protocolVersion"] = 2
+    await push(update)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.state == "warm_air"
+    assert "dry_fresh" not in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
 
 
 @pytest.mark.parametrize("load_device_file", ["laundry.json"])
