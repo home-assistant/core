@@ -29,7 +29,11 @@ from .const import (
 )
 from .ipdb import get_device_platforms
 from .services import async_setup_services
-from .utils import add_insteon_events, register_new_device_callback
+from .utils import (
+    add_insteon_events,
+    device_serial_number,
+    register_new_device_callback,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -155,5 +159,6 @@ def create_insteon_device(hass, device, config_entry_id):
         manufacturer="SmartLabs, Inc",
         name=f"{device.description} {device.address}",
         model=f"{device.model} ({device.cat!r}, 0x{device.subcat:02x})",
+        serial_number=device_serial_number(device),
         sw_version=f"{device.firmware:02x} Engine Version: {device.engine_version}",
     )

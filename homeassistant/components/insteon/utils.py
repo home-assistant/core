@@ -9,6 +9,7 @@ from pyinsteon.address import Address
 from pyinsteon.constants import ALDBStatus, DeviceAction
 from pyinsteon.device_types.device_base import Device
 from pyinsteon.events import OFF_EVENT, OFF_FAST_EVENT, ON_EVENT, ON_FAST_EVENT, Event
+from pyinsteon.x10_address import X10Address
 
 from homeassistant.components import usb
 from homeassistant.const import CONF_ADDRESS, Platform
@@ -167,6 +168,17 @@ def async_add_insteon_devices(
         async_add_insteon_entities(
             hass, platform, entity_type, async_add_entities, discovery_info
         )
+
+
+def device_serial_number(device: Device) -> str | None:
+    """Return the serial number of a device: its Insteon address.
+
+    An X10 address is the house and unit code chosen by the user, not an
+    identifier of the device, so X10 devices have no serial number.
+    """
+    if isinstance(device.address, X10Address):
+        return None
+    return str(device.address)
 
 
 def find_property(device: Device, name: str) -> Any:
