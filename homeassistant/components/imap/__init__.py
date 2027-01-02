@@ -6,7 +6,7 @@ from aioimaplib import IMAP4_SSL, AioImapException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -46,6 +46,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ImapConfigEntry) -> None:
     """Set up imap from a config entry."""
+    if hass.state is not CoreState.running:
+        # Automations do not listen for events yet, setup is retried after startup
+        raise ConfigEntryNotReady
+
     try:
         imap_client: IMAP4_SSL = await connect_to_server(dict(entry.data))
     except InvalidAuth as err:

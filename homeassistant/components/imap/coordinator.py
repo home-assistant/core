@@ -20,7 +20,7 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     CONTENT_TYPE_TEXT_PLAIN,
 )
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -392,9 +392,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 return
 
             self.hass.bus.fire(EVENT_IMAP, data)
-            # Automations miss an event that is sent during startup
-            if self.hass.state is CoreState.running:
-                self._last_message_id = message_id
+            self._last_message_id = message_id
             _LOGGER.debug(
                 "Message with id %s (%s) processed,"
                 " sender: %s, subject: %s, initial: %s",
@@ -465,9 +463,9 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 self.imap_client = None
 
     async def shutdown(self, *_: Any) -> None:
-        """Store the last message processed and close resources."""
-        self._store.async_delay_save(lambda: {"message_id": self._last_message_id})
+        """Close resources and store the last message processed."""
         await self._cleanup(log_error=True)
+        self._store.async_delay_save(lambda: {"message_id": self._last_message_id})
 
     def _update_diagnostics(self, data: dict[str, Any]) -> None:
         """Update the diagnostics."""
