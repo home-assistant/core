@@ -2,11 +2,15 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "wrong_device": "Device ID does not match the existing configuration. Please use the correct device credentials."
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unidentified_ventilation_unit": "[%key:component::airobot::config::error::unidentified_ventilation_unit%]",
+      "wrong_device": "Device ID does not match the existing configuration. Please use the correct device credentials.",
+      "wrong_ventilation_unit": "A different ventilation unit answered at this address."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unidentified_ventilation_unit": "Home Assistant couldn't read a valid serial number. Try again. If the problem persists, check that the unit can report its serial number over Modbus TCP.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -15,7 +19,7 @@
           "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
-          "password": "[%key:component::airobot::config::step::user::data_description::password%]"
+          "password": "[%key:component::airobot::config::step::thermostat::data_description::password%]"
         },
         "description": "Airobot thermostat {device_id} discovered at {host}. Enter the password to complete setup. Find the password in the thermostat settings menu under Connectivity → Mobile app."
       },
@@ -24,7 +28,7 @@
           "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
-          "password": "[%key:component::airobot::config::step::user::data_description::password%]"
+          "password": "[%key:component::airobot::config::step::thermostat::data_description::password%]"
         },
         "description": "The authentication for Airobot thermostat at {host} (Device ID: {username}) has expired. Please enter the password to reauthenticate. Find the password in the thermostat settings menu under Connectivity → Mobile app."
       },
@@ -32,16 +36,25 @@
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]",
-          "username": "[%key:component::airobot::config::step::user::data::username%]"
+          "username": "[%key:component::airobot::config::step::thermostat::data::username%]"
         },
         "data_description": {
-          "host": "[%key:component::airobot::config::step::user::data_description::host%]",
-          "password": "[%key:component::airobot::config::step::user::data_description::password%]",
-          "username": "[%key:component::airobot::config::step::user::data_description::username%]"
+          "host": "[%key:component::airobot::config::step::thermostat::data_description::host%]",
+          "password": "[%key:component::airobot::config::step::thermostat::data_description::password%]",
+          "username": "[%key:component::airobot::config::step::thermostat::data_description::username%]"
         },
         "description": "Update your Airobot thermostat connection details. Note: The Device ID must remain the same as the original configuration."
       },
-      "user": {
+      "reconfigure_ventilation": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Airobot ventilation unit."
+        },
+        "description": "Update your Airobot ventilation unit connection details."
+      },
+      "thermostat": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]",
@@ -53,6 +66,24 @@
           "username": "The thermostat Device ID (e.g., T01XXXXXX)."
         },
         "description": "Enter your Airobot thermostat connection details. Find the Device ID and password in the thermostat settings menu under Connectivity → Mobile app."
+      },
+      "user": {
+        "menu_options": {
+          "thermostat": "Thermostat",
+          "ventilation": "Ventilation unit"
+        }
+      },
+      "ventilation": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Airobot ventilation unit. Modbus TCP must be enabled on the device."
+        },
+        "description": "Enter your Airobot ventilation unit connection details."
+      },
+      "vu_dhcp_confirm": {
+        "description": "Airobot ventilation unit {serial_number} discovered at {host}. Confirm to complete setup."
       }
     }
   },
@@ -77,11 +108,65 @@
       "errors": {
         "name": "Error count"
       },
+      "exhaust_air_humidity": {
+        "name": "Exhaust air humidity"
+      },
+      "exhaust_air_temperature": {
+        "name": "Exhaust air temperature"
+      },
+      "extra_humidity": {
+        "name": "Extra humidity"
+      },
+      "extra_temperature": {
+        "name": "Extra temperature"
+      },
+      "extract_air_humidity": {
+        "name": "Extract air humidity"
+      },
+      "extract_air_temperature": {
+        "name": "Extract air temperature"
+      },
+      "extract_airflow": {
+        "name": "Extract airflow"
+      },
+      "extract_fan_level": {
+        "name": "Extract fan level"
+      },
+      "extract_fan_rpm": {
+        "name": "Extract fan speed"
+      },
       "floor_temperature": {
         "name": "Floor temperature"
       },
+      "heat_recovery_efficiency": {
+        "name": "Heat recovery efficiency"
+      },
       "heating_uptime": {
         "name": "Heating uptime"
+      },
+      "outside_air_humidity": {
+        "name": "Outside air humidity"
+      },
+      "outside_air_temperature": {
+        "name": "Outside air temperature"
+      },
+      "supply_air_humidity": {
+        "name": "Supply air humidity"
+      },
+      "supply_air_temperature": {
+        "name": "Supply air temperature"
+      },
+      "supply_airflow": {
+        "name": "Supply airflow"
+      },
+      "supply_fan_level": {
+        "name": "Supply fan level"
+      },
+      "supply_fan_rpm": {
+        "name": "Supply fan speed"
+      },
+      "voc_index": {
+        "name": "VOC index"
       }
     },
     "switch": {
@@ -103,6 +188,9 @@
     "connection_failed": {
       "message": "Failed to communicate with device."
     },
+    "modbus_link_conflict": {
+      "message": "The ventilation unit at {host} is already in use by another integration with different Modbus settings."
+    },
     "set_preset_mode_failed": {
       "message": "Failed to set preset mode to {preset_mode}."
     },
@@ -117,6 +205,15 @@
     },
     "switch_turn_on_failed": {
       "message": "Failed to turn on {switch}."
+    },
+    "wrong_ventilation_unit": {
+      "message": "A different ventilation unit answered at {host}."
+    }
+  },
+  "issues": {
+    "wrong_ventilation_unit": {
+      "description": "A different ventilation unit answered at {host}. Home Assistant stopped updating the sensors for {name} to avoid showing readings from the wrong unit.\n\n1. Check the Ethernet IP address of {name} in the Airobot app.\n2. Go to **Settings** > **Devices & services** > **Airobot**.\n3. Open the menu for {name}, select **Reconfigure**, and enter the current address.\n\nUpdates resume when the unit reports the expected serial number.",
+      "title": "Check the address of {name}"
     }
   }
 }

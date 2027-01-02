@@ -7,7 +7,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from .coordinator import AirobotConfigEntry
+from .coordinator import AirobotConfigEntry, AirobotVUCoordinator
 
 TO_REDACT_CONFIG = [CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_USERNAME]
 
@@ -17,6 +17,12 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     coordinator = entry.runtime_data
+
+    if isinstance(coordinator, AirobotVUCoordinator):
+        return {
+            "entry_data": async_redact_data(entry.data, TO_REDACT_CONFIG),
+            "data": asdict(coordinator.data),
+        }
 
     return {
         "entry_data": async_redact_data(entry.data, TO_REDACT_CONFIG),

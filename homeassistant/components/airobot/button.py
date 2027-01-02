@@ -17,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import AirobotConfigEntry, AirobotDataUpdateCoordinator
+from .coordinator import AirobotDataUpdateCoordinator, AirobotThermostatConfigEntry
 from .entity import AirobotEntity
 
 PARALLEL_UPDATES = 0
@@ -49,7 +49,7 @@ BUTTON_TYPES: tuple[AirobotButtonEntityDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: AirobotConfigEntry,
+    entry: AirobotThermostatConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Airobot button entities."""

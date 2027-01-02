@@ -6,7 +6,15 @@ from dataclasses import dataclass
 import logging
 from typing import Any, override
 
+from modbus_connection import ModbusTcpParams
 import probatio
+from pyairobotmodbus import DEFAULT_PORT, DEFAULT_UNIT_ID, AirobotModbusClient
+from pyairobotmodbus.exceptions import (
+    AirobotError as VUError,
+    AirobotInvalidDataError,
+    AirobotReadError,
+)
+from pyairobotmodbus.models import AirobotIdentity
 from pyairobotrest import AirobotClient
 from pyairobotrest.exceptions import (
     AirobotAuthError,
@@ -15,22 +23,44 @@ from pyairobotrest.exceptions import (
     AirobotTimeoutError,
 )
 
-from homeassistant.config_entries import ConfigFlow as BaseConfigFlow, ConfigFlowResult
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
+from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    ConfigFlow as BaseConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .const import DOMAIN
+from .const import (
+    CONF_DEVICE_TYPE,
+    DEVICE_TYPE_THERMOSTAT,
+    DEVICE_TYPE_VENTILATION,
+    DOMAIN,
+    INVALID_VU_SERIAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_DATA_SCHEMA = probatio.Schema(
+DISCOVERY_RETRY_DELAY = 1
+
+STEP_THERMOSTAT_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_HOST): str,
         probatio.Required(CONF_USERNAME): str,
         probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+    }
+)
+
+STEP_VENTILATION_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_HOST): str,
     }
 )
 
@@ -46,7 +76,7 @@ class DeviceInfo:
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> DeviceInfo:
     """Validate the user input allows us to connect.
 
-    Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
+    Data has the keys from STEP_THERMOSTAT_DATA_SCHEMA with values provided by the user.
     """
     session = async_get_clientsession(hass)
 
@@ -78,6 +108,35 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> DeviceInf
     return DeviceInfo(title=title, device_id=status.device_id)
 
 
+async def validate_ventilation_input(
+    hass: HomeAssistant, host: str, *, discovery: bool = False
+) -> AirobotIdentity:
+    """Read the unit's identity and validate sensor access before setup."""
+    params = ModbusTcpParams(host=host, port=DEFAULT_PORT)
+    try:
+        async with async_get_temporary_unit(hass, params, DEFAULT_UNIT_ID) as unit:
+            client = AirobotModbusClient(unit)
+            retry = discovery
+            while True:
+                try:
+                    identity = await client.async_get_identity()
+                except (AirobotReadError, AirobotInvalidDataError) as err:
+                    if not retry:
+                        raise CannotIdentify from err
+                    # DHCP may not report the same address again after a busy response.
+                    retry = False
+                    await asyncio.sleep(DISCOVERY_RETRY_DELAY)
+                else:
+                    break
+            if identity.serial_number == INVALID_VU_SERIAL:
+                raise CannotIdentify
+            if not discovery:
+                await client.async_get_data()
+            return identity
+    except (VUError, ModbusDeviceInUseError) as err:
+        raise CannotConnect from err
+
+
 class AirobotConfigFlow(BaseConfigFlow, domain=DOMAIN):
     """Handle a config flow for Airobot."""
 
@@ -86,21 +145,132 @@ class AirobotConfigFlow(BaseConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the config flow."""
-        self._discovered_host: str | None = None
+        self._discovered_host: str
         self._discovered_mac: str | None = None
         self._discovered_device_id: str | None = None
+
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the initial step - show menu to choose device type."""
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=["thermostat", "ventilation"],
+        )
+
+    async def async_step_thermostat(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle thermostat setup."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                info = await validate_input(self.hass, user_input)
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                # Use device ID as unique ID to prevent duplicates
+                await self.async_set_unique_id(info.device_id)
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=info.title,
+                    data={
+                        **user_input,
+                        CONF_DEVICE_TYPE: DEVICE_TYPE_THERMOSTAT,
+                    },
+                )
+
+        return self.async_show_form(
+            step_id="thermostat",
+            data_schema=STEP_THERMOSTAT_DATA_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_ventilation(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle ventilation unit setup."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                identity = await validate_ventilation_input(
+                    self.hass, user_input[CONF_HOST]
+                )
+            except CannotIdentify:
+                errors["base"] = "unidentified_ventilation_unit"
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                await self.async_set_unique_id(identity.serial_number)
+                self._abort_if_unique_id_configured(updates=user_input)
+                return self._async_create_ventilation_entry(
+                    user_input[CONF_HOST], identity
+                )
+
+        return self.async_show_form(
+            step_id="ventilation",
+            data_schema=STEP_VENTILATION_DATA_SCHEMA,
+            errors=errors,
+        )
+
+    def _async_create_ventilation_entry(
+        self, host: str, identity: AirobotIdentity
+    ) -> ConfigFlowResult:
+        """Create a ventilation entry with its serial number in the title."""
+        return self.async_create_entry(
+            title=f"Airobot Ventilation {identity.serial_number}",
+            data={CONF_HOST: host, CONF_DEVICE_TYPE: DEVICE_TYPE_VENTILATION},
+        )
 
     @override
     async def async_step_dhcp(
         self, discovery_info: DhcpServiceInfo
     ) -> ConfigFlowResult:
         """Handle DHCP discovery."""
-        # Store the discovered IP address and MAC
         self._discovered_host = discovery_info.ip
+        hostname = discovery_info.hostname.lower()
+
+        if hostname == "airobot-ventilation":
+            try:
+                identity = await validate_ventilation_input(
+                    self.hass, discovery_info.ip, discovery=True
+                )
+            except CannotIdentify:
+                return self.async_abort(reason="unidentified_ventilation_unit")
+            except CannotConnect:
+                return self.async_abort(reason="cannot_connect")
+
+            # Replace a pending discovery if the same unit moved to a new address.
+            for flow in self._async_in_progress(
+                match_context={
+                    "source": SOURCE_DHCP,
+                    "unique_id": identity.serial_number,
+                }
+            ):
+                if flow["context"]["title_placeholders"]["host"] != discovery_info.ip:
+                    self.hass.config_entries.flow.async_abort(flow["flow_id"])
+            self.context["title_placeholders"] = {
+                "host": discovery_info.ip,
+                "serial_number": identity.serial_number,
+            }
+            await self.async_set_unique_id(identity.serial_number)
+            self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.ip})
+            return await self.async_step_vu_dhcp_confirm()
+
         self._discovered_mac = discovery_info.macaddress
 
         # Extract device_id from hostname (format: airobot-thermostat-t01xxxxxx)
-        hostname = discovery_info.hostname.lower()
         device_id = hostname.replace("airobot-thermostat-", "").upper()
         self._discovered_device_id = device_id
         # Set unique_id to device_id for duplicate detection
@@ -134,9 +304,10 @@ class AirobotConfigFlow(BaseConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                # Store MAC address in config entry data
+                # Store MAC address and device type in config entry data
                 if self._discovered_mac:
                     data[CONF_MAC] = self._discovered_mac
+                data[CONF_DEVICE_TYPE] = DEVICE_TYPE_THERMOSTAT
 
                 return self.async_create_entry(title=info.title, data=data)
 
@@ -155,39 +326,49 @@ class AirobotConfigFlow(BaseConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    @override
-    async def async_step_user(
+    async def async_step_vu_dhcp_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle the initial step."""
+        """Handle DHCP discovery confirmation for ventilation unit."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
             try:
-                info = await validate_input(self.hass, user_input)
+                identity = await validate_ventilation_input(
+                    self.hass, self._discovered_host
+                )
+            except CannotIdentify:
+                errors["base"] = "unidentified_ventilation_unit"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
             else:
-                # Use device ID as unique ID to prevent duplicates
-                await self.async_set_unique_id(info.device_id)
+                # The address may have changed hands while confirmation was open.
+                if identity.serial_number != self.unique_id:
+                    return self.async_abort(reason="wrong_ventilation_unit")
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title=info.title, data=user_input)
+                return self._async_create_ventilation_entry(
+                    self._discovered_host, identity
+                )
 
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+            step_id="vu_dhcp_confirm",
+            description_placeholders=self.context["title_placeholders"],
+            errors=errors,
         )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle reconfiguration of the integration."""
-        errors: dict[str, str] = {}
         reconfigure_entry = self._get_reconfigure_entry()
+
+        if reconfigure_entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_VENTILATION:
+            return await self.async_step_reconfigure_ventilation(user_input)
+
+        errors: dict[str, str] = {}
 
         if user_input is not None:
             try:
@@ -213,7 +394,42 @@ class AirobotConfigFlow(BaseConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                STEP_USER_DATA_SCHEMA, reconfigure_entry.data
+                STEP_THERMOSTAT_DATA_SCHEMA, reconfigure_entry.data
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure_ventilation(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration for ventilation unit."""
+        errors: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            try:
+                identity = await validate_ventilation_input(
+                    self.hass, user_input[CONF_HOST]
+                )
+            except CannotIdentify:
+                errors["base"] = "unidentified_ventilation_unit"
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                await self.async_set_unique_id(identity.serial_number)
+                self._abort_if_unique_id_mismatch(reason="wrong_ventilation_unit")
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry,
+                    data_updates=user_input,
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure_ventilation",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_VENTILATION_DATA_SCHEMA, reconfigure_entry.data
             ),
             errors=errors,
         )
@@ -271,6 +487,10 @@ class AirobotConfigFlow(BaseConfigFlow, domain=DOMAIN):
 
 class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""
+
+
+class CannotIdentify(HomeAssistantError):
+    """The ventilation unit did not return a valid serial number."""
 
 
 class InvalidAuth(HomeAssistantError):

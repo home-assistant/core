@@ -291,9 +291,11 @@
       "name": "Airobot",
       "integration_type": "device",
       "categories": [
+        "climate.fans_ventilation",
         "climate.thermostats_heating"
       ],
       "connectivity": [
+        "modbus",
         "network"
       ],
       "config_flow": true,
