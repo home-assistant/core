@@ -1,5 +1,9 @@
 {
   "config": {
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "cannot_fetch_prices": "Could not retrieve today's electricity prices. Try again later."
+    },
     "step": {
       "user": {
         "description": "[%key:common::config_flow::description::confirm_setup%]"
@@ -80,6 +84,9 @@
       "init": {
         "data": {
           "electricity_price_interval": "Electricity price interval"
+        },
+        "data_description": {
+          "electricity_price_interval": "Choose hourly or 15-minute prices for electricity sensors. This does not change how often prices are fetched or the interval used by actions."
         }
       }
     }
