@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 from aioshelly.block_device import COAP
 from aioshelly.common import ConnectionOptions
 from aioshelly.const import (
+    BLU_TRV_IDENTIFIER,
     DEFAULT_HTTPS_PORT,
     MODEL_2PM_G3,
     MODEL_BLU_GATEWAY_G3,
@@ -22,6 +23,7 @@ from aioshelly.exceptions import (
     RpcCallError,
 )
 from aioshelly.rpc_device.utils import bluetooth_mac_from_primary_mac
+import attr
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -31,11 +33,14 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
 )
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.shelly.const import (
     BLE_SCANNER_FIRMWARE_UNSUPPORTED_ISSUE_ID,
     BLE_SCANNER_MIN_FIRMWARE,
     BLOCK_EXPECTED_SLEEP_PERIOD,
     BLOCK_WRONG_SLEEP_PERIOD,
+    BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
     CONF_SLEEP_PERIOD,
@@ -48,7 +53,12 @@ from homeassistant.components.shelly.const import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntry,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_MODEL,
@@ -60,10 +70,13 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.device_registry import (
+    CONNECTION_BLUETOOTH,
     CONNECTION_NETWORK_MAC,
     EVENT_DEVICE_REGISTRY_UPDATED,
     AnyDeviceEntry,
     ChildDeviceEntry,
+    DeviceEntry,
+    DeviceEntryDisabler,
     DeviceRegistry,
     format_mac,
 )
@@ -80,7 +93,12 @@ from . import (
     register_legacy_sub_device,
 )
 
+BLU_TRV_ADDR = "f8:44:77:25:f0:dd"
+OTHER_MAC = "AABBCCDDEEFF"
 FIRMWARE_UNSUPPORTED_ID = FIRMWARE_UNSUPPORTED_ISSUE_ID.format(unique=MOCK_MAC)
+BLU_TRV_MULTIPLE_GATEWAYS_ID = BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
+    unique=MOCK_MAC, addr="F8447725F0DD"
+)
 
 
 async def test_custom_coap_port(
@@ -968,6 +986,489 @@ async def test_blu_trv_stale_device_removal(
     assert device_registry.async_get(trv_201_entry.device_id) is None
 
 
+def _register_blu_trv_device(
+    device_registry: DeviceRegistry,
+    entry: MockConfigEntry,
+    mac: str,
+    addr: str = BLU_TRV_ADDR,
+) -> DeviceEntry:
+    """Register a gateway and a BLU TRV sub-device for a config entry."""
+    gateway = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(CONNECTION_NETWORK_MAC, format_mac(mac))},
+        identifiers={(DOMAIN, mac)},
+    )
+    return device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(CONNECTION_BLUETOOTH, addr)},
+        identifiers={(DOMAIN, addr)},
+        via_device_id=gateway.id,
+        name="TRV-Name",
+    )
+
+
+def _trv_entities(
+    entity_registry: EntityRegistry, entry: MockConfigEntry
+) -> list[er.RegistryEntry]:
+    """Return entities of the entry that belong to the BLU TRVs."""
+    return [
+        entity
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+        if "blutrv:200" in entity.unique_id
+    ]
+
+
+async def test_blu_trv_handled_by_other_gateway(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_blu_trv: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test BLU TRV registered under another gateway is not set up."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    other_trv = _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    # The firmware update entity is only created for a TRV reporting its version
+    monkeypatch.setitem(mock_blu_trv.status["blutrv:201"], "fw_ver", "v1.2.10")
+
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    assert _trv_entities(entity_registry, entry) == []
+    assert hass.states.get("climate.trv_name") is None
+    # The TRV paired with this gateway only is still set up
+    assert hass.states.get("climate.trv_201") is not None
+    assert hass.states.get("update.trv_201_firmware") is not None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+        )
+        is None
+    )
+    assert device_registry.async_get(other_trv.id) is not None
+    issue = issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+    assert issue is not None
+    assert issue.translation_key == "blu_trv_multiple_gateways"
+    assert issue.translation_placeholders == {
+        "trv_name": "TRV-Name",
+        "gateway_name": entry.title,
+        "other_gateway_name": other_entry.title,
+    }
+    assert not issue.is_fixable
+    assert issue.config_entry_id == entry.entry_id
+
+
+@pytest.mark.parametrize(
+    ("mac_order", "own_is_older"),
+    [((MOCK_MAC, OTHER_MAC), True), ((OTHER_MAC, MOCK_MAC), False)],
+)
+async def test_blu_trv_existing_duplicate(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    mac_order: tuple[str, str],
+    own_is_older: bool,
+) -> None:
+    """Test the older of two duplicated BLU TRV devices is kept."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True)
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+
+    entries = {MOCK_MAC: entry, OTHER_MAC: other_entry}
+    for mac in mac_order:
+        _register_blu_trv_device(device_registry, entries[mac], mac)
+        freezer.tick(1)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    own_trv = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+    )
+    assert (own_trv is not None) is own_is_older
+    assert (hass.states.get("climate.trv_name") is not None) is own_is_older
+    assert bool(_trv_entities(entity_registry, entry)) is own_is_older
+
+
+@pytest.mark.parametrize("primary_mac", [MOCK_MAC, OTHER_MAC])
+@pytest.mark.parametrize("trv_ids", [("a" * 32, "b" * 32), ("b" * 32, "a" * 32)])
+@pytest.mark.usefixtures("freezer")
+async def test_blu_trv_migrated_duplicate_keeps_composite_primary(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    primary_mac: str,
+    trv_ids: tuple[str, str],
+) -> None:
+    """Test the split of the composite's primary entry wins a created_at tie."""
+    entries = {
+        mac: await init_integration(
+            hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True, unique_id=mac
+        )
+        for mac in (MOCK_MAC, OTHER_MAC)
+    }
+    # Simulate a device registry migration split of one composite TRV device
+    for mac, trv_id in zip((MOCK_MAC, OTHER_MAC), trv_ids, strict=True):
+        trv = _register_blu_trv_device(device_registry, entries[mac], mac)
+        del device_registry._devices[trv.id]
+        device_registry._devices[trv_id] = attr.evolve(
+            trv,
+            id=trv_id,
+            composite_device_id="composite",
+            composite_primary_config_entry=entries[primary_mac].entry_id,
+        )
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert [device.config_entry_id for device in trv_devices] == [
+        entries[primary_mac].entry_id
+    ]
+
+
+@pytest.mark.parametrize("setup_order", [(MOCK_MAC, OTHER_MAC), (OTHER_MAC, MOCK_MAC)])
+async def test_blu_trv_duplicate_removal_keeps_shared_entities(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    setup_order: tuple[str, str],
+) -> None:
+    """Test shared BLU TRV entities of the removed duplicate keep their settings."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    entries = {
+        mac: await init_integration(
+            hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True, unique_id=mac
+        )
+        for mac in (MOCK_MAC, OTHER_MAC)
+    }
+    _register_blu_trv_device(device_registry, entries[MOCK_MAC], MOCK_MAC)
+    freezer.tick(1)
+    loser_trv = _register_blu_trv_device(device_registry, entries[OTHER_MAC], OTHER_MAC)
+    shared = {
+        "climate.custom_trv": (CLIMATE_DOMAIN, f"{BLU_TRV_ADDR}-blutrv:200"),
+        "button.custom_calibrate": (BUTTON_DOMAIN, "F8447725F0DD-blutrv:200-calibrate"),
+    }
+    for entity_id, (domain, unique_id) in shared.items():
+        entity = entity_registry.async_get_or_create(
+            domain,
+            DOMAIN,
+            unique_id,
+            config_entry=entries[OTHER_MAC],
+            device_id=loser_trv.id,
+        )
+        entity_registry.async_update_entity(
+            entity.entity_id, new_entity_id=entity_id, name="Custom name"
+        )
+
+    for mac in setup_order:
+        assert await hass.config_entries.async_setup(entries[mac].entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert len(trv_devices) == 1
+    assert trv_devices[0].config_entry_id == entries[MOCK_MAC].entry_id
+    for entity_id, (_, unique_id) in shared.items():
+        entity = entity_registry.async_get(entity_id)
+        assert entity is not None
+        assert entity.unique_id == unique_id
+        assert entity.name == "Custom name"
+        assert entity.device_id == trv_devices[0].id
+        assert entity.config_entry_id == entries[MOCK_MAC].entry_id
+        assert hass.states.get(entity_id) is not None
+
+
+async def test_blu_trv_other_gateway_device_disabled(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+) -> None:
+    """Test BLU TRV is set up when the other gateway's device is disabled."""
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=OTHER_MAC, disabled_by=ConfigEntryDisabler.USER
+    )
+    other_entry.add_to_hass(hass)
+    other_trv = _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    assert other_trv.disabled_by is DeviceEntryDisabler.CONFIG_ENTRY
+
+    await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    assert hass.states.get("climate.trv_name") is not None
+
+
+async def test_blu_trv_other_gateway_device_disabled_by_user(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+) -> None:
+    """Test the TRV is kept when the older device of another gateway is disabled."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    other_trv = _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    device_registry.async_update_device(
+        other_trv.id, disabled_by=DeviceEntryDisabler.USER
+    )
+
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    assert hass.states.get("climate.trv_name") is not None
+    assert _trv_entities(entity_registry, entry)
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+        )
+        is not None
+    )
+
+
+async def test_blu_trv_concurrent_gateway_setup(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a BLU TRV paired with two gateways is set up by one gateway only."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True)
+    other_entry = await init_integration(
+        hass,
+        3,
+        model=MODEL_BLU_GATEWAY_G3,
+        skip_setup=True,
+        unique_id=OTHER_MAC,
+    )
+
+    # Loading the integration sets up all its config entries concurrently
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert len(trv_devices) == 1
+    owner_entry_id = trv_devices[0].config_entry_id
+    assert owner_entry_id in (entry.entry_id, other_entry.entry_id)
+
+    trv_entities = [
+        (entity.config_entry_id, entity.unique_id)
+        for config_entry in (entry, other_entry)
+        for entity in _trv_entities(entity_registry, config_entry)
+    ]
+    assert trv_entities
+    assert {config_entry_id for config_entry_id, _ in trv_entities} == {owner_entry_id}
+    assert len({unique_id for _, unique_id in trv_entities}) == len(trv_entities)
+    skipping_entries = [
+        config_entry
+        for config_entry in (entry, other_entry)
+        if config_entry.entry_id != owner_entry_id
+    ]
+    assert {
+        issue.config_entry_id
+        for issue in issue_registry.issues.values()
+        if issue.translation_key == "blu_trv_multiple_gateways"
+    } == {skipping_entries[0].entry_id}
+
+
+async def test_blu_trv_own_device_disabled_by_user(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a disabled older device does not make its gateway the owner."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True)
+    other_entry = await init_integration(
+        hass,
+        3,
+        model=MODEL_BLU_GATEWAY_G3,
+        skip_setup=True,
+        unique_id=OTHER_MAC,
+    )
+    own_trv = _register_blu_trv_device(device_registry, entry, MOCK_MAC)
+    device_registry.async_update_device(
+        own_trv.id, disabled_by=DeviceEntryDisabler.USER
+    )
+    freezer.tick(1)
+    _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert [device.config_entry_id for device in trv_devices] == [other_entry.entry_id]
+    trv_entities = [
+        (entity.config_entry_id, entity.unique_id)
+        for config_entry in (entry, other_entry)
+        for entity in _trv_entities(entity_registry, config_entry)
+    ]
+    assert trv_entities
+    assert {config_entry_id for config_entry_id, _ in trv_entities} == {
+        other_entry.entry_id
+    }
+    assert len({unique_id for _, unique_id in trv_entities}) == len(trv_entities)
+
+
+async def test_blu_trv_reloaded_when_blocking_device_removed(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a skipped BLU TRV is set up once the blocking device is removed."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    other_trv = _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    assert _trv_entities(entity_registry, entry) == []
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    device_registry.async_remove_device(other_trv.id)
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+        )
+        is not None
+    )
+    assert _trv_entities(entity_registry, entry)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_reloaded_when_owner_gateway_disabled(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a skipped BLU TRV is set up once the owning gateway is disabled."""
+    other_entry = await init_integration(
+        hass, 3, model=MODEL_BLU_GATEWAY_G3, unique_id=OTHER_MAC
+    )
+    freezer.tick(1)
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    await hass.config_entries.async_set_disabled_by(
+        other_entry.entry_id, ConfigEntryDisabler.USER
+    )
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+        )
+        is not None
+    )
+    state = hass.states.get("climate.trv_name")
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_reload_debounced_when_blocking_devices_removed(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing several blocking devices reloads the skipping entry once."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    other_trvs = [
+        _register_blu_trv_device(device_registry, other_entry, OTHER_MAC),
+        _register_blu_trv_device(
+            device_registry, other_entry, OTHER_MAC, "f8:44:77:25:f0:de"
+        ),
+    ]
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        for other_trv in other_trvs:
+            device_registry.async_remove_device(other_trv.id)
+        freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
+async def test_blu_trv_issue_deleted_when_entry_removed(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the multiple gateways issue is deleted with the config entry."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_issue_deleted_when_trv_unpaired(
+    hass: HomeAssistant,
+    device_registry: DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_blu_trv: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the multiple gateways issue is deleted when the TRV is unpaired."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+    monkeypatch.delitem(mock_blu_trv.config, "blutrv:200")
+    monkeypatch.delitem(mock_blu_trv.status, "blutrv:200")
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID) is None
+
+
+async def test_blu_trv_all_handled_by_other_gateway(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+) -> None:
+    """Test no TRV update coordinator or entities when all TRVs are skipped."""
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
+    other_entry.add_to_hass(hass)
+    _register_blu_trv_device(device_registry, other_entry, OTHER_MAC)
+    _register_blu_trv_device(
+        device_registry, other_entry, OTHER_MAC, "f8:44:77:25:f0:de"
+    )
+
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+
+    assert entry.runtime_data.rpc_blu_trv_update is None
+    assert not [
+        entity
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+        if entity.domain == UPDATE_DOMAIN and BLU_TRV_IDENTIFIER in entity.unique_id
+    ]
+    assert hass.states.get("climate.test_name") is not None
+
+
 @pytest.mark.parametrize(
     "register_func",
     [
@@ -1213,3 +1714,71 @@ async def test_rpc_disabled_ble_scanner_does_not_wait_at_startup(
     assert entry.state is ConfigEntryState.LOADED
     block_event.set()
     await hass.async_block_till_done()
+
+
+async def test_blu_trv_reenabled_gateway_does_not_take_running_trv(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a re-enabled gateway does not take a BLU TRV another gateway runs."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    assert _trv_entities(entity_registry, entry)
+
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    freezer.tick(1)
+    other_entry = await init_integration(
+        hass, 3, model=MODEL_BLU_GATEWAY_G3, unique_id=OTHER_MAC
+    )
+    assert _trv_entities(entity_registry, other_entry)
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert [device.config_entry_id for device in trv_devices] == [other_entry.entry_id]
+    assert _trv_entities(entity_registry, entry) == []
+    trv_entities = _trv_entities(entity_registry, other_entry)
+    assert trv_entities
+    assert len({entity.unique_id for entity in trv_entities}) == len(trv_entities)
+    assert issue_registry.async_get_issue(DOMAIN, BLU_TRV_MULTIPLE_GATEWAYS_ID)
+
+
+async def test_blu_trv_reenabled_device_does_not_take_running_trv(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a re-enabled TRV device does not take a BLU TRV another gateway runs."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3)
+    own_trv = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BLU_TRV_ADDR), entry.entry_id
+    )
+    assert own_trv is not None
+    device_registry.async_update_device(
+        own_trv.id, disabled_by=DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    freezer.tick(1)
+    other_entry = await init_integration(
+        hass, 3, model=MODEL_BLU_GATEWAY_G3, unique_id=OTHER_MAC
+    )
+    assert _trv_entities(entity_registry, other_entry)
+
+    device_registry.async_update_device(own_trv.id, disabled_by=None)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert [device.config_entry_id for device in trv_devices] == [other_entry.entry_id]
+    assert _trv_entities(entity_registry, entry) == []

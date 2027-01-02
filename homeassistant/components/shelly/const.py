@@ -255,6 +255,7 @@ OUTBOUND_WEBSOCKET_INCORRECTLY_ENABLED_ISSUE_ID = (
 DEPRECATED_FIRMWARE_ISSUE_ID = "deprecated_firmware_{unique}"
 OPEN_WIFI_AP_ISSUE_ID = "open_wifi_ap_{unique}"
 RTSP_DISABLED_ISSUE_ID = "rtsp_disabled_{unique}"
+BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID = "blu_trv_multiple_gateways_{unique}_{addr}"
 IR_RAW_RECEIVE_DISABLED_ISSUE_ID = "ir_raw_receive_disabled_{unique}"
 IR_RAW_RECEIVE_MIN_FIRMWARE = 20260903
 # Older firmware reports the brightness level as the 0-255 backlight value

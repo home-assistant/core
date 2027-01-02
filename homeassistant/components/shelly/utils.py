@@ -1,6 +1,7 @@
 """Shelly helpers functions."""
 
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import TYPE_CHECKING, Any, cast
 
@@ -55,7 +56,9 @@ from homeassistant.helpers.device_registry import (
     ChildDeviceInfo,
     DeviceInfo,
 )
+from homeassistant.helpers.event import async_track_device_registry_updated_event
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     API_WS_URL,
@@ -947,9 +950,14 @@ def get_blu_trv_device_info(
         manufacturer="Shelly",
         model=BLU_TRV_MODEL_NAME.get(model_id) if model_id else None,
         model_id=config.get("local_name"),
-        name=config["name"] or f"shellyblutrv-{ble_addr.replace(':', '')}",
+        name=get_blu_trv_name(config, ble_addr),
         sw_version=fw_ver,
     )
+
+
+def get_blu_trv_name(config: dict[str, Any], ble_addr: str) -> str:
+    """Return the display name of a BLU TRV."""
+    return config["name"] or f"shellyblutrv-{ble_addr.replace(':', '')}"
 
 
 def get_ir_device_info(
@@ -1007,16 +1015,65 @@ def get_block_device_info(
     )
 
 
+BLU_TRV_LIVE_OWNERS: HassKey[dict[str, str]] = HassKey("shelly_blu_trv_live_owners")
+
+
 @callback
-def remove_stale_blu_trv_devices(
+def async_get_blu_trv_blocking_device_ids(
+    hass: HomeAssistant, config_entry_id: str, ble_addr: str
+) -> set[str]:
+    """Return ids of other gateways' devices that own the BLU TRV."""
+    devices = dr.async_get(hass).async_get_devices(identifiers={(DOMAIN, ble_addr)})
+    own = next((dev for dev in devices if dev.config_entry_id == config_entry_id), None)
+    live_owner = hass.data.get(BLU_TRV_LIVE_OWNERS, {}).get(ble_addr)
+
+    def _age(dev: dr.DeviceEntry) -> tuple[datetime, bool, str]:
+        # Migration splits share created_at; the split of the former primary wins
+        return (
+            dev.created_at,
+            dev.config_entry_id != dev.composite_primary_config_entry,
+            dev.id,
+        )
+
+    return {
+        dev.id
+        for dev in devices
+        if dev.config_entry_id != config_entry_id
+        and dev.via_device_id
+        and dev.disabled_by is None
+        # A running gateway keeps its TRV; age only breaks ties otherwise
+        and (
+            dev.config_entry_id == live_owner
+            or own is None
+            or own.disabled_by is not None
+            or _age(dev) < _age(own)
+        )
+    }
+
+
+@callback
+def async_claim_blu_trv_devices(
     hass: HomeAssistant, rpc_device: RpcDevice, entry: ShellyConfigEntry
-) -> None:
-    """Remove stale BLU TRV devices."""
+) -> dict[str, set[str]]:
+    """Register BLU TRV devices of the gateway.
+
+    Return the blocking device ids per key handled by another gateway.
+    """
     dev_reg = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     config = rpc_device.config
-    blutrv_keys = get_rpc_key_ids(config, BLU_TRV_IDENTIFIER)
-    trv_addrs = [config[f"{BLU_TRV_IDENTIFIER}:{key}"]["addr"] for key in blutrv_keys]
+    trv_keys = get_rpc_key_instances(config, BLU_TRV_IDENTIFIER)
+    blockers = {
+        key: async_get_blu_trv_blocking_device_ids(
+            hass, entry.entry_id, config[key]["addr"]
+        )
+        for key in trv_keys
+    }
+    skipped = {key: device_ids for key, device_ids in blockers.items() if device_ids}
+    for key in skipped:
+        LOGGER.debug("BLU TRV %s is handled by another gateway", config[key]["addr"])
+    claimed_keys = [key for key in trv_keys if key not in skipped]
+    claimed_addrs = [config[key]["addr"] for key in claimed_keys]
 
     for device in devices:
         if not device.via_device_id:
@@ -1030,13 +1087,59 @@ def remove_stale_blu_trv_devices(
             continue
 
         if any(
-            identifier[0] == DOMAIN and identifier[1] in trv_addrs
+            identifier[0] == DOMAIN and identifier[1] in claimed_addrs
             for identifier in device.identifiers
         ):
             continue
 
         LOGGER.debug("Removing stale BLU TRV device %s", device.name)
         dev_reg.async_remove_device(device.id)
+
+    live_owners = hass.data.setdefault(BLU_TRV_LIVE_OWNERS, {})
+    # Registering here reserves the TRVs before setup yields to another gateway
+    for key in claimed_keys:
+        live_owners[config[key]["addr"]] = entry.entry_id
+        dev_reg.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=get_blu_trv_device_info(
+                hass,
+                entry.entry_id,
+                config[key],
+                config[key]["addr"],
+                cast(str, entry.unique_id),
+                rpc_device.status[key].get("fw_ver"),
+            ),
+        )
+
+    @callback
+    def _async_release_live_owners() -> None:
+        for addr in claimed_addrs:
+            if live_owners.get(addr) == entry.entry_id:
+                del live_owners[addr]
+
+    entry.async_on_unload(_async_release_live_owners)
+
+    if blocking_ids := set().union(*(blockers[key] for key in skipped)):
+
+        @callback
+        def _async_blocking_device_updated(
+            event: Event[dr.EventDeviceRegistryUpdatedData],
+        ) -> None:
+            data = event.data
+            if data["action"] == "remove" or (
+                data["action"] == "update" and "disabled_by" in data["changes"]
+            ):
+                if TYPE_CHECKING:
+                    assert entry.runtime_data.rpc is not None
+                entry.runtime_data.rpc.async_schedule_reload()
+
+        entry.async_on_unload(
+            async_track_device_registry_updated_event(
+                hass, blocking_ids, _async_blocking_device_updated
+            )
+        )
+
+    return skipped
 
 
 @callback

@@ -1,6 +1,6 @@
 """Repairs flow for Shelly."""
 
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 from aioshelly.block_device import BlockDevice
 from aioshelly.const import (
@@ -22,12 +22,13 @@ from homeassistant.components.repairs import (
 )
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .const import (
     API_WS_URL,
     BLE_SCANNER_FIRMWARE_UNSUPPORTED_ISSUE_ID,
     BLE_SCANNER_MIN_FIRMWARE,
+    BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID,
     CONF_BLE_SCANNER_MODE,
     DEPRECATED_FIRMWARE_ISSUE_ID,
     DEPRECATED_FIRMWARES,
@@ -41,6 +42,8 @@ from .const import (
     BLEScannerMode,
 )
 from .utils import (
+    format_ble_addr,
+    get_blu_trv_name,
     get_coiot_port,
     get_device_entry_gen,
     get_rpc_key_id,
@@ -616,3 +619,51 @@ async def async_create_fix_flow(
         return EnableIrRawReceiveFlow(device)
 
     return ConfirmRepairFlow()
+
+
+@callback
+def async_manage_blu_trv_multiple_gateways_issues(
+    hass: HomeAssistant,
+    entry: ShellyConfigEntry,
+    config: dict[str, Any],
+    blockers: dict[str, set[str]],
+) -> None:
+    """Manage the issues of BLU TRVs handled by another gateway."""
+    dev_reg = dr.async_get(hass)
+    with ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern=BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
+            unique=entry.unique_id, addr=""
+        ),
+        config_entry_id=entry.entry_id,
+    ):
+        for key, device_ids in blockers.items():
+            addr = config[key]["addr"]
+            blocking_device = dev_reg.async_get(min(device_ids))
+            if TYPE_CHECKING:
+                assert blocking_device is not None
+                assert blocking_device.config_entry_id is not None
+            other_entry = hass.config_entries.async_get_entry(
+                blocking_device.config_entry_id
+            )
+            if TYPE_CHECKING:
+                assert other_entry is not None
+            issue_id = BLU_TRV_MULTIPLE_GATEWAYS_ISSUE_ID.format(
+                unique=entry.unique_id, addr=format_ble_addr(addr)
+            )
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="blu_trv_multiple_gateways",
+                translation_placeholders={
+                    "trv_name": get_blu_trv_name(config[key], addr),
+                    "gateway_name": entry.title,
+                    "other_gateway_name": other_entry.title,
+                },
+                config_entry_id=entry.entry_id,
+            )
