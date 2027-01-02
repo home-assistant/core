@@ -38,6 +38,9 @@ TUYA_SCHEMA = "haauthorize"
 TUYA_DISCOVERY_NEW = "tuya_discovery_new"
 TUYA_HA_SIGNAL_UPDATE_ENTITY = "tuya_entry_update"
 
+# "uri path invalid": returned at random for some valid requests
+TUYA_ERROR_URI_PATH_INVALID = "1108"
+
 TUYA_RESPONSE_CODE = "code"
 TUYA_RESPONSE_MSG = "msg"
 TUYA_RESPONSE_QR_CODE = "qrcode"
