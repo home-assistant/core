@@ -247,6 +247,7 @@ async def test_reauth_not_successful(
     ("vedo_input", "expected_vedo_pin"),
     [
         pytest.param({}, BRIDGE_VEDO_PIN, id="kept"),
+        pytest.param({CONF_VEDO_PIN: ""}, BRIDGE_VEDO_PIN, id="empty"),
         pytest.param({CONF_VEDO_PIN: FAKE_PIN}, FAKE_PIN, id="changed"),
     ],
 )

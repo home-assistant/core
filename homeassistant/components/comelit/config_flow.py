@@ -211,8 +211,8 @@ class ComelitConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 data_updates = {CONF_PIN: user_input[CONF_PIN]}
-                if CONF_VEDO_PIN in user_input:
-                    data_updates[CONF_VEDO_PIN] = user_input[CONF_VEDO_PIN]
+                if vedo_pin := user_input.get(CONF_VEDO_PIN):
+                    data_updates[CONF_VEDO_PIN] = vedo_pin
                 return self.async_update_reload_and_abort(
                     reauth_entry, data_updates=data_updates
                 )
