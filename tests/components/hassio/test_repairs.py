@@ -1892,3 +1892,115 @@ async def test_supervisor_issue_deprecated_arch_addon(
 
     assert not issue_registry.async_get_issue(domain="hassio", issue_id=issue_uuid.hex)
     supervisor_client.resolution.apply_suggestion.assert_called_once_with(sugg_uuid)
+
+
+@pytest.mark.parametrize(
+    "all_setup_requests", [{"include_addons": True}], indirect=True
+)
+@pytest.mark.usefixtures("all_setup_requests")
+@pytest.mark.parametrize(
+    ("apply_side_effect", "expected_result", "issue_remains"),
+    [
+        pytest.param(
+            None,
+            {
+                "type": "create_entry",
+                "handler": "hassio",
+                "description": None,
+                "description_placeholders": None,
+            },
+            False,
+            id="success",
+        ),
+        pytest.param(
+            SupervisorError("fail"),
+            {
+                "type": "abort",
+                "handler": "hassio",
+                "reason": "apply_suggestion_fail",
+                "description_placeholders": None,
+            },
+            True,
+            id="error",
+        ),
+    ],
+)
+async def test_supervisor_issue_watchdog_restart_failed_repair_flow(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    apply_side_effect: SupervisorError | None,
+    expected_result: dict[str, str | None],
+    issue_remains: bool,
+) -> None:
+    """Test fix flow for watchdog restart failed issue."""
+    mock_resolution_info(
+        supervisor_client,
+        issues=[
+            Issue(
+                type=IssueType.WATCHDOG_RESTART_FAILED,
+                context=ContextType.ADDON,
+                reference="test",
+                uuid=(issue_uuid := uuid4()),
+                reference_extra=None,
+            ),
+        ],
+        suggestions_by_issue={
+            issue_uuid: [
+                Suggestion(
+                    type=SuggestionType.EXECUTE_START,
+                    context=ContextType.ADDON,
+                    reference="test",
+                    uuid=(sugg_uuid := uuid4()),
+                    auto=False,
+                    reference_extra=None,
+                ),
+            ]
+        },
+    )
+    supervisor_client.resolution.apply_suggestion.side_effect = apply_side_effect
+
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    repair_issue = issue_registry.async_get_issue(
+        domain="hassio", issue_id=issue_uuid.hex
+    )
+    assert repair_issue
+
+    client = await hass_client()
+
+    resp = await client.post(
+        "/api/repairs/issues/fix",
+        json={"handler": "hassio", "issue_id": repair_issue.issue_id},
+    )
+
+    assert resp.status == HTTPStatus.OK
+    data = await resp.json()
+
+    flow_id = data["flow_id"]
+    assert data == {
+        "type": "form",
+        "flow_id": flow_id,
+        "handler": "hassio",
+        "step_id": "addon_execute_start",
+        "data_schema": [],
+        "errors": None,
+        "description_placeholders": {
+            "reference": "test",
+            "addon": "test",
+        },
+        "last_step": True,
+        "preview": None,
+    }
+
+    resp = await client.post(f"/api/repairs/issues/fix/{flow_id}")
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {"flow_id": flow_id, **expected_result}
+
+    assert (
+        bool(issue_registry.async_get_issue(domain="hassio", issue_id=issue_uuid.hex))
+        is issue_remains
+    )
+    supervisor_client.resolution.apply_suggestion.assert_called_once_with(sugg_uuid)
