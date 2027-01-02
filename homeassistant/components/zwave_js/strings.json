@@ -326,19 +326,78 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "main_valve": {
+        "name": "Main valve"
+      },
+      "tilt": {
+        "name": "Tilt"
+      },
+      "valve": {
+        "name": "Valve"
+      },
+      "vibration": {
+        "name": "Vibration"
+      },
+      "window_door_closed": {
+        "name": "Window/door is closed"
+      },
+      "window_door_open": {
+        "name": "Window/door is open"
+      },
+      "window_door_open_regular": {
+        "name": "Window/door is open in regular position"
+      },
+      "window_door_open_tilt": {
+        "name": "Window/door is open in tilt position"
+      },
+      "window_door_tilted": {
+        "name": "Window/door is tilted"
+      }
+    },
     "button": {
+      "notification_idle": {
+        "name": "Idle {name}"
+      },
       "ping": {
         "name": "Ping"
       }
     },
+    "humidifier": {
+      "dehumidifier": {
+        "name": "Dehumidifier"
+      },
+      "humidifier": {
+        "name": "Humidifier"
+      }
+    },
+    "light": {
+      "basic": {
+        "name": "Basic"
+      },
+      "led": {
+        "name": "LED"
+      }
+    },
     "number": {
+      "valve_control": {
+        "name": "Valve control"
+      },
       "wake_up_interval": {
         "name": "Wake-up interval"
+      }
+    },
+    "select": {
+      "default_tone": {
+        "name": "Default tone"
       }
     },
     "sensor": {
       "avg_signal_noise": {
         "name": "Avg. signal noise (channel {channel})"
+      },
+      "basic": {
+        "name": "Basic"
       },
       "can": {
         "name": "Collisions"
@@ -353,6 +412,18 @@
           "ready": "Ready",
           "unresponsive": "Unresponsive"
         }
+      },
+      "energy_production_power": {
+        "name": "Energy production power"
+      },
+      "energy_production_time": {
+        "name": "Energy production time"
+      },
+      "energy_production_today": {
+        "name": "Energy production today"
+      },
+      "energy_production_total": {
+        "name": "Energy production total"
       },
       "last_seen": {
         "name": "Last seen"

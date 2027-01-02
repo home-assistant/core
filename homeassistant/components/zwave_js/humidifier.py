@@ -55,6 +55,7 @@ class ZwaveHumidifierEntityDescription(HumidifierEntityDescription):
 HUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
     key="humidifier",
     name="Humidifier",
+    translation_key="humidifier",
     device_class=HumidifierDeviceClass.HUMIDIFIER,
     on_mode=HumidityControlMode.HUMIDIFY,
     inverse_mode=HumidityControlMode.DEHUMIDIFY,
@@ -65,6 +66,7 @@ HUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
 DEHUMIDIFIER_ENTITY_DESCRIPTION = ZwaveHumidifierEntityDescription(
     key="dehumidifier",
     name="Dehumidifier",
+    translation_key="dehumidifier",
     device_class=HumidifierDeviceClass.DEHUMIDIFIER,
     on_mode=HumidityControlMode.DEHUMIDIFY,
     inverse_mode=HumidityControlMode.HUMIDIFY,

@@ -255,7 +255,6 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         self._removed = False
 
         # Entity class attributes
-        self._attr_name = "Firmware"
         self._attr_installed_version = info.node.firmware_version
 
     @property
