@@ -108,6 +108,7 @@ from .const import (
     VEHICLE_ISSUE_LEARN_MORE,
 )
 from .coordinator import (
+    TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
@@ -1246,6 +1247,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         hass, entry, scopes, vehicles
     )
 
+    charging_history_coordinator = (
+        TeslemetryChargingHistoryCoordinator(
+            hass, entry, teslemetry, {vehicle.vin for vehicle in vehicles}
+        )
+        if vehicles and Scope.VEHICLE_CHARGING_CMDS in scopes
+        else None
+    )
+
     entry.runtime_data = TeslemetryData(
         vehicles=vehicles,
         energysites=energysites,
@@ -1253,8 +1262,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
         stream=stream,
         metadata_coordinator=metadata_coordinator,
         charge_on_solar_store=charge_on_solar_store,
+        charging_history_coordinator=charging_history_coordinator,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if charging_history_coordinator is not None:
+        # Reading every page can be slow, so it must not delay or fail setup.
+        entry.async_create_background_task(
+            hass,
+            charging_history_coordinator.async_refresh(),
+            "Teslemetry Charging History",
+        )
 
     _setup_subentry_change_reload(hass, entry)
 

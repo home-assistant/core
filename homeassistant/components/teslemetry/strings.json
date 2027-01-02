@@ -1091,6 +1091,18 @@
           "warning": "Warning"
         }
       },
+      "last_supercharger_cost": {
+        "name": "Last Supercharger cost"
+      },
+      "last_supercharger_energy": {
+        "name": "Last Supercharger energy"
+      },
+      "last_supercharger_location": {
+        "name": "Last Supercharger location"
+      },
+      "last_supercharger_session": {
+        "name": "Last Supercharger session"
+      },
       "lateral_acceleration": {
         "name": "Lateral acceleration"
       },
@@ -1318,6 +1330,12 @@
           "display": "Display",
           "none": "None"
         }
+      },
+      "supercharger_cost": {
+        "name": "Supercharger cost ({currency})"
+      },
+      "supercharger_energy": {
+        "name": "Supercharger energy"
       },
       "tonneau_tent_mode": {
         "name": "Tonneau tent mode",
