@@ -1,6 +1,7 @@
 """Test the Whirlpool Sensor domain."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -32,6 +33,8 @@ from . import (
 
 WASHER_ENTITY_ID_BASE = "sensor.washer"
 DRYER_ENTITY_ID_BASE = "sensor.dryer"
+AIRCON_TEMPERATURE = "sensor.aircon_said1_temperature"
+AIRCON_HUMIDITY = "sensor.aircon_said1_humidity"
 
 
 # Freeze time for WasherDryerTimeSensor
@@ -45,6 +48,45 @@ async def test_all_entities(
     """Test all entities."""
     await init_integration(hass)
     snapshot_whirlpool_entities(hass, entity_registry, snapshot, Platform.SENSOR)
+
+
+async def test_aircon_measurements(hass: HomeAssistant, mock_aircon1_api: Mock) -> None:
+    """Test that the sensors follow changes to the measured values."""
+    await init_integration(hass)
+
+    mock_aircon1_api.get_current_temp.return_value = 22.5
+    mock_aircon1_api.get_current_humidity.return_value = 47
+    await trigger_attr_callback(hass, mock_aircon1_api)
+    assert hass.states.is_state(AIRCON_TEMPERATURE, "22.5")
+    assert hass.states.is_state(AIRCON_HUMIDITY, "47")
+
+    mock_aircon1_api.get_current_temp.return_value = None
+    mock_aircon1_api.get_current_humidity.return_value = None
+    await trigger_attr_callback(hass, mock_aircon1_api)
+    assert hass.states.is_state(AIRCON_TEMPERATURE, STATE_UNKNOWN)
+    assert hass.states.is_state(AIRCON_HUMIDITY, STATE_UNKNOWN)
+
+    mock_aircon1_api.get_current_temp.return_value = 21.5
+    mock_aircon1_api.get_current_humidity.return_value = 52
+    await trigger_attr_callback(hass, mock_aircon1_api)
+    assert hass.states.is_state(AIRCON_TEMPERATURE, "21.5")
+    assert hass.states.is_state(AIRCON_HUMIDITY, "52")
+
+
+async def test_aircon_supported_measurements(
+    hass: HomeAssistant, mock_aircon1_api: Mock, mock_aircon2_api: Mock
+) -> None:
+    """Only add sensors for readings each air conditioner reports."""
+    mock_aircon1_api.get_current_temp.return_value = 0.0
+    mock_aircon1_api.get_current_humidity.return_value = None
+    mock_aircon2_api.get_current_temp.return_value = None
+    mock_aircon2_api.get_current_humidity.return_value = 0
+    await init_integration(hass)
+
+    assert hass.states.is_state(AIRCON_TEMPERATURE, "0.0")
+    assert hass.states.get(AIRCON_HUMIDITY) is None
+    assert hass.states.get("sensor.aircon_said2_temperature") is None
+    assert hass.states.is_state("sensor.aircon_said2_humidity", "0")
 
 
 @pytest.mark.parametrize(
