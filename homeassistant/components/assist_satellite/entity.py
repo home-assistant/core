@@ -2,10 +2,11 @@
 
 from abc import abstractmethod
 import asyncio
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Callable
 import contextlib
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import partial
 import logging
 from typing import Any, Literal, final, override
 
@@ -518,10 +519,17 @@ class AssistSatelliteEntity(entity.Entity):
             self._internal_on_pipeline_event(PipelineEvent(PipelineEventType.RUN_END))
             return
 
+        event_callback: Callable[[PipelineEvent], None] = (
+            self._internal_on_pipeline_event
+        )
         if (self._ask_question_future is not None) and (
             start_stage == PipelineStage.STT
         ):
             end_stage = PipelineStage.STT
+            # A wake word run can end while the satellite plays the question.
+            event_callback = partial(
+                self._internal_on_pipeline_event, answer=self._ask_question_future
+            )
 
         device_id = self.registry_entry.device_id if self.registry_entry else None
 
@@ -547,7 +555,7 @@ class AssistSatelliteEntity(entity.Entity):
                     async_pipeline_from_audio_stream(
                         self.hass,
                         context=context,
-                        event_callback=self._internal_on_pipeline_event,
+                        event_callback=event_callback,
                         stt_metadata=stt.SpeechMetadata(
                             language="",  # set in async_pipeline_from_audio_stream
                             format=stt.AudioFormats.WAV,
@@ -595,7 +603,9 @@ class AssistSatelliteEntity(entity.Entity):
         """Handle pipeline events."""
 
     @callback
-    def _internal_on_pipeline_event(self, event: PipelineEvent) -> None:
+    def _internal_on_pipeline_event(
+        self, event: PipelineEvent, *, answer: asyncio.Future[str | None] | None = None
+    ) -> None:
         """Set state based on pipeline stage."""
         if event.type is PipelineEventType.WAKE_WORD_START:
             # Only return to idle if we're not currently responding.
@@ -606,14 +616,8 @@ class AssistSatelliteEntity(entity.Entity):
             self._set_state(AssistSatelliteState.LISTENING)
         elif event.type is PipelineEventType.STT_END:
             # Intercepting text for ask question
-            if (
-                (self._ask_question_future is not None)
-                and (not self._ask_question_future.done())
-                and event.data
-            ):
-                self._ask_question_future.set_result(
-                    event.data.get("stt_output", {}).get("text")
-                )
+            if (answer is not None) and (not answer.done()) and event.data:
+                answer.set_result(event.data.get("stt_output", {}).get("text"))
         elif event.type is PipelineEventType.INTENT_START:
             self._set_state(AssistSatelliteState.PROCESSING)
         elif event.type is PipelineEventType.INTENT_PROGRESS:
@@ -630,11 +634,9 @@ class AssistSatelliteEntity(entity.Entity):
             if not self._run_has_tts:
                 self._set_state(AssistSatelliteState.IDLE)
 
-            if (self._ask_question_future is not None) and (
-                not self._ask_question_future.done()
-            ):
+            if (answer is not None) and (not answer.done()):
                 # No text for ask question
-                self._ask_question_future.set_result(None)
+                answer.set_result(None)
 
         self.on_pipeline_event(event)
 
