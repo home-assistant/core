@@ -10,11 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from pywebpush import WebPushException
 
-from homeassistant.components.html5.const import (
-    DATA_REGISTRATIONS,
-    DOMAIN,
-    SIGNAL_REGISTRATION_UPDATED,
-)
+from homeassistant.components.html5.const import DOMAIN
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
@@ -25,7 +21,6 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 
 from .test_notify import REGISTER_URL, SUBSCRIPTION_1, SUBSCRIPTION_2
@@ -90,19 +85,23 @@ async def test_new_registration_adds_entities(
     )
 
 
-@pytest.mark.usefixtures("setup_with_http")
+@pytest.mark.usefixtures("setup_with_http", "mock_save")
 async def test_registration_while_unloading_adds_no_entities(
     hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test a browser registering as the entry unloads gets no entities."""
+    client = await hass_client()
     unload_platforms = hass.config_entries.async_unload_platforms_or_raise
 
     async def unload_then_register(*args: Any) -> None:
         await unload_platforms(*args)
         # The platforms are gone but the entry's own cleanup has not run yet
-        hass.data[DATA_REGISTRATIONS]["my-laptop"] = SUBSCRIPTION_2
-        async_dispatcher_send(hass, SIGNAL_REGISTRATION_UPDATED, "my-laptop")
+        resp = await client.post(
+            REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-laptop"})
+        )
+        assert resp.status == HTTPStatus.OK
 
     with patch.object(
         hass.config_entries, "async_unload_platforms_or_raise", unload_then_register
