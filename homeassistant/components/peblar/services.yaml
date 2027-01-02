@@ -83,3 +83,46 @@ authorize_charge_session:
     description:
       selector:
         text:
+
+get_charging_schedule:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: peblar
+
+set_charging_schedule:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: peblar
+    monday: &charging_slots
+      required: false
+      selector:
+        object:
+          multiple: true
+          label_field: start_time
+          description_field: current_limit
+          fields:
+            start_time:
+              required: true
+              selector:
+                time:
+            current_limit:
+              required: true
+              selector:
+                number:
+                  min: 0
+                  max: 32
+                  step: 1
+                  unit_of_measurement: A
+                  mode: box
+    tuesday: *charging_slots
+    wednesday: *charging_slots
+    thursday: *charging_slots
+    friday: *charging_slots
+    saturday: *charging_slots
+    sunday: *charging_slots

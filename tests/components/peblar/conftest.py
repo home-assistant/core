@@ -10,6 +10,7 @@ from peblar import (
     PeblarMeter,
     PeblarMeterHistory,
     PeblarRfidToken,
+    PeblarScheduledCharging,
     PeblarSystem,
     PeblarSystemInformation,
     PeblarUserConfiguration,
@@ -87,6 +88,9 @@ def mock_peblar(request: pytest.FixtureRequest) -> Generator[MagicMock]:
         )
         peblar.meter_history.return_value = PeblarMeterHistory.from_json(
             load_fixture("meter_history.json", DOMAIN)
+        )
+        peblar.scheduled_charging.return_value = PeblarScheduledCharging.from_json(
+            load_fixture("scheduled_charging.json", DOMAIN)
         )
         peblar.rfid_tokens.return_value = [
             PeblarRfidToken(

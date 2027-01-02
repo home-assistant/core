@@ -21,6 +21,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import DOMAIN
 from .coordinator import (
     PeblarAuthorizationDataUpdateCoordinator,
+    PeblarChargingScheduleDataUpdateCoordinator,
     PeblarConfigEntry,
     PeblarDataUpdateCoordinator,
     PeblarRuntimeData,
@@ -88,6 +89,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: PeblarConfigEntry) -> No
     authorization_coordinator = PeblarAuthorizationDataUpdateCoordinator(
         hass, entry, peblar
     )
+    charging_schedule_coordinator = PeblarChargingScheduleDataUpdateCoordinator(
+        hass, entry, peblar
+    )
     await asyncio.gather(
         meter_coordinator.async_config_entry_first_refresh(),
         user_configuration_coordinator.async_config_entry_first_refresh(),
@@ -99,9 +103,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: PeblarConfigEntry) -> No
     # above would take the whole integration down over a single entity.
     await authorization_coordinator.async_refresh()
 
+    # The charging schedule is likewise extra, and not every charger offers it.
+    if user_configuration_coordinator.data.scheduled_charging_allowed:
+        await charging_schedule_coordinator.async_refresh()
+    else:
+        charging_schedule_coordinator.update_interval = None
+
     # Store the runtime data
     entry.runtime_data = PeblarRuntimeData(
         authorization_coordinator=authorization_coordinator,
+        charging_schedule_coordinator=charging_schedule_coordinator,
         data_coordinator=meter_coordinator,
         system_information=system_information,
         user_configuration_coordinator=user_configuration_coordinator,

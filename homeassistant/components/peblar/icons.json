@@ -64,6 +64,9 @@
       "charge_current_limit_source": {
         "default": "mdi:arrow-collapse-up"
       },
+      "charging_schedule": {
+        "default": "mdi:calendar-clock"
+      },
       "cp_state": {
         "default": "mdi:ev-plug-type2"
       },
@@ -111,11 +114,17 @@
     "delete_vehicle_token": {
       "service": "mdi:car-off"
     },
+    "get_charging_schedule": {
+      "service": "mdi:calendar-clock"
+    },
     "list_rfid_tokens": {
       "service": "mdi:card-account-details"
     },
     "list_vehicle_tokens": {
       "service": "mdi:car-multiple"
+    },
+    "set_charging_schedule": {
+      "service": "mdi:calendar-edit"
     }
   }
 }

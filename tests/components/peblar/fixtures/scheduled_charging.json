@@ -1,0 +1,43 @@
+{
+  "Friday": [
+    {
+      "CurrentLimit": 0,
+      "StartTime": 0
+    }
+  ],
+  "Monday": [
+    {
+      "CurrentLimit": 0,
+      "StartTime": 0
+    },
+    {
+      "CurrentLimit": 10,
+      "StartTime": 1380
+    }
+  ],
+  "Saturday": [
+    {
+      "CurrentLimit": 10,
+      "StartTime": 540
+    }
+  ],
+  "Sunday": [
+    {
+      "CurrentLimit": 0,
+      "StartTime": 0
+    }
+  ],
+  "Thursday": [
+    {
+      "CurrentLimit": 6,
+      "StartTime": 420
+    }
+  ],
+  "Tuesday": [
+    {
+      "CurrentLimit": 16,
+      "StartTime": 60
+    }
+  ],
+  "Wednesday": []
+}
