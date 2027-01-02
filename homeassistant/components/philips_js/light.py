@@ -352,6 +352,11 @@ class PhilipsTVLightEntity(PhilipsJsEntity, LightEntity):
             else:
                 effect.style = "manual"
 
+        # A TV in standby suspends shortly after it is switched off unless it is
+        # asked to stay awake, which makes the ambilight go dark or flicker.
+        if self._tv.powerstate == "Standby":
+            await self._tv.setPowerState("StandbyKeep")
+
         if brightness is None:
             brightness = 255
 
@@ -379,6 +384,13 @@ class PhilipsTVLightEntity(PhilipsJsEntity, LightEntity):
             raise HomeAssistantError("Failed to set ambilight mode")
 
         await self._set_ambilight_config(AmbilightEffect(EFFECT_MODE, "OFF", ""))
+
+        # Let the TV go to sleep again. The power state is read again first, as
+        # requesting standby from a TV that has been switched on turns it off.
+        if self._tv.powerstate == "StandbyKeep":
+            await self._tv.getPowerState()
+            if self._tv.powerstate == "StandbyKeep":
+                await self._tv.setPowerState("Standby")
 
         self._update_from_coordinator()
         self.async_write_ha_state()
