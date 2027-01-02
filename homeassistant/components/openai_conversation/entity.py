@@ -453,6 +453,9 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
                     {
                         "stats": {
                             "input_tokens": event.response.usage.input_tokens,
+                            "cached_input_tokens": (
+                                event.response.usage.input_tokens_details.cached_tokens
+                            ),
                             "output_tokens": event.response.usage.output_tokens,
                         }
                     }
@@ -463,6 +466,9 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
                     {
                         "stats": {
                             "input_tokens": event.response.usage.input_tokens,
+                            "cached_input_tokens": (
+                                event.response.usage.input_tokens_details.cached_tokens
+                            ),
                             "output_tokens": event.response.usage.output_tokens,
                         }
                     }
@@ -488,6 +494,9 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
                     {
                         "stats": {
                             "input_tokens": event.response.usage.input_tokens,
+                            "cached_input_tokens": (
+                                event.response.usage.input_tokens_details.cached_tokens
+                            ),
                             "output_tokens": event.response.usage.output_tokens,
                         }
                     }
