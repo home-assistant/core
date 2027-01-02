@@ -3091,24 +3091,6 @@
       'agent_id': 'conversation.claude_conversation',
       'content': '''
         Here's what's great about the new release:
-  
-      ''',
-      'created': HAFakeDatetime(2025, 10, 31, 12, 0, tzinfo=datetime.timezone.utc),
-      'native': dict({
-        'citation_details': list([
-        ]),
-        'container': None,
-        'message_id': None,
-        'redacted_thinking': None,
-        'thinking_signature': 'ErUBCkYIARgCIkCYXaVNJShe3A86Hp7XUzh9YsCYBbJTbQsrklTAPtJ2sP/NoB6tSzpK/nTL6CjSo2R6n0KNBIg5MH6asM2R/kmaEgyB/X1FtZq5OQAC7jUaDEPWCdcwGQ4RaBy5wiIwmRxExIlDhoY6tILoVPnOExkC/0igZxHEwxK8RU/fmw0b+o+TwAarzUitwzbo21E5Kh3pa3I6yqVROf1t2F8rFocNUeCegsWV/ytwYV+ayA==',
-      }),
-      'role': 'assistant',
-      'thinking_content': "Great! All clear, let's reply to the user!",
-      'tool_calls': None,
-    }),
-    dict({
-      'agent_id': 'conversation.claude_conversation',
-      'content': '''
         1. Many new features
         2. New web fetch tool for Anthropic integration
         What a release!
@@ -3127,17 +3109,17 @@
                 'type': 'char_location',
               }),
             ]),
-            'index': 24,
+            'index': 67,
             'length': 44,
           }),
         ]),
         'container': None,
         'message_id': 'msg_1234567890ABCDEFGHIJKLMN',
         'redacted_thinking': None,
-        'thinking_signature': None,
+        'thinking_signature': 'ErUBCkYIARgCIkCYXaVNJShe3A86Hp7XUzh9YsCYBbJTbQsrklTAPtJ2sP/NoB6tSzpK/nTL6CjSo2R6n0KNBIg5MH6asM2R/kmaEgyB/X1FtZq5OQAC7jUaDEPWCdcwGQ4RaBy5wiIwmRxExIlDhoY6tILoVPnOExkC/0igZxHEwxK8RU/fmw0b+o+TwAarzUitwzbo21E5Kh3pa3I6yqVROf1t2F8rFocNUeCegsWV/ytwYV+ayA==',
       }),
       'role': 'assistant',
-      'thinking_content': None,
+      'thinking_content': "Great! All clear, let's reply to the user!",
       'tool_calls': None,
     }),
   ])
@@ -3201,12 +3183,6 @@
         dict({
           'text': '''
             Here's what's great about the new release:
-  
-          ''',
-          'type': 'text',
-        }),
-        dict({
-          'text': '''
             1. Many new features
             2. 
           ''',
@@ -3410,24 +3386,6 @@
       'agent_id': 'conversation.claude_conversation',
       'content': '''
         Here's what I found on the web about today's news:
-  
-      ''',
-      'created': HAFakeDatetime(2025, 10, 31, 12, 0, tzinfo=datetime.timezone.utc),
-      'native': dict({
-        'citation_details': list([
-        ]),
-        'container': None,
-        'message_id': None,
-        'redacted_thinking': None,
-        'thinking_signature': 'ErUBCkYIARgCIkCYXaVNJShe3A86Hp7XUzh9YsCYBbJTbQsrklTAPtJ2sP/NoB6tSzpK/nTL6CjSo2R6n0KNBIg5MH6asM2R/kmaEgyB/X1FtZq5OQAC7jUaDEPWCdcwGQ4RaBy5wiIwmRxExIlDhoY6tILoVPnOExkC/0igZxHEwxK8RU/fmw0b+o+TwAarzUitwzbo21E5Kh3pa3I6yqVROf1t2F8rFocNUeCegsWV/ytwYV+ayA==',
-      }),
-      'role': 'assistant',
-      'thinking_content': "Great! All clear, let's reply to the user!",
-      'tool_calls': None,
-    }),
-    dict({
-      'agent_id': 'conversation.claude_conversation',
-      'content': '''
         1. New Home Assistant release
         2. Something incredible happened
         Those are the main headlines making news today.
@@ -3445,7 +3403,7 @@
                 'url': 'https://www.example.com/todays-news',
               }),
             ]),
-            'index': 3,
+            'index': 54,
             'length': 26,
           }),
           dict({
@@ -3465,17 +3423,17 @@
                 'url': 'https://www.newssite.com/breaking-news',
               }),
             ]),
-            'index': 33,
+            'index': 84,
             'length': 29,
           }),
         ]),
         'container': None,
         'message_id': 'msg_1234567890ABCDEFGHIJKLMN',
         'redacted_thinking': None,
-        'thinking_signature': None,
+        'thinking_signature': 'ErUBCkYIARgCIkCYXaVNJShe3A86Hp7XUzh9YsCYBbJTbQsrklTAPtJ2sP/NoB6tSzpK/nTL6CjSo2R6n0KNBIg5MH6asM2R/kmaEgyB/X1FtZq5OQAC7jUaDEPWCdcwGQ4RaBy5wiIwmRxExIlDhoY6tILoVPnOExkC/0igZxHEwxK8RU/fmw0b+o+TwAarzUitwzbo21E5Kh3pa3I6yqVROf1t2F8rFocNUeCegsWV/ytwYV+ayA==',
       }),
       'role': 'assistant',
-      'thinking_content': None,
+      'thinking_content': "Great! All clear, let's reply to the user!",
       'tool_calls': None,
     }),
   ])
@@ -3533,12 +3491,8 @@
         dict({
           'text': '''
             Here's what I found on the web about today's news:
-  
+            1. 
           ''',
-          'type': 'text',
-        }),
-        dict({
-          'text': '1. ',
           'type': 'text',
         }),
         dict({
