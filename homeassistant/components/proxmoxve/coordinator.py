@@ -633,15 +633,22 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     ) -> None:
         """Leave a device that local storages of several nodes shared to one node.
 
-        That is the node it is linked to, or any other if that one doesn't list the
-        storage. The storage entities then turn it into a child device, keeping its id.
+        That is the node it is linked to, once that is read, or any other if that one
+        doesn't list the storage. The storage entities then turn it into a child device,
+        keeping its id.
         """
         registry = dr.async_get(self.hass)
         entry_id = self.config_entry.entry_id
+        unread_nodes = self._unread_nodes(data)
+        # A device that is in use waits for a reload
+        in_use = {name for (_, name), shared in self.known_storages.items() if shared}
         for node_name, node_data in data.items():
             for storage_name, storage in node_data.storages.items():
-                # A device that is in use waits for a reload
-                if storage.shared or (node_name, storage_name) in self.known_storages:
+                if (
+                    storage.shared
+                    or storage_name in in_use
+                    or (node_name, storage_name) in self.known_storages
+                ):
                     continue
                 device = registry.async_get_device_by_identifier(
                     (DOMAIN, f"{entry_id}_storage_{storage_name}"), entry_id
@@ -653,7 +660,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                     not in {
                         self._node_device_id(other)
                         for name, other in data.items()
-                        if name != node_name and storage_name in other.storages
+                        if name != node_name
+                        and (name in unread_nodes or storage_name in other.storages)
                     }
                     and not registry.async_get_child_device_by_identifier(
                         identifier, entry_id
