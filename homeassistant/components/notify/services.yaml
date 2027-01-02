@@ -36,6 +36,16 @@ send_message:
       filter:
         supported_features:
           - notify.NotifyEntityFeature.TITLE
+    attachments:
+      required: false
+      selector:
+        media:
+          accept:
+            - "*"
+          multiple: true
+      filter:
+        supported_features:
+          - notify.NotifyEntityFeature.ATTACHMENTS
 
 persistent_notification:
   fields:

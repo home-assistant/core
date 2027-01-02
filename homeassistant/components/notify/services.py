@@ -4,7 +4,7 @@ import probatio
 
 from homeassistant.components import persistent_notification as pn
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, selector
 
 from .const import (
     DATA_COMPONENT,
@@ -35,6 +35,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         {
             probatio.Required(NotifyServiceArgument.MESSAGE): cv.string,
             probatio.Optional(NotifyServiceArgument.TITLE): cv.string,
+            probatio.Optional(
+                NotifyServiceArgument.ATTACHMENTS
+            ): selector.MediaSelector({"accept": ["*/*"], "multiple": True}),
         },
         "_async_send_message",
     )

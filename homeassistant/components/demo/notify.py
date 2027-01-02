@@ -4,6 +4,7 @@ from typing import Any, override
 
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
+    Attachment,
     NotifyEntity,
     NotifyEntityFeature,
 )
@@ -37,7 +38,9 @@ class DemoNotifyEntity(NotifyEntity):
     ) -> None:
         """Initialize the Demo button entity."""
         self._attr_unique_id = unique_id
-        self._attr_supported_features = NotifyEntityFeature.TITLE
+        self._attr_supported_features = (
+            NotifyEntityFeature.TITLE | NotifyEntityFeature.ATTACHMENTS
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={(NOTIFY_DOMAIN, unique_id)},
             name=device_name,
@@ -45,10 +48,23 @@ class DemoNotifyEntity(NotifyEntity):
 
     @override
     async def async_send_message(
-        self, message: str, title: str | None = None, **kwargs: Any
+        self,
+        message: str,
+        title: str | None = None,
+        *,
+        attachments: list[Attachment] | None = None,
+        **kwargs: Any,
     ) -> None:
         """Send a message to a user."""
-        event_notification = {"message": message}
+        event_notification: dict[str, Any] = {"message": message}
         if title is not None:
             event_notification["title"] = title
+        if attachments:
+            event_notification["attachments"] = [
+                {
+                    "media_content_id": attachment.media_content_id,
+                    "mime_type": attachment.mime_type,
+                }
+                for attachment in attachments
+            ]
         self.hass.bus.async_fire(EVENT_NOTIFY, event_notification)

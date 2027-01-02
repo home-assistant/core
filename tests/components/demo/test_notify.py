@@ -1,12 +1,13 @@
 """The tests for the notify demo platform."""
 
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
-from homeassistant.components import notify
+from homeassistant.components import media_source, notify
 from homeassistant.components.demo import DOMAIN, notify as demo
 from homeassistant.components.notify import NotifyService, NotifyServiceArgument
 from homeassistant.const import Platform
@@ -82,4 +83,43 @@ async def test_calling_notify_from_script_loaded_from_yaml(
     assert len(events) == 1
     assert events[0].data == {
         "message": "Test 123 4",
+    }
+
+
+async def test_sending_message_with_attachments(
+    hass: HomeAssistant, events: list[Event], tmp_path: Path
+) -> None:
+    """Test sending a message with attachments."""
+    local_file = tmp_path / "video.mp4"
+    local_file.write_bytes(b"video")
+    with patch(
+        "homeassistant.components.media_source.async_resolve_media",
+        return_value=media_source.PlayMedia(
+            url="/media/local/video.mp4", mime_type="video/mp4", path=local_file
+        ),
+    ):
+        await hass.services.async_call(
+            notify.DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                "entity_id": "notify.notifier",
+                NotifyServiceArgument.MESSAGE: "Test message",
+                NotifyServiceArgument.ATTACHMENTS: [
+                    {
+                        "media_content_id": "media-source://media_source/local/video.mp4",
+                        "media_content_type": "video/mp4",
+                    }
+                ],
+            },
+            blocking=True,
+        )
+
+    assert events[-1].data == {
+        "message": "Test message",
+        "attachments": [
+            {
+                "media_content_id": "media-source://media_source/local/video.mp4",
+                "mime_type": "video/mp4",
+            }
+        ],
     }
