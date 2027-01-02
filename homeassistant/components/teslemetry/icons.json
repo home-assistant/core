@@ -863,6 +863,9 @@
     "dispatch_battery_power": {
       "service": "mdi:home-battery"
     },
+    "get_charging_history": {
+      "service": "mdi:ev-station"
+    },
     "navigation_gps_request": {
       "service": "mdi:crosshairs-gps"
     },
