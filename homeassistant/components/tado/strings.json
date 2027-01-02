@@ -90,6 +90,9 @@
   "exceptions": {
     "tado_x_unsupported": {
       "message": "The home \"{home}\" uses Tado X devices, which are not supported by this integration. Tado X uses a different API that Tado does not allow third parties to access. To use these devices with Home Assistant, set them up via the Matter integration with a Thread border router instead."
+    },
+    "temperature_not_supported": {
+      "message": "The temperature cannot be changed in the current mode"
     }
   },
   "issues": {

@@ -24,7 +24,7 @@
     tuple(
       3,
       'NEXT_TIME_BLOCK',
-      17.78,
+      None,
       None,
       'AIR_CONDITIONING',
       'ON',

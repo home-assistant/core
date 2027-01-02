@@ -23,6 +23,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
@@ -491,6 +492,13 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
             CONST_MODE_AUTO,
             CONST_MODE_SMART_SCHEDULE,
         ):
+            if self._ac_device and not self._is_valid_setting_for_hvac_mode(
+                "temperatures"
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="temperature_not_supported",
+                )
             await self._control_hvac(target_temp=temperature)
             await self.coordinator.async_request_refresh()
             return
@@ -731,7 +739,9 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
         )
 
         temperature_to_send = self._target_temp
-        if self._current_tado_hvac_mode in TADO_MODES_WITH_NO_TEMP_SETTING:
+        if self._current_tado_hvac_mode in TADO_MODES_WITH_NO_TEMP_SETTING or (
+            self._ac_device and not self._is_valid_setting_for_hvac_mode("temperatures")
+        ):
             # A temperature cannot be passed with these modes
             temperature_to_send = None
 
