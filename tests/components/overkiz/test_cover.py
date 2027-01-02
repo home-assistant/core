@@ -3070,6 +3070,68 @@ async def test_merged_failure_counts_once(
     assert hass.states.get(GARAGE.entity_id).state == STATE_UNAVAILABLE
 
 
+@patch("homeassistant.components.overkiz.coordinator.MAX_COMMAND_FAILURES", 2)
+@patch("homeassistant.components.overkiz.cover.MAX_COMMAND_FAILURES", 2)
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+@pytest.mark.parametrize("responses_before_result", [0, 1, 2])
+@pytest.mark.parametrize(("cover", "retries"), [(GARAGE, 0), (SHUTTER, 1)])
+async def test_merged_commands_of_one_cover(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    cover: FixtureDevice,
+    retries: int,
+    responses_before_result: int,
+    order: tuple[int, int],
+) -> None:
+    """Test two commands merged for one cover fail, and are retried, only once."""
+    mock_client.server_config.api_type = APIType.LOCAL
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    send = mock_client.execute_action_group
+    responses = [asyncio.Event(), asyncio.Event()]
+
+    async def _respond(**kwargs: Any) -> str:
+        if (count := send.await_count) > 2:
+            return f"exec-{count}"
+        await responses[count - 1].wait()
+        return "merged"
+
+    async def _async_command() -> None:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            SERVICE_CLOSE_COVER,
+            {ATTR_ENTITY_ID: cover.entity_id},
+            blocking=True,
+        )
+
+    send.side_effect = _respond
+    calls = []
+    for count in (1, 2):
+        calls.append(hass.async_create_task(_async_command()))
+        while send.await_count < count:
+            await asyncio.sleep(0)
+
+    for index in order[:responses_before_result]:
+        responses[index].set()
+        await calls[index]
+    await _async_poll(
+        hass,
+        freezer,
+        mock_client,
+        [_failed_event("merged", cover.device_url)],
+        UPDATE_INTERVAL,
+    )
+    for index in order[responses_before_result:]:
+        responses[index].set()
+        await calls[index]
+
+    # Neither still closing, nor unavailable as it would be after two failures
+    assert hass.states.get(cover.entity_id).state == CoverState.CLOSED
+    await _async_wait(hass, freezer, 10)
+    assert send.await_count == 2 + retries
+
+
 async def test_available_report_resets_limit(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,

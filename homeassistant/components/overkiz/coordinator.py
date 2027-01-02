@@ -113,6 +113,15 @@ class OverkizPendingSend:
     registered: set[str] = field(default_factory=set)
 
 
+@dataclass(eq=False)
+class OverkizHeldResult:
+    """A result which arrived while sends were waiting for their response."""
+
+    event: ExecutionStateChangedEvent
+    # Devices which have handled it, as several sends can share an execution
+    handled: set[str] = field(default_factory=set)
+
+
 @dataclass
 class OverkizSentCommands:
     """The latest commands sent to a device, kept in case they need a retry."""
@@ -169,8 +178,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         # action queue can return one id to several sends, so keep them until all
         # sends have their response
         self.sends_in_flight = 0
-        self.sent_exec_ids: set[str] = set()
-        self.held_results: dict[str, ExecutionStateChangedEvent] = {}
+        self.held_results: dict[str, OverkizHeldResult] = {}
         self.sent_commands: dict[str, OverkizSentCommands] = {}
         config_entry.async_on_unload(self.async_drop_all_retries)
         # A gateway reports its devices' states from cache while it is
@@ -230,7 +238,6 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             raise UpdateFailedUnreachable("Failed to connect.") from exception
         except ServerDisconnectedError:
             self.executions = {}
-            self.sent_exec_ids.clear()
 
             # During the relogin, similar exceptions can be thrown.
             try:
@@ -313,18 +320,20 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     position_states=position_states,
                     attempt=attempt,
                 )
-            self._async_execution_started(exec_id, actions)
+            self._async_execution_started(exec_id, actions, pending)
         finally:
             if self.pending_sends.get(device_url) is pending:
                 del self.pending_sends[device_url]
             self.sends_in_flight -= 1
             if not self.sends_in_flight and self.held_results:
-                # What is left was not started by Home Assistant
-                held, self.held_results = self.held_results, {}
-                for event in held.values():
-                    if event.exec_id in self.executions:
-                        self.async_handle_result(event)
+                # What is left was not for one of these sends
+                results, self.held_results = self.held_results, {}
+                for exec_id, held in results.items():
+                    if exec_id in self.executions:
+                        self.async_handle_result(held.event)
                 self.async_update_listeners()
+            # States reported along with a held failure are already processed
+            self._async_record_positions()
 
     @callback
     def _async_track_commands(
@@ -353,17 +362,28 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         )
 
     @callback
-    def _async_execution_started(self, exec_id: str, actions: list[Action]) -> None:
+    def _async_execution_started(
+        self, exec_id: str, actions: list[Action], pending: OverkizPendingSend
+    ) -> None:
         """Track a new execution, show its in-progress state and poll fast."""
+        held = self.held_results.get(exec_id)
+        if held:
+            actions = [
+                action for action in actions if action.device_url not in held.handled
+            ]
         # ExecutionRegisteredEvent only arrives with the next event poll, so
         # track the execution now for entities to reflect it straight away.
-        self.register_execution(exec_id, actions)
-        if event := self.held_results.get(exec_id):
-            self.async_handle_result(event, {action.device_url for action in actions})
-            # The events reporting the failure have already been processed
-            self._async_record_positions()
-        else:
-            self.sent_exec_ids.add(exec_id)
+        if actions:
+            self.register_execution(exec_id, actions)
+        if held:
+            # Leave it to a newer send to the same device, which may be retried
+            device_urls = {
+                action.device_url
+                for action in actions
+                if self.pending_sends.get(action.device_url, pending) is pending
+            }
+            held.handled |= device_urls
+            self.async_handle_result(held.event, device_urls)
         self.async_update_listeners()
         if not self.is_stateless and self.update_interval != UPDATE_INTERVAL_EXECUTION:
             self.update_interval = UPDATE_INTERVAL_EXECUTION
@@ -382,8 +402,6 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             command for command in commands if command.device_url not in device_urls
         }:
             self.executions[event.exec_id] = remaining
-        else:
-            self.sent_exec_ids.discard(event.exec_id)
 
     @callback
     def _async_record_positions(self) -> None:
@@ -708,18 +726,7 @@ async def on_execution_state_changed(
     if event.new_state not in (ExecutionState.COMPLETED, ExecutionState.FAILED):
         return
 
-    if not coordinator.sends_in_flight:
+    if coordinator.sends_in_flight:
+        coordinator.held_results[event.exec_id] = OverkizHeldResult(event)
+    else:
         coordinator.async_handle_result(event)
-        return
-
-    coordinator.held_results[event.exec_id] = event
-    if event.exec_id in coordinator.sent_exec_ids:
-        # Devices still waiting for a response handle the result once they have it
-        coordinator.async_handle_result(
-            event,
-            {
-                command.device_url
-                for command in coordinator.executions.get(event.exec_id, ())
-            }
-            - coordinator.pending_sends.keys(),
-        )
