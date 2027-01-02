@@ -4,9 +4,7 @@ rules:
   appropriate-polling: done
   brands: done
   common-modules: done
-  config-flow-test-coverage:
-    status: todo
-    comment: The zeroconf flow is never completed to a config entry, and the API key and password paths are untested.
+  config-flow-test-coverage: done
   config-flow: done
   dependency-transparency: done
   docs-actions: done
@@ -15,9 +13,7 @@ rules:
     comment: The integration does not provide any conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions:
-    status: todo
-    comment: The documentation has no removal instructions.
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: The integration does not provide any triggers.
@@ -28,15 +24,13 @@ rules:
   has-entity-name: done
   runtime-data: done
   test-before-configure: done
-  test-before-setup:
-    status: todo
-    comment: A rejected API key or password (HTTPForbidden) is not handled in async_setup_entry.
+  test-before-setup: done
   unique-config-entry: done
 
   # Silver
   action-exceptions:
     status: todo
-    comment: set_demand_control does not convert device errors, and invalid climate values are only logged.
+    comment: Invalid climate values are only logged.
   config-entry-unloading: done
   docs-configuration-parameters:
     status: exempt
@@ -49,15 +43,11 @@ rules:
   log-when-unavailable:
     status: todo
     comment: pydaikin logs an error on every failed poll.
-  parallel-updates:
-    status: todo
-    comment: PARALLEL_UPDATES is not set on the platforms.
-  reauthentication-flow:
-    status: todo
-    comment: Missing, although some adapters use an API key or password.
+  parallel-updates: done
+  reauthentication-flow: done
   test-coverage:
     status: todo
-    comment: climate.py and switch.py are below 95% coverage.
+    comment: climate.py is below 95% coverage.
 
   # Gold
   devices: done
@@ -89,12 +79,10 @@ rules:
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
-  entity-translations:
-    status: todo
-    comment: The streamer switch and zone climate entity names are hardcoded in English.
+  entity-translations: done
   exception-translations:
     status: todo
-    comment: Raw error text is used as a placeholder, and set_demand_control device errors are untranslated.
+    comment: Raw error text is used as a placeholder.
   icon-translations: done
   reconfiguration-flow:
     status: todo
