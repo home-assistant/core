@@ -385,6 +385,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             user_input.update(self._step_user_data)
             return self.async_update_and_abort(
                 self._get_reconfigure_entry(),
+                unique_id=self.unique_id,
                 title=self._bot_name,
                 data_updates=user_input,
             )
@@ -464,7 +465,9 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
 
         api_key: str = self._get_reconfigure_entry().data[CONF_API_KEY]
         await self.async_set_unique_id(api_key)
-        self._abort_if_unique_id_mismatch()
+        # Entries reauthenticated before the unique ID followed the API key still
+        # have an outdated unique ID. It is corrected when the entry is updated.
+        self._async_abort_entries_match({CONF_API_KEY: api_key})
 
         if not user_input:
             return self.async_show_form(
@@ -554,7 +557,10 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._shutdown_bot()
 
             return self.async_update_and_abort(
-                self._get_reconfigure_entry(), title=bot_name, data_updates=user_input
+                self._get_reconfigure_entry(),
+                unique_id=self.unique_id,
+                title=bot_name,
+                data_updates=user_input,
             )
 
         self._step_user_data.update(user_input)
@@ -577,6 +583,8 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                     STEP_REAUTH_DATA_SCHEMA, self._get_reauth_entry().data
                 ),
             )
+
+        self._async_abort_entries_match({CONF_API_KEY: user_input[CONF_API_KEY]})
 
         errors: dict[str, str] = {}
         description_placeholders: dict[str, str] = {}
@@ -603,7 +611,10 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
         # that failed to set up has no update listener.
         reload = reauth_entry.state is not ConfigEntryState.LOADED
         result = self.async_update_and_abort(
-            reauth_entry, title=bot_name, data_updates=updated_data
+            reauth_entry,
+            unique_id=updated_data[CONF_API_KEY],
+            title=bot_name,
+            data_updates=updated_data,
         )
         # The reload starts right away, so it must follow the update.
         if reload:
