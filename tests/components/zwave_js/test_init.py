@@ -21,6 +21,7 @@ from zwave_js_server.const import (
     MAX_SERVER_SCHEMA_VERSION,
     MIN_SERVER_SCHEMA_VERSION,
     CommandClass,
+    NodeStatus,
     RemoveNodeReason,
     SecurityClass,
 )
@@ -959,9 +960,14 @@ async def test_on_node_added_not_ready(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     zp3111_not_ready_state: NodeDataType,
+    zp3111_state: NodeDataType,
     client: MagicMock,
 ) -> None:
-    """Test we handle a node added event with a non-ready node."""
+    """Test we handle a node added event with a non-ready node.
+
+    The node entities wait until the node is ready, so their entity IDs are made
+    from the name of the device and not from the node ID.
+    """
     device_id = f"{client.driver.controller.home_id}-{zp3111_not_ready_state['nodeId']}"
 
     assert len(hass.states.async_all()) == 1
@@ -989,12 +995,23 @@ async def test_on_node_added_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(
+    assert not er.async_entries_for_device(
         entity_registry, device.id, include_disabled_entities=True
     )
-    # the only entities are the node status sensor, the ping button and the
-    # eight statistics sensors, which are disabled by default
-    assert len(entities) == 10
+
+    await _send_node_event(
+        hass,
+        client,
+        node_id=zp3111_state["nodeId"],
+        event="ready",
+        nodeState=deepcopy(zp3111_state),
+    )
+
+    assert _node_entity_ids(hass, client, zp3111_state["nodeId"]) == {
+        **_expected_node_entity_ids("4_in_1_sensor"),
+        "firmware_update": "update.4_in_1_sensor_firmware",
+        "beta_firmware": "switch.4_in_1_sensor_beta_firmware_updates",
+    }
 
 
 async def test_existing_node_ready(
@@ -1113,12 +1130,341 @@ async def test_existing_node_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(
+    # The node entities of a node without registry entries wait until the node is
+    # ready, also at setup.
+    assert not er.async_entries_for_device(
         entity_registry, device.id, include_disabled_entities=True
     )
-    # the only entities are the node status sensor, the ping button and the
-    # eight statistics sensors, which are disabled by default
-    assert len(entities) == 10
+
+
+def _expected_node_entity_ids(name: str) -> dict[str, str]:
+    """Return the entity IDs of the node entities for a device name."""
+    return {
+        "node_status": f"sensor.{name}_node_status",
+        "ping": f"button.{name}_ping",
+        "statistics_commands_rx": f"sensor.{name}_successful_commands_rx",
+        "statistics_commands_tx": f"sensor.{name}_successful_commands_tx",
+        "statistics_commands_dropped_rx": f"sensor.{name}_commands_dropped_rx",
+        "statistics_commands_dropped_tx": f"sensor.{name}_commands_dropped_tx",
+        "statistics_timeout_response": f"sensor.{name}_timed_out_responses",
+        "statistics_rtt": f"sensor.{name}_round_trip_time",
+        "statistics_rssi": f"sensor.{name}_signal_strength",
+        "statistics_last_seen": f"sensor.{name}_last_seen",
+    }
+
+
+def _node_entity_ids(
+    hass: HomeAssistant, client: MagicMock, node_id: int
+) -> dict[str, str]:
+    """Return the entity IDs of the node entities of the node's device.
+
+    The keys are the unique ID suffixes after the home ID and the node ID.
+    """
+    home_id = client.driver.controller.home_id
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, f"{home_id}-{node_id}"),
+        hass.config_entries.async_entries(DOMAIN)[0].entry_id,
+    )
+    assert device
+    prefix = f"{home_id}.{node_id}."
+    return {
+        entry.unique_id.removeprefix(prefix): entry.entity_id
+        for entry in er.async_entries_for_device(
+            er.async_get(hass), device.id, include_disabled_entities=True
+        )
+        if entry.unique_id.startswith(prefix)
+    }
+
+
+async def _send_node_event(
+    hass: HomeAssistant,
+    client: MagicMock,
+    *,
+    node_id: int,
+    event: str,
+    **data: Any,
+) -> None:
+    """Send a node event."""
+    client.driver.receive_event(
+        Event(
+            type=event,
+            data={"source": "node", "event": event, "nodeId": node_id, **data},
+        )
+    )
+    await hass.async_block_till_done()
+
+
+def _assert_node_entities_available(hass: HomeAssistant, name: str) -> None:
+    """Assert the node status sensor and the ping button are available."""
+    for entity_id in (f"sensor.{name}_node_status", f"button.{name}_ping"):
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("integration")
+async def test_new_node_entities_wait_for_ready(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6_state: NodeDataType,
+) -> None:
+    """Test the node entities of a new node are added when the node is ready."""
+    node_id = multisensor_6_state["nodeId"]
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+
+    assert _node_entity_ids(hass, client, node_id) == {}
+
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="ready",
+        nodeState=deepcopy(multisensor_6_state),
+    )
+
+    assert _node_entity_ids(hass, client, node_id) == _expected_node_entity_ids(
+        "multisensor_6"
+    )
+    _assert_node_entities_available(hass, "multisensor_6")
+
+
+@pytest.mark.usefixtures("integration")
+async def test_new_node_entities_added_once(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6_state: NodeDataType,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the node entities of a new node are only added once.
+
+    A re-interview, a dead node and a failed interview after the first ready event
+    don't add the node entities again.
+    """
+    node_id = multisensor_6_state["nodeId"]
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="ready",
+        nodeState=deepcopy(multisensor_6_state),
+    )
+
+    await _send_node_event(hass, client, node_id=node_id, event="interview started")
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="ready",
+        nodeState=deepcopy(multisensor_6_state),
+    )
+    await _send_node_event(hass, client, node_id=node_id, event="dead")
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="interview failed",
+        args={"errorMessage": "error", "isFinal": True},
+    )
+
+    assert _node_entity_ids(hass, client, node_id) == _expected_node_entity_ids(
+        "multisensor_6"
+    )
+    assert "does not generate unique IDs" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("event", "event_data", "node_status"),
+    [
+        pytest.param("dead", {}, "dead", id="dead"),
+        pytest.param(
+            "interview failed",
+            {"args": {"errorMessage": "error", "isFinal": True}},
+            "alive",
+            id="interview_failed",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("integration")
+async def test_new_node_entities_added_when_node_never_ready(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6_state: NodeDataType,
+    event: str,
+    event_data: dict[str, Any],
+    node_status: str,
+) -> None:
+    """Test a new node gets its node entities when it's dead or its interview fails.
+
+    Such a node may never become ready, so the node entities don't wait for it.
+    """
+    node_id = multisensor_6_state["nodeId"]
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+
+    assert _node_entity_ids(hass, client, node_id) == {}
+
+    await _send_node_event(hass, client, node_id=node_id, event=event, **event_data)
+
+    expected_entity_ids = _expected_node_entity_ids(f"node_{node_id}")
+    assert _node_entity_ids(hass, client, node_id) == expected_entity_ids
+    _assert_node_entities_available(hass, f"node_{node_id}")
+    state = hass.states.get(f"sensor.node_{node_id}_node_status")
+    assert state
+    assert state.state == node_status
+
+    # The entity IDs don't change when the node becomes ready later.
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="ready",
+        nodeState=deepcopy(multisensor_6_state),
+    )
+
+    assert _node_entity_ids(hass, client, node_id) == expected_entity_ids
+
+
+@pytest.mark.usefixtures("integration")
+async def test_new_node_interview_failed_not_final(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6_state: NodeDataType,
+) -> None:
+    """Test the node entities still wait after an interview failure that isn't final.
+
+    Z-Wave JS tries the interview again, so the node can still become ready.
+    """
+    node_id = multisensor_6_state["nodeId"]
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="interview failed",
+        args={"errorMessage": "error", "isFinal": False},
+    )
+
+    assert _node_entity_ids(hass, client, node_id) == {}
+
+    await _send_node_event(
+        hass,
+        client,
+        node_id=node_id,
+        event="ready",
+        nodeState=deepcopy(multisensor_6_state),
+    )
+
+    assert _node_entity_ids(hass, client, node_id) == _expected_node_entity_ids(
+        "multisensor_6"
+    )
+
+
+@pytest.mark.usefixtures("integration")
+async def test_new_node_dead_when_added(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a new node that is dead when added gets its node entities at once."""
+    node_id = 52
+    event = _not_ready_node_added_event(node_id)
+    event.data["node"]["status"] = NodeStatus.DEAD
+    client.driver.receive_event(event)
+    await hass.async_block_till_done()
+
+    assert _node_entity_ids(hass, client, node_id) == _expected_node_entity_ids(
+        f"node_{node_id}"
+    )
+    _assert_node_entities_available(hass, f"node_{node_id}")
+
+
+async def test_known_node_not_ready_keeps_node_entities(
+    hass: HomeAssistant,
+    client: MagicMock,
+    zp3111: Node,
+    zp3111_not_ready_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a known node that isn't ready at setup gets its node entities at once.
+
+    The node entities have registry entries, so they don't wait for the node to be
+    ready, and a node that is asleep or dead still has them.
+    """
+    node_id = zp3111.node_id
+    entity_ids = _node_entity_ids(hass, client, node_id)
+
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    client.driver.controller.nodes[node_id] = Node(
+        client, data=deepcopy(zp3111_not_ready_state)
+    )
+    assert await hass.config_entries.async_setup(integration.entry_id)
+    await hass.async_block_till_done()
+
+    assert _node_entity_ids(hass, client, node_id) == entity_ids
+    _assert_node_entities_available(hass, "4_in_1_sensor")
+    state = hass.states.get("sensor.4_in_1_sensor_node_status")
+    assert state
+    assert state.state == "asleep"
+
+
+@pytest.mark.usefixtures("integration")
+async def test_new_node_removed_before_ready(
+    hass: HomeAssistant,
+    client: MagicMock,
+    hank_binary_switch_state: NodeDataType,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a node that is excluded before it is ready leaves no node entities.
+
+    A later node with the same node ID gets entity IDs from its own name.
+    """
+    node_id = 52
+    added_event = _not_ready_node_added_event(node_id)
+    removed_state = deepcopy(added_event.data["node"])
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    client.driver.receive_event(added_event)
+    await hass.async_block_till_done()
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.EXCLUDED
+    )
+
+    state = deepcopy(hank_binary_switch_state)
+    state["nodeId"] = node_id
+    await _include_node_with_interview(hass, client, state)
+
+    assert _node_entity_ids(hass, client, node_id) == _expected_node_entity_ids(
+        "smart_plug_with_two_usb_ports"
+    )
+    assert "ERROR" not in caplog.text
+
+
+async def test_replaced_node_keeps_node_entities_before_ready(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a replacement node gets the node entities of the old node at once."""
+    node_id = multisensor_6.node_id
+    entity_ids = _node_entity_ids(hass, client, node_id)
+
+    await _exclude_node(
+        hass,
+        client,
+        removed_state=deepcopy(multisensor_6_state),
+        reason=RemoveNodeReason.REPLACED,
+    )
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+
+    assert _node_entity_ids(hass, client, node_id) == entity_ids
+    _assert_node_entities_available(hass, "multisensor_6")
 
 
 async def test_existing_node_not_replaced_when_not_ready(
