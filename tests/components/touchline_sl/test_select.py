@@ -1,5 +1,6 @@
 """Tests for the Roth Touchline SL operating mode select."""
 
+from collections.abc import Iterable
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -15,14 +16,13 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.components.touchline_sl import async_unload_entry
 from homeassistant.components.touchline_sl.const import DOMAIN
-from homeassistant.components.touchline_sl.coordinator import TouchlineSLConfigEntry
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -233,23 +233,28 @@ async def test_select_not_added_during_unload(
     mock_config_entry: MockConfigEntry,
     module: MagicMock,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Ignore the first writable modes if they arrive during unload."""
     module.writable_operating_modes.side_effect = RothAPIError(503)
     await _setup(hass, mock_config_entry)
     assert hass.states.get(ENTITY_ID) is None
 
+    unload_platforms = hass.config_entries.async_unload_platforms_or_raise
+
     async def unload_with_recovering_poll(
-        hass: HomeAssistant, entry: TouchlineSLConfigEntry
+        entry: ConfigEntry, platforms: Iterable[Platform | str]
     ) -> None:
-        await async_unload_entry(hass, entry)
+        await unload_platforms(entry, platforms)
         assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
         module.writable_operating_modes.side_effect = None
-        await entry.runtime_data[0].async_refresh()
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
-    with patch(
-        "homeassistant.components.touchline_sl.async_unload_entry",
+    with patch.object(
+        hass.config_entries,
+        "async_unload_platforms_or_raise",
         side_effect=unload_with_recovering_poll,
     ):
         assert await hass.config_entries.async_unload(mock_config_entry.entry_id)

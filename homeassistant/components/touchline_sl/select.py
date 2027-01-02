@@ -34,6 +34,8 @@ async def async_setup_entry(
             async_add_entities([TouchlineSLOperatingMode(coordinator)])
             return
 
+        unsubscribe: Callable[[], None] | None = None
+
         @callback
         def async_stop_discovery() -> None:
             nonlocal unsubscribe
@@ -49,9 +51,7 @@ async def async_setup_entry(
                 async_stop_discovery()
                 async_add_entities([TouchlineSLOperatingMode(coordinator)])
 
-        unsubscribe: Callable[[], None] | None = coordinator.async_add_listener(
-            async_check_writable_modes
-        )
+        unsubscribe = coordinator.async_add_listener(async_check_writable_modes)
         entry.async_on_unload(async_stop_discovery)
 
     for coordinator in entry.runtime_data:
