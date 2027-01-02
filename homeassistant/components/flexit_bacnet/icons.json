@@ -33,6 +33,21 @@
       "cooker_hood_supply_fan_setpoint": {
         "default": "mdi:fan-plus"
       },
+      "dehumidification_max_runtime": {
+        "default": "mdi:timer-outline"
+      },
+      "dehumidification_slope_on_delay": {
+        "default": "mdi:timer-sand"
+      },
+      "dehumidification_slope_switch_off": {
+        "default": "mdi:trending-down"
+      },
+      "dehumidification_slope_switch_on": {
+        "default": "mdi:trending-up"
+      },
+      "dehumidification_switch_off_delay": {
+        "default": "mdi:timer-sand"
+      },
       "fireplace_extract_fan_setpoint": {
         "default": "mdi:fan-minus"
       },
@@ -41,6 +56,18 @@
       },
       "fireplace_supply_fan_setpoint": {
         "default": "mdi:fan-plus"
+      },
+      "free_cooling_extract_air_setpoint": {
+        "default": "mdi:snowflake-thermometer"
+      },
+      "free_cooling_outside_air_limit": {
+        "default": "mdi:thermometer-low"
+      },
+      "free_cooling_start_difference": {
+        "default": "mdi:thermometer-chevron-up"
+      },
+      "free_cooling_stop_difference": {
+        "default": "mdi:thermometer-chevron-down"
       },
       "high_extract_fan_setpoint": {
         "default": "mdi:fan-minus"
@@ -76,11 +103,17 @@
           "off": "mdi:kettle"
         }
       },
+      "dehumidification_setpoint_control": {
+        "default": "mdi:water-percent"
+      },
       "electric_heater": {
         "default": "mdi:radiator",
         "state": {
           "off": "mdi:radiator-off"
         }
+      },
+      "free_cooling": {
+        "default": "mdi:snowflake"
       }
     }
   }

@@ -57,6 +57,21 @@
       "cooker_hood_supply_fan_setpoint": {
         "name": "Cooker hood supply fan setpoint"
       },
+      "dehumidification_max_runtime": {
+        "name": "Dehumidification maximum runtime"
+      },
+      "dehumidification_slope_on_delay": {
+        "name": "Humidity rise switch-on delay"
+      },
+      "dehumidification_slope_switch_off": {
+        "name": "Humidity rise switch-off point"
+      },
+      "dehumidification_slope_switch_on": {
+        "name": "Humidity rise switch-on point"
+      },
+      "dehumidification_switch_off_delay": {
+        "name": "Dehumidification switch-off delay"
+      },
       "fireplace_extract_fan_setpoint": {
         "name": "Fireplace extract fan setpoint"
       },
@@ -65,6 +80,18 @@
       },
       "fireplace_supply_fan_setpoint": {
         "name": "Fireplace supply fan setpoint"
+      },
+      "free_cooling_extract_air_setpoint": {
+        "name": "Free cooling extract air setpoint"
+      },
+      "free_cooling_outside_air_limit": {
+        "name": "Free cooling outside air limit"
+      },
+      "free_cooling_start_difference": {
+        "name": "Free cooling start difference"
+      },
+      "free_cooling_stop_difference": {
+        "name": "Free cooling stop difference"
       },
       "high_extract_fan_setpoint": {
         "name": "High extract fan setpoint"
@@ -77,6 +104,15 @@
       },
       "home_supply_fan_setpoint": {
         "name": "Home supply fan setpoint"
+      },
+      "humidity_setpoint_away": {
+        "name": "Away humidity setpoint"
+      },
+      "humidity_setpoint_high": {
+        "name": "High humidity setpoint"
+      },
+      "humidity_setpoint_home": {
+        "name": "Home humidity setpoint"
       }
     },
     "sensor": {
@@ -187,8 +223,14 @@
       "cooker_hood_mode": {
         "name": "Cooker hood mode"
       },
+      "dehumidification_setpoint_control": {
+        "name": "Dehumidification by humidity setpoint"
+      },
       "electric_heater": {
         "name": "Electric heater"
+      },
+      "free_cooling": {
+        "name": "Free cooling"
       }
     }
   },

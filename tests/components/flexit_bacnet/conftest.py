@@ -75,12 +75,26 @@ def mock_flexit_bacnet() -> Generator[AsyncMock]:
         flexit_bacnet.plant_state = 6  # Dehumidification slope control
         flexit_bacnet.plant_operating_mode = 4  # Pre-comfort
         flexit_bacnet.free_cooling_active = False
+        flexit_bacnet.free_cooling_enabled = True
+        flexit_bacnet.free_cooling_extract_temp_setpoint = 22.0
+        flexit_bacnet.free_cooling_outside_temp_limit = 18.0
+        flexit_bacnet.free_cooling_dt_enable_start = 4.0
+        flexit_bacnet.free_cooling_dt_disable = 2.0
 
         # Mock humidity control
         flexit_bacnet.humidity_setpoint_present = 70.0
         flexit_bacnet.dehumidification_fan_control = 25.0
         flexit_bacnet.dehumidification_slope = 1.2
         flexit_bacnet.dehumidification_by_slope = True
+        flexit_bacnet.humidity_setpoint_home = 70.0
+        flexit_bacnet.humidity_setpoint_away = 80.0
+        flexit_bacnet.humidity_setpoint_high = 100.0
+        flexit_bacnet.dehumidification_pid_control = True
+        flexit_bacnet.dehumidification_slope_switch_on = 1.0
+        flexit_bacnet.dehumidification_slope_switch_off = -0.3
+        flexit_bacnet.dehumidification_slope_on_delay = 600
+        flexit_bacnet.dehumidification_switch_off_delay = 30
+        flexit_bacnet.dehumidification_max_runtime = 120
 
         # Mock fan setpoints
         flexit_bacnet.fan_setpoint_extract_air_fire = 56
