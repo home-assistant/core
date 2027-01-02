@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import Callable
+import datetime as dt
+from http import HTTPStatus
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -12,7 +14,10 @@ import httpx2
 from mcp import MCPError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator
 import respx
 from yarl import URL
@@ -22,16 +27,19 @@ from homeassistant.components.mcp.auth import AuthenticateHeader
 from homeassistant.components.mcp.const import (
     CONF_AUTHORIZATION_URL,
     CONF_SCOPE,
+    CONF_SERVER_NAME,
     CONF_SLUG,
     CONF_TOKEN_URL,
     DOMAIN,
 )
-from homeassistant.const import CONF_API_TOKEN, CONF_TOKEN, CONF_URL
+from homeassistant.const import CONF_ACCESS_TOKEN, CONF_API_TOKEN, CONF_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     AUTH_DOMAIN,
@@ -41,6 +49,7 @@ from .conftest import (
     OAUTH_AUTHORIZE_URL,
     OAUTH_TOKEN_URL,
     TEST_API_NAME,
+    TEST_SERVER_NAME,
 )
 
 MCP_SERVER_BASE_URL = "http://1.1.1.1:8080"
@@ -2093,3 +2102,738 @@ async def test_authentication_flow_canonicalizes_resource_uri(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert len(aioclient_mock.mock_calls) == 1
     assert aioclient_mock.mock_calls[0][2]["resource"] == canonical_url
+
+
+async def test_reconfigure(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test the reconfigure flow updates the URL."""
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {}
+
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {CONF_URL: MCP_SERVER_URL}
+    assert config_entry.title == TEST_API_NAME
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected_error"),
+    [
+        (httpx2.TimeoutException("Some timeout"), "timeout_connect"),
+        (
+            httpx2.HTTPStatusError("", request=None, response=httpx2.Response(500)),
+            "cannot_connect",
+        ),
+        (httpx2.HTTPError("Some HTTP error"), "cannot_connect"),
+        (Exception, "unknown"),
+    ],
+)
+async def test_reconfigure_mcp_client_error(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    config_entry: MockConfigEntry,
+    side_effect: Exception,
+    expected_error: str,
+) -> None:
+    """Test the reconfigure flow handles client errors."""
+    result = await config_entry.start_reconfigure_flow(hass)
+    mock_mcp_client.side_effect = side_effect
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected_error}
+
+    # Reset and retry successfully
+    mock_mcp_client.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {CONF_URL: MCP_SERVER_URL}
+
+
+@pytest.mark.parametrize(
+    "invalid_url",
+    [
+        pytest.param("not a url", id="invalid_url"),
+        pytest.param("http://[::1", id="unparsable_url"),
+    ],
+)
+async def test_reconfigure_invalid_url(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    config_entry: MockConfigEntry,
+    invalid_url: str,
+) -> None:
+    """Test the reconfigure flow rejects an invalid URL."""
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: invalid_url},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_URL: "invalid_url"}
+    url_marker = next(
+        key for key in result["data_schema"].schema if key.schema == CONF_URL
+    )
+    assert url_marker.description == {"suggested_value": invalid_url}
+
+    # Retry with a valid URL
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {CONF_URL: MCP_SERVER_URL}
+
+
+async def test_reconfigure_missing_capabilities(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test the reconfigure flow aborts when the server lacks capabilities."""
+    result = await config_entry.start_reconfigure_flow(hass)
+
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    response.capabilities.tools = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "missing_capabilities"
+
+
+async def test_reconfigure_duplicate_url(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test the reconfigure flow aborts when the new URL matches another entry."""
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: MCP_SERVER_URL},
+        title="Other Server",
+    )
+    other_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "credential")
+async def test_reconfigure_oauth(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    config_entry_with_auth: MockConfigEntry,
+) -> None:
+    """Test reconfigure keeps the token when the origin is unchanged."""
+    result = await config_entry_with_auth.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    # Reconfigure on the same origin with a different path
+    RECONF_URL = "http://1.1.1.1:8080/mcp2"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: RECONF_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    data = {**config_entry_with_auth.data}
+    token = data.pop(CONF_TOKEN)
+    assert data == {
+        "auth_implementation": AUTH_DOMAIN,
+        CONF_URL: RECONF_URL,
+        CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+        CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+        CONF_SCOPE: ["read", "write"],
+    }
+    token.pop("expires_at")
+    assert token == {
+        CONF_ACCESS_TOKEN: "test-access-token",
+        "refresh_token": "test-refresh-token",
+    }
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "credential")
+async def test_reconfigure_oauth_invalid_url(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    config_entry_with_auth: MockConfigEntry,
+) -> None:
+    """Test reconfigure with OAuth rejects an invalid URL without touching the token."""
+    result = await config_entry_with_auth.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "not a url"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_URL: "invalid_url"}
+    assert "auth_implementation" in config_entry_with_auth.data
+    assert CONF_TOKEN in config_entry_with_auth.data
+
+    # Retry with a valid URL
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(
+    "extra_data",
+    [
+        pytest.param(
+            {
+                "auth_implementation": AUTH_DOMAIN,
+                CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+                CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+                CONF_SCOPE: ["read", "write"],
+                CONF_TOKEN: {
+                    CONF_ACCESS_TOKEN: "test-access-token",
+                    "refresh_token": "test-refresh-token",
+                },
+            },
+            id="oauth",
+        ),
+        pytest.param(
+            {CONF_API_TOKEN: ADDON_TOKEN, CONF_SLUG: "test_slug"},
+            id="addon_token",
+        ),
+        pytest.param({"future_key": "value"}, id="unknown_key"),
+    ],
+)
+async def test_reconfigure_origin_change_requires_new_entry(
+    hass: HomeAssistant, extra_data: dict[str, Any]
+) -> None:
+    """Test reconfiguring to a different origin aborts when data is stored."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: MCP_SERVER_URL, **extra_data},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://192.0.2.1:8080/mcp"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "origin_change_not_supported"
+    assert config_entry.data[CONF_URL] == MCP_SERVER_URL
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_origin_change_preserves_metadata(
+    hass: HomeAssistant, mock_mcp_client: Mock
+) -> None:
+    """Test reconfiguring to a different origin keeps non-credential data."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_URL: MCP_SERVER_URL,
+            CONF_SLUG: "test_slug",
+            CONF_SERVER_NAME: TEST_SERVER_NAME,
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    reconf_url = "http://192.0.2.1:8080/mcp"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: reconf_url},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {
+        CONF_URL: reconf_url,
+        CONF_SLUG: "test_slug",
+        CONF_SERVER_NAME: TEST_SERVER_NAME,
+    }
+
+
+async def test_reconfigure_app_entry_url_change_not_supported(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfiguring an app-discovered entry to another URL aborts."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_HASSIO,
+        data={CONF_URL: MCP_SERVER_URL, CONF_SLUG: "test_slug"},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://192.0.2.1:8080/mcp"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "app_entry_url_change_not_supported"
+    assert config_entry.data[CONF_URL] == MCP_SERVER_URL
+
+
+@pytest.mark.usefixtures("credential", "current_request_with_host")
+@respx.mock
+async def test_reconfigure_oauth_same_origin_reauth(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    config_entry_with_auth_and_slug: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test re-authenticating during a same-origin reconfigure keeps metadata."""
+    reconf_url = "http://1.1.1.1:8080/mcp2"
+
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required",
+        request=None,
+        response=httpx2.Response(
+            401,
+            headers={
+                "WWW-Authenticate": (
+                    'Bearer resource_metadata="'
+                    "http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2"
+                    ', scope="read write"'
+                )
+            },
+        ),
+    )
+    respx.get("http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2").mock(
+        return_value=httpx2.Response(
+            200,
+            json={
+                "resource": reconf_url,
+                "authorization_servers": [AUTHORIZATION_SERVER],
+                "scopes_supported": SCOPES_SUPPORTED,
+                "bearer_methods_supported": ["header"],
+            },
+        )
+    )
+    respx.get(OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT).mock(
+        return_value=OAUTH_SERVER_METADATA_RESPONSE
+    )
+
+    result = await config_entry_with_auth_and_slug.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: reconf_url},
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "pick_implementation"},
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        authorize_url=OAUTH_AUTHORIZE_URL,
+        token_url=OAUTH_TOKEN_URL,
+        scopes=["read", "write"],
+        resource=reconf_url,
+    )
+
+    mock_mcp_client.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    data = {**config_entry_with_auth_and_slug.data}
+    token = data.pop(CONF_TOKEN)
+    assert data == {
+        "auth_implementation": AUTH_DOMAIN,
+        CONF_URL: reconf_url,
+        CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+        CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+        CONF_SCOPE: ["read", "write"],
+        CONF_SLUG: "test_slug",
+    }
+    token.pop("expires_at")
+    assert token == OAUTH_TOKEN_PAYLOAD
+
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("credential", "current_request_with_host", "mock_setup_entry")
+@respx.mock
+async def test_reconfigure_oauth_duplicate_url(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    config_entry_with_auth: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test reconfigure to an existing entry's URL aborts after OAuth."""
+    RECONF_URL = "http://1.1.1.1:8080/mcp2"
+
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: RECONF_URL},
+        title="Other Server",
+    )
+    other_entry.add_to_hass(hass)
+
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required",
+        request=None,
+        response=httpx2.Response(
+            401,
+            headers={
+                "WWW-Authenticate": (
+                    'Bearer resource_metadata="'
+                    "http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2"
+                    '", scope="read write"'
+                )
+            },
+        ),
+    )
+    respx.get("http://1.1.1.1:8080/.well-known/oauth-protected-resource/mcp2").mock(
+        return_value=httpx2.Response(
+            200,
+            json={
+                "resource": RECONF_URL,
+                "authorization_servers": [AUTHORIZATION_SERVER],
+                "scopes_supported": SCOPES_SUPPORTED,
+                "bearer_methods_supported": ["header"],
+            },
+        )
+    )
+    respx.get(OAUTH_AUTHORIZATION_SERVER_DISCOVERY_ENDPOINT).mock(
+        return_value=OAUTH_SERVER_METADATA_RESPONSE
+    )
+
+    result = await config_entry_with_auth.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: RECONF_URL},
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "credentials_choice"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "pick_implementation"},
+    )
+    assert result["type"] is FlowResultType.EXTERNAL_STEP
+    result = await perform_oauth_flow(
+        hass,
+        aioclient_mock,
+        hass_client_no_auth,
+        result,
+        authorize_url=OAUTH_AUTHORIZE_URL,
+        token_url=OAUTH_TOKEN_URL,
+        scopes=["read", "write"],
+        resource=RECONF_URL,
+    )
+
+    # The new server accepts the freshly acquired token
+    mock_mcp_client.side_effect = None
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_reconfigure_oauth_implementation_unavailable(
+    hass: HomeAssistant,
+    config_entry_with_auth: MockConfigEntry,
+) -> None:
+    """Test reconfigure aborts when the OAuth provider is unavailable."""
+    result = await config_entry_with_auth.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    with patch(
+        "homeassistant.components.mcp.async_get_config_entry_implementation",
+        side_effect=ConfigEntryNotReady,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_URL: MCP_SERVER_URL},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "oauth2_implementation_unavailable"
+
+
+async def test_reconfigure_oauth_unknown_implementation(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfigure aborts when the stored implementation no longer exists."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": "removed",
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "oauth2_implementation_unavailable"
+
+
+@pytest.mark.usefixtures("credential")
+async def test_reconfigure_oauth_token_refresh_error(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test reconfigure shows an error when the token cannot be refreshed."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": AUTH_DOMAIN,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+            CONF_TOKEN: {
+                CONF_ACCESS_TOKEN: "test-access-token",
+                "refresh_token": "test-refresh-token",
+                "expires_at": (dt_util.utcnow() - dt.timedelta(days=1)).timestamp(),
+            },
+            CONF_SCOPE: ["read", "write"],
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    refresh_responses = iter(
+        [
+            AiohttpClientMockResponse(
+                "post",
+                OAUTH_TOKEN_URL,
+                status=HTTPStatus.BAD_REQUEST,
+                json={"error": "invalid_grant"},
+            ),
+            AiohttpClientMockResponse(
+                "post", OAUTH_TOKEN_URL, json=OAUTH_TOKEN_PAYLOAD
+            ),
+        ]
+    )
+
+    async def refresh_token(
+        method: str, url: URL, data: Any
+    ) -> AiohttpClientMockResponse:
+        return next(refresh_responses)
+
+    aioclient_mock.post(OAUTH_TOKEN_URL, side_effect=refresh_token)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+
+    # The token refresh succeeds on retry, so the flow can still finish
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.usefixtures("credential")
+async def test_reconfigure_oauth_token_refresh_transient_error(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test reconfigure retries after a transient token refresh failure."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "auth_implementation": AUTH_DOMAIN,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+            CONF_TOKEN: {
+                CONF_ACCESS_TOKEN: "test-access-token",
+                "refresh_token": "test-refresh-token",
+                "expires_at": (dt_util.utcnow() - dt.timedelta(days=1)).timestamp(),
+            },
+            CONF_SCOPE: ["read", "write"],
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    refresh_responses = iter(
+        [
+            AiohttpClientMockResponse(
+                "post",
+                OAUTH_TOKEN_URL,
+                status=HTTPStatus.SERVICE_UNAVAILABLE,
+            ),
+            AiohttpClientMockResponse(
+                "post", OAUTH_TOKEN_URL, json=OAUTH_TOKEN_PAYLOAD
+            ),
+        ]
+    )
+
+    async def refresh_token(
+        method: str, url: URL, data: Any
+    ) -> AiohttpClientMockResponse:
+        return next(refresh_responses)
+
+    aioclient_mock.post(OAUTH_TOKEN_URL, side_effect=refresh_token)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    # The token refresh succeeds on retry, so the flow can still finish
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: MCP_SERVER_URL},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"

@@ -16,6 +16,7 @@ from homeassistant.components.application_credentials import (
 from homeassistant.components.mcp.const import (
     CONF_AUTHORIZATION_URL,
     CONF_SCOPE,
+    CONF_SLUG,
     CONF_TOKEN_URL,
     DOMAIN,
 )
@@ -143,6 +144,34 @@ def mock_config_entry_with_auth(
                 "expires_at": config_entry_token_expiration.timestamp(),
             },
             CONF_SCOPE: ["read", "write"],
+        },
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+    return config_entry
+
+
+@pytest.fixture(name="config_entry_with_auth_and_slug")
+def mock_config_entry_with_auth_and_slug(
+    hass: HomeAssistant,
+    config_entry_token_expiration: dt.datetime,
+) -> MockConfigEntry:
+    """Fixture to load the integration with authentication and a slug."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=AUTH_DOMAIN,
+        data={
+            "auth_implementation": AUTH_DOMAIN,
+            CONF_URL: MCP_SERVER_URL,
+            CONF_AUTHORIZATION_URL: OAUTH_AUTHORIZE_URL,
+            CONF_TOKEN_URL: OAUTH_TOKEN_URL,
+            CONF_TOKEN: {
+                CONF_ACCESS_TOKEN: "test-access-token",
+                "refresh_token": "test-refresh-token",
+                "expires_at": config_entry_token_expiration.timestamp(),
+            },
+            CONF_SCOPE: ["read", "write"],
+            CONF_SLUG: "test_slug",
         },
         title=TEST_API_NAME,
     )
