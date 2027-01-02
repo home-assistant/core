@@ -1280,7 +1280,9 @@ class Recorder(threading.Thread):
         if not self._event_session_has_pending_writes:
             return
         tries = 1
-        while tries <= self.db_max_retries:
+        # The settings can lower the limit while this loop sleeps
+        max_retries = self.db_max_retries
+        while tries <= max_retries:
             try:
                 self._commit_event_session()
             except (exc.InternalError, exc.OperationalError) as err:
@@ -1290,7 +1292,7 @@ class Recorder(threading.Thread):
                     err,
                     self.db_retry_wait,
                 )
-                if tries == self.db_max_retries:
+                if tries == max_retries:
                     raise
 
                 tries += 1
