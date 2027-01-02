@@ -31,15 +31,17 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import (
+    CALLBACK_TYPE,
     DOMAIN as HOMEASSISTANT_DOMAIN,
     Event,
     EventStateChangedData,
     EventStateReportedData,
     HomeAssistant,
     State,
+    async_noop,
     callback,
 )
-from homeassistant.helpers import condition, config_validation as cv
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.entity_platform import (
@@ -47,12 +49,14 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_state_report_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.util import dt as dt_util
 
 from . import HYGROSTAT_SCHEMA
 from .const import (
@@ -247,6 +251,7 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
         self._away_fixed = away_fixed
         self._sensor_stale_duration = sensor_stale_duration
         self._remove_stale_tracking: Callable[[], None] | None = None
+        self._cancel_recheck: CALLBACK_TYPE = async_noop
         self._is_away = False
         self._attr_action = HumidifierAction.IDLE
         self._attr_unique_id = unique_id
@@ -362,6 +367,7 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
         """Run when entity will be removed from hass."""
         if self._remove_stale_tracking:
             self._remove_stale_tracking()
+        self._cancel_recheck()
         return await super().async_will_remove_from_hass()
 
     @property
@@ -488,6 +494,7 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
         """Handle ambient humidity changes."""
         new_state = event.data["new_state"]
         if new_state is None:
+            self._cancel_recheck()
             return
 
         await self._async_sensor_update(new_state)
@@ -560,6 +567,8 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
     ) -> None:
         """Check if we need to turn humidifying on or off."""
         async with self._humidity_lock:
+            self._cancel_recheck()
+
             if not self._active and None not in (
                 self._cur_humidity,
                 self._target_humidity,
@@ -597,7 +606,7 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
                 ) or (
                     self._device_class == HumidifierDeviceClass.DEHUMIDIFIER and too_dry
                 ):
-                    if self._min_cycle_duration_elapsed(force):
+                    if self._async_can_toggle(force):
                         _LOGGER.debug(
                             "Turning off humidifier %s", self._switch_entity_id
                         )
@@ -608,24 +617,40 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
             elif (
                 self._device_class == HumidifierDeviceClass.HUMIDIFIER and too_dry
             ) or (self._device_class == HumidifierDeviceClass.DEHUMIDIFIER and too_wet):
-                if self._min_cycle_duration_elapsed(force):
+                if self._async_can_toggle(force):
                     _LOGGER.debug("Turning on humidifier %s", self._switch_entity_id)
                     await self._async_device_turn_on()
             elif time is not None:
                 # The time argument is passed only in keep-alive case
                 await self._async_device_turn_off()
 
-    def _min_cycle_duration_elapsed(self, force: bool) -> bool:
-        """Return if the device has held its state long enough to toggle."""
+    @callback
+    def _async_can_toggle(self, force: bool) -> bool:
+        """Return if the device can be toggled, or check again once it can."""
         if force or not self._min_cycle_duration:
             return True
 
-        return condition.state(
-            self.hass,
-            self._switch_entity_id,
-            STATE_ON if self._is_device_active else STATE_OFF,
-            self._min_cycle_duration,
+        switch_state = self.hass.states.get(self._switch_entity_id)
+        if switch_state is None or switch_state.state not in (STATE_ON, STATE_OFF):
+            return False
+
+        remaining = (
+            switch_state.last_changed + self._min_cycle_duration - dt_util.utcnow()
         )
+        if remaining <= timedelta():
+            return True
+
+        self._cancel_recheck = async_call_later(
+            self.hass, remaining, self._async_recheck
+        )
+        return False
+
+    async def _async_recheck(self, _now: datetime) -> None:
+        """Check the humidity again after the minimum cycle duration."""
+        if self.hass.is_stopping:
+            return
+        # Passing the time would make this a keep-alive call
+        await self._async_operate()
 
     @property
     def _is_device_active(self) -> bool:
