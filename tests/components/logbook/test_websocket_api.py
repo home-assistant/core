@@ -64,6 +64,13 @@ from .common import (
     simulate_thermostat_context_chain,
 )
 
+CLIMATE_ENTITY_ID = "climate.hallway"
+FAN_ENTITY_ID = "fan.hallway"
+LIGHT_ENTITY_ID = "light.hallway"
+WATER_HEATER_ENTITY_ID = "water_heater.boiler"
+# Changed after the other entities, to know when the live stream has listed them all
+LAST_ENTITY_ID = "switch.last"
+
 
 def listeners_without_writes(listeners: dict[str, int]) -> dict[str, int]:
     """Return listeners without core startup and final write listeners."""
@@ -1669,6 +1676,478 @@ async def test_subscribe_logbook_stream_state_attributes(
             "entity_id": "event.doorbell",
             "state": "2024-01-01T00:00:00.000+00:00",
             "attributes": {"event_type": "ring"},
+            "when": ANY,
+        }
+    ]
+
+
+async def _async_get_live_and_history_events(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    write_states: Callable[[], None],
+    request_data: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return the entries of the live stream and of the history for the same states."""
+    start_time = dt_util.utcnow().isoformat()
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {"type": "logbook/event_stream", "start_time": start_time, **request_data}
+    )
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+    assert msg["success"]
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+    assert msg["event"]["partial"] is True
+    await async_wait_recording_done(hass)
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+    assert "partial" not in msg["event"]
+
+    hass.states.async_set(LAST_ENTITY_ID, STATE_OFF)
+    write_states()
+    hass.states.async_set(LAST_ENTITY_ID, STATE_ON)
+    live: list[dict[str, Any]] = []
+    while not live or live[-1].get("entity_id") != LAST_ENTITY_ID:
+        msg = await asyncio.wait_for(client.receive_json(), 2)
+        live.extend(msg["event"]["events"])
+
+    await async_wait_recording_done(hass)
+    await client.send_json_auto_id(
+        {"type": "logbook/get_events", "start_time": start_time, **request_data}
+    )
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+    assert msg["success"]
+    return live[:-1], msg["result"][:-1]
+
+
+@pytest.mark.parametrize(
+    "request_data",
+    [
+        pytest.param({}, id="all"),
+        pytest.param(
+            {"entity_ids": [CLIMATE_ENTITY_ID, LAST_ENTITY_ID]}, id="entities"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        pytest.param(
+            ("heat", {"temperature": 72, "current_temperature": 70}),
+            ("heat", {"temperature": 68.5, "current_temperature": 70}),
+            [
+                {
+                    "message": "set temperature to 68.5",
+                    "attribute_changes": {"temperature": {"old": 72, "new": 68.5}},
+                }
+            ],
+            id="target",
+        ),
+        pytest.param(
+            ("heat_cool", {"target_temp_low": 66, "target_temp_high": 76}),
+            ("heat_cool", {"target_temp_low": 68, "target_temp_high": 74}),
+            [
+                {
+                    "message": "set target_temp_low to 68, target_temp_high to 74",
+                    "attribute_changes": {
+                        "target_temp_low": {"old": 66, "new": 68},
+                        "target_temp_high": {"old": 76, "new": 74},
+                    },
+                }
+            ],
+            id="target range",
+        ),
+        pytest.param(
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 72}),
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 74}),
+            [
+                {
+                    "message": "set target_temp_high to 74",
+                    "attribute_changes": {"target_temp_high": {"old": 72, "new": 74}},
+                }
+            ],
+            id="upper target only",
+        ),
+        pytest.param(
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 72}),
+            ("heat_cool", {"target_temp_low": 65, "target_temp_high": 72}),
+            [
+                {
+                    "message": "set target_temp_low to 65",
+                    "attribute_changes": {"target_temp_low": {"old": 67, "new": 65}},
+                }
+            ],
+            id="lower target only",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 72}),
+            ("cool", {"temperature": 76}),
+            [
+                {
+                    "state": "cool",
+                    "attribute_changes": {"temperature": {"old": 72, "new": 76}},
+                }
+            ],
+            id="mode and target",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 72, "current_temperature": 70}),
+            ("cool", {"temperature": 72, "current_temperature": 71}),
+            [{"state": "cool"}],
+            id="mode only",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 68, "current_temperature": 70}),
+            ("heat", {"temperature": 68.0, "current_temperature": 71}),
+            [],
+            id="target in another number format",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 68, "target_temp_low": None}),
+            ("heat", {"temperature": None, "target_temp_low": None}),
+            [],
+            id="target becomes unknown",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 68}),
+            (
+                "heat_cool",
+                {"temperature": None, "target_temp_low": 67, "target_temp_high": 72},
+            ),
+            [
+                {
+                    "state": "heat_cool",
+                    "attribute_changes": {
+                        "target_temp_low": {"new": 67},
+                        "target_temp_high": {"new": 72},
+                    },
+                }
+            ],
+            id="target to range",
+        ),
+        pytest.param(
+            (
+                "heat_cool",
+                {"temperature": None, "target_temp_low": 67, "target_temp_high": 72},
+            ),
+            ("heat", {"temperature": 68}),
+            [{"state": "heat", "attribute_changes": {"temperature": {"new": 68}}}],
+            id="range to target",
+        ),
+        pytest.param(
+            (
+                "auto",
+                {"temperature": 19, "target_temp_low": None, "target_temp_high": None},
+            ),
+            (
+                "auto",
+                {"temperature": None, "target_temp_low": 20, "target_temp_high": 23},
+            ),
+            [
+                {
+                    "message": "set target_temp_low to 20, target_temp_high to 23",
+                    "attribute_changes": {
+                        "target_temp_low": {"new": 20},
+                        "target_temp_high": {"new": 23},
+                    },
+                }
+            ],
+            id="target to range in the same mode",
+        ),
+        pytest.param(
+            ("auto", {"target_temp_low": 20, "target_temp_high": 23}),
+            ("auto", {"temperature": 19}),
+            [
+                {
+                    "message": "set temperature to 19",
+                    "attribute_changes": {"temperature": {"new": 19}},
+                }
+            ],
+            id="range to target in the same mode",
+        ),
+        pytest.param(
+            ("off", {}),
+            ("heat", {"temperature": 68}),
+            [{"state": "heat", "attribute_changes": {"temperature": {"new": 68}}}],
+            id="off without target to target",
+        ),
+        pytest.param(
+            ("unavailable", {"min_temp": 45}),
+            (
+                "heat_cool",
+                {"min_temp": 45, "target_temp_low": 67, "target_temp_high": 72},
+            ),
+            [{"state": "heat_cool"}],
+            id="unavailable to range",
+        ),
+        pytest.param(
+            ("unknown", {"min_temp": 45}),
+            ("heat", {"min_temp": 45, "temperature": 68}),
+            [{"state": "heat"}],
+            id="unknown to target",
+        ),
+        pytest.param(
+            ("heat", {"temperature": 72, "current_temperature": 70, "fan_mode": "low"}),
+            ("heat", {"temperature": 72, "current_temperature": 71, "fan_mode": "on"}),
+            [],
+            id="other attributes",
+        ),
+        pytest.param(
+            ("off", {"temperature": None}),
+            ("off", {"temperature": 72}),
+            [
+                {
+                    "message": "set temperature to 72",
+                    "attribute_changes": {"temperature": {"new": 72}},
+                }
+            ],
+            id="first target in the same mode",
+        ),
+        pytest.param(
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": None}),
+            ("heat_cool", {"target_temp_low": 67, "target_temp_high": 72}),
+            [
+                {
+                    "message": "set target_temp_high to 72",
+                    "attribute_changes": {"target_temp_high": {"new": 72}},
+                }
+            ],
+            id="second target of a range",
+        ),
+        pytest.param(
+            ("heat", {"min_temp": 45, "temperature": 72}),
+            ("unavailable", {"min_temp": 45}),
+            [{"state": "unavailable"}],
+            id="available to unavailable",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("recorder_mock")
+@patch("homeassistant.components.logbook.websocket_api.EVENT_COALESCE_TIME", 0)
+async def test_logged_attribute_changes(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    request_data: dict[str, Any],
+    old: tuple[str, dict[str, Any]],
+    new: tuple[str, dict[str, Any]],
+    expected: list[dict[str, Any]],
+) -> None:
+    """Test the live stream and the history list the same attribute changes."""
+    await async_setup_component(hass, "logbook", {})
+    await async_recorder_block_till_done(hass)
+
+    @callback
+    def write_states() -> None:
+        hass.states.async_set(CLIMATE_ENTITY_ID, *old)
+        hass.states.async_set(CLIMATE_ENTITY_ID, *new)
+
+    live, history = await _async_get_live_and_history_events(
+        hass, hass_ws_client, write_states, request_data
+    )
+
+    assert live == [
+        {"entity_id": CLIMATE_ENTITY_ID, "when": ANY, **entry} for entry in expected
+    ]
+    assert history == live
+
+
+@pytest.mark.parametrize(
+    ("config", "request_data"),
+    [
+        pytest.param({}, {}, id="all"),
+        pytest.param(
+            {"logbook": {"include": {"domains": ["climate", "light"]}}},
+            {},
+            id="all with a filter",
+        ),
+        pytest.param({}, {"context_id": "01GTDGKBCH00GW0X276W5TEDDD"}, id="context"),
+        pytest.param(
+            {}, {"entity_ids": [CLIMATE_ENTITY_ID, LIGHT_ENTITY_ID]}, id="entities"
+        ),
+        pytest.param(
+            {},
+            {
+                "entity_ids": [CLIMATE_ENTITY_ID, LIGHT_ENTITY_ID],
+                "device_ids": ["device"],
+            },
+            id="entities and devices",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("recorder_mock")
+async def test_logged_attribute_changes_order(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    config: dict[str, Any],
+    request_data: dict[str, Any],
+) -> None:
+    """Test attribute and state changes are listed once and in order."""
+    await async_setup_component(hass, "logbook", config)
+    await async_recorder_block_till_done(hass)
+    start_time = dt_util.utcnow().isoformat()
+    context = core.Context(id="01GTDGKBCH00GW0X276W5TEDDD")
+    for entity_id, state, attributes in (
+        (CLIMATE_ENTITY_ID, "heat", {"temperature": 72}),
+        (LIGHT_ENTITY_ID, STATE_OFF, {}),
+        (CLIMATE_ENTITY_ID, "heat", {"temperature": 68}),
+        (LIGHT_ENTITY_ID, STATE_ON, {}),
+        (CLIMATE_ENTITY_ID, "cool", {"temperature": 76}),
+        (CLIMATE_ENTITY_ID, "cool", {"temperature": 76, "current_temperature": 80}),
+        (CLIMATE_ENTITY_ID, "cool", {"temperature": 74, "current_temperature": 80}),
+        (LIGHT_ENTITY_ID, STATE_OFF, {}),
+    ):
+        hass.states.async_set(entity_id, state, attributes, context=context)
+    await async_wait_recording_done(hass)
+
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {"type": "logbook/get_events", "start_time": start_time, **request_data}
+    )
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+
+    assert [
+        (entry["entity_id"], entry.get("state"), entry.get("attribute_changes"))
+        for entry in msg["result"]
+    ] == [
+        (CLIMATE_ENTITY_ID, None, {"temperature": {"old": 72, "new": 68}}),
+        (LIGHT_ENTITY_ID, STATE_ON, None),
+        (CLIMATE_ENTITY_ID, "cool", {"temperature": {"old": 68, "new": 76}}),
+        (CLIMATE_ENTITY_ID, None, {"temperature": {"old": 76, "new": 74}}),
+        (LIGHT_ENTITY_ID, STATE_OFF, None),
+    ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@patch("homeassistant.components.logbook.websocket_api.EVENT_COALESCE_TIME", 0)
+async def test_logged_attribute_changes_other_domain(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the attributes are only logged for the domains that name them."""
+    await async_setup_component(hass, "logbook", {})
+    await async_recorder_block_till_done(hass)
+
+    @callback
+    def write_states() -> None:
+        hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
+        hass.states.async_set(WATER_HEATER_ENTITY_ID, "eco", {"temperature": 120})
+        hass.states.async_set(WATER_HEATER_ENTITY_ID, "eco", {"temperature": 130})
+        hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 68})
+
+    live, history = await _async_get_live_and_history_events(
+        hass, hass_ws_client, write_states, {}
+    )
+
+    assert [entry["entity_id"] for entry in live] == [CLIMATE_ENTITY_ID]
+    assert history == live
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@patch("homeassistant.components.logbook.websocket_api.EVENT_COALESCE_TIME", 0)
+async def test_logged_attribute_changes_context(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test an attribute change names the user or the automation that made it."""
+    await async_setup_component(hass, "logbook", {})
+    await async_setup_component(hass, "automation", {})
+    await async_recorder_block_till_done(hass)
+    user_context = core.Context(user_id="b400facee45711eaa9308bfd3d19e474")
+    automation_context = core.Context()
+
+    @callback
+    def write_states() -> None:
+        hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
+        hass.bus.async_fire(
+            EVENT_CALL_SERVICE,
+            {
+                "domain": "climate",
+                "service": "set_temperature",
+                "service_data": {ATTR_ENTITY_ID: CLIMATE_ENTITY_ID},
+            },
+            context=user_context,
+        )
+        hass.states.async_set(
+            CLIMATE_ENTITY_ID, "heat", {"temperature": 70}, context=user_context
+        )
+        hass.bus.async_fire(
+            EVENT_AUTOMATION_TRIGGERED,
+            {ATTR_NAME: "Night setback", ATTR_ENTITY_ID: "automation.night_setback"},
+            context=automation_context,
+        )
+        hass.states.async_set(
+            CLIMATE_ENTITY_ID, "heat", {"temperature": 64}, context=automation_context
+        )
+
+    live, history = await _async_get_live_and_history_events(
+        hass, hass_ws_client, write_states, {}
+    )
+
+    assert history == live
+    by_user, _, by_automation = live
+    assert by_user["attribute_changes"] == {"temperature": {"old": 72, "new": 70}}
+    assert by_user["context_user_id"] == user_context.user_id
+    assert by_user["context_service"] == "set_temperature"
+    assert by_automation["attribute_changes"] == {"temperature": {"old": 70, "new": 64}}
+    assert by_automation["context_event_type"] == EVENT_AUTOMATION_TRIGGERED
+    assert by_automation["context_entity_id"] == "automation.night_setback"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@patch("homeassistant.components.logbook.websocket_api.EVENT_COALESCE_TIME", 0)
+async def test_unlogged_attribute_change_is_not_a_cause(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the history does not name a skipped change as the cause of an entry."""
+    await async_setup_component(hass, "logbook", {})
+    await async_recorder_block_till_done(hass)
+    context = core.Context()
+
+    @callback
+    def write_states() -> None:
+        hass.states.async_set(FAN_ENTITY_ID, STATE_OFF)
+        hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
+        hass.states.async_set(
+            CLIMATE_ENTITY_ID, "heat", {"temperature": None}, context=context
+        )
+        hass.states.async_set(FAN_ENTITY_ID, STATE_ON, context=context)
+
+    _, history = await _async_get_live_and_history_events(
+        hass, hass_ws_client, write_states, {}
+    )
+
+    assert history == [{"entity_id": FAN_ENTITY_ID, "state": STATE_ON, "when": ANY}]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_state_change_while_recorder_is_disabled(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a later update does not list a state change that was not recorded."""
+    await async_setup_component(hass, "logbook", {})
+    await async_recorder_block_till_done(hass)
+    start_time = dt_util.utcnow().isoformat()
+
+    hass.states.async_set(LIGHT_ENTITY_ID, STATE_OFF)
+    hass.states.async_set(CLIMATE_ENTITY_ID, "heat", {"temperature": 72})
+    await async_wait_recording_done(hass)
+    get_instance(hass).set_enable(False)
+    hass.states.async_set(LIGHT_ENTITY_ID, STATE_ON)
+    hass.states.async_set(CLIMATE_ENTITY_ID, "cool", {"temperature": 72})
+    await async_wait_recording_done(hass)
+    get_instance(hass).set_enable(True)
+    hass.states.async_set(LIGHT_ENTITY_ID, STATE_ON, {"brightness": 100})
+    hass.states.async_set(CLIMATE_ENTITY_ID, "cool", {"temperature": 76})
+    hass.states.async_set(CLIMATE_ENTITY_ID, "cool", {"temperature": 78})
+    await async_wait_recording_done(hass)
+
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {"type": "logbook/get_events", "start_time": start_time}
+    )
+    msg = await asyncio.wait_for(client.receive_json(), 2)
+
+    assert msg["result"] == [
+        {
+            "entity_id": CLIMATE_ENTITY_ID,
+            "message": "set temperature to 78",
+            "attribute_changes": {"temperature": {"old": 76, "new": 78}},
             "when": ANY,
         }
     ]

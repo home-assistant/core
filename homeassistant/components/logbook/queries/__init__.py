@@ -21,6 +21,7 @@ def statement_for_request(
     event_type_ids: tuple[int, ...],
     entity_ids: list[str] | None = None,
     states_metadata_ids: Collection[int] | None = None,
+    logged_attributes_metadata_ids: Collection[int] | None = None,
     device_ids: list[str] | None = None,
     filters: Filters | None = None,
     context_id: str | None = None,
@@ -37,6 +38,7 @@ def statement_for_request(
             end_day,
             event_type_ids,
             filters,
+            logged_attributes_metadata_ids or [],
             context_id_bin,
         )
 
@@ -53,6 +55,7 @@ def statement_for_request(
             end_day,
             event_type_ids,
             states_metadata_ids or [],
+            logged_attributes_metadata_ids or [],
             [json_dumps(entity_id) for entity_id in entity_ids],
             [json_dumps(device_id) for device_id in device_ids],
         )
@@ -64,6 +67,7 @@ def statement_for_request(
             end_day,
             event_type_ids,
             states_metadata_ids or [],
+            logged_attributes_metadata_ids or [],
             [json_dumps(entity_id) for entity_id in entity_ids],
         )
 

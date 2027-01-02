@@ -5,6 +5,7 @@ from typing import Final
 
 import sqlalchemy
 from sqlalchemy import lambda_stmt, select, union_all
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import BooleanClauseList, ColumnElement
 from sqlalchemy.sql.expression import literal
 from sqlalchemy.sql.lambdas import StatementLambdaElement
@@ -12,6 +13,7 @@ from sqlalchemy.sql.selectable import Select
 
 from homeassistant.components.recorder.db_schema import (
     EVENTS_CONTEXT_ID_BIN_INDEX,
+    JSON_VARIANT_CAST,
     OLD_FORMAT_ATTRS_JSON,
     OLD_STATE,
     SHARED_ATTR_OR_LEGACY_ATTRIBUTES,
@@ -27,7 +29,11 @@ from homeassistant.components.recorder.db_schema import (
 )
 from homeassistant.components.recorder.filters import like_domain_matchers
 
-from ..const import ALWAYS_CONTINUOUS_DOMAINS, CONDITIONALLY_CONTINUOUS_DOMAINS
+from ..const import (
+    ALWAYS_CONTINUOUS_DOMAINS,
+    CONDITIONALLY_CONTINUOUS_DOMAINS,
+    LOGGED_ATTRIBUTE_CHANGES,
+)
 
 # Domains that are continuous if there is a UOM set on the entity
 CONDITIONALLY_CONTINUOUS_ENTITY_ID_LIKE = like_domain_matchers(
@@ -35,6 +41,16 @@ CONDITIONALLY_CONTINUOUS_ENTITY_ID_LIKE = like_domain_matchers(
 )
 # Domains that are always continuous
 ALWAYS_CONTINUOUS_ENTITY_ID_LIKE = like_domain_matchers(ALWAYS_CONTINUOUS_DOMAINS)
+# Domains that have attributes whose changes are logged
+LOGGED_ATTRIBUTE_CHANGES_ENTITY_ID_LIKE = like_domain_matchers(LOGGED_ATTRIBUTE_CHANGES)
+
+LOGGED_ATTRIBUTE_NAMES = sorted(set().union(*LOGGED_ATTRIBUTE_CHANGES.values()))
+
+OLD_STATE_ATTRIBUTES = aliased(StateAttributes, name="old_state_attributes")
+OLD_SHARED_ATTRS_JSON = sqlalchemy.type_coerce(
+    OLD_STATE_ATTRIBUTES.shared_attrs.cast(JSON_VARIANT_CAST),
+    sqlalchemy.JSON(none_as_null=True),
+)
 
 UNIT_OF_MEASUREMENT_JSON = '"unit_of_measurement":'
 UNIT_OF_MEASUREMENT_JSON_LIKE = f"%{UNIT_OF_MEASUREMENT_JSON}%"
@@ -69,11 +85,22 @@ STATE_COLUMNS = (
     SHARED_ATTR_OR_LEGACY_ATTRIBUTES,
 )
 
+# NULL if the query already checked that the state changed, or lists no state
+NO_OLD_STATE_COLUMNS = (
+    literal(value=None, type_=sqlalchemy.String).label("old_state"),
+    literal(value=None, type_=sqlalchemy.String).label("old_attributes"),
+)
+OLD_STATE_COLUMNS = (
+    OLD_STATE.state.label("old_state"),
+    OLD_STATE_ATTRIBUTES.shared_attrs.label("old_attributes"),
+)
+
 STATE_CONTEXT_ONLY_COLUMNS = (
     States.state.label("state"),
     StatesMeta.entity_id.label("entity_id"),
     literal(value=None, type_=sqlalchemy.String).label("icon"),
     literal(value=None, type_=sqlalchemy.String).label("attributes"),
+    *NO_OLD_STATE_COLUMNS,
 )
 
 EVENT_COLUMNS_FOR_STATE_SELECT = (
@@ -97,6 +124,7 @@ EMPTY_STATE_COLUMNS = (
     literal(value=None, type_=sqlalchemy.String).label("entity_id"),
     literal(value=None, type_=sqlalchemy.String).label("icon"),
     literal(value=None, type_=sqlalchemy.String).label("attributes"),
+    *NO_OLD_STATE_COLUMNS,
 )
 
 
@@ -184,6 +212,7 @@ def select_states() -> Select:
     return select(
         *EVENT_COLUMNS_FOR_STATE_SELECT,
         *STATE_COLUMNS,
+        *NO_OLD_STATE_COLUMNS,
         NOT_CONTEXT_ONLY,
     )
 
@@ -194,6 +223,8 @@ def apply_states_filters(sel: Select, start_day: float, end_day: float) -> Selec
     Filters states that do not have an old state or new state (added / removed)
     Filters states that are in a continuous domain with a UOM.
     Filters states that do not have matching last_updated_ts and last_changed_ts.
+    Filters states that are in a domain with logged attributes, because
+    select_states_with_logged_attributes selects those.
     """
     return (
         sel.filter(
@@ -202,15 +233,83 @@ def apply_states_filters(sel: Select, start_day: float, end_day: float) -> Selec
         .outerjoin(OLD_STATE, (States.old_state_id == OLD_STATE.state_id))
         .where(_missing_state_matcher())
         .where(_not_continuous_entity_matcher())
-        .where(
-            (States.last_updated_ts == States.last_changed_ts)
-            | States.last_changed_ts.is_(None)
-        )
+        .where(~_logged_attributes_domain_matcher())
+        .where(_state_change_matcher())
         .outerjoin(
             StateAttributes, (States.attributes_id == StateAttributes.attributes_id)
         )
         .outerjoin(StatesMeta, (States.metadata_id == StatesMeta.metadata_id))
     )
+
+
+def select_logged_attributes_metadata_ids() -> Select:
+    """Generate a select for the metadata ids of the domains with logged attributes."""
+    return select(StatesMeta.metadata_id).where(_logged_attributes_domain_matcher())
+
+
+def select_states_with_logged_attributes(
+    start_day: float, end_day: float, metadata_ids: Collection[int]
+) -> Select:
+    """Generate a states select for the domains that have logged attributes.
+
+    Only these domains need the old attributes, and rows with the same state. Takes
+    the metadata ids, because PostgreSQL scans all states if it has to look them up.
+    The caller still has to compare the values, because some databases compare
+    text here, where 68 and 68.0 differ.
+    """
+    return (
+        select(
+            *EVENT_COLUMNS_FOR_STATE_SELECT,
+            *STATE_COLUMNS,
+            *OLD_STATE_COLUMNS,
+            NOT_CONTEXT_ONLY,
+        )
+        .where(
+            (States.last_updated_ts > start_day) & (States.last_updated_ts < end_day)
+        )
+        .where(States.metadata_id.in_(metadata_ids))
+        .join(OLD_STATE, (States.old_state_id == OLD_STATE.state_id))
+        .where(
+            ((States.state != OLD_STATE.state) & _state_change_matcher())
+            | (
+                (States.state == OLD_STATE.state)
+                & (States.attributes_id != OLD_STATE.attributes_id)
+                & sqlalchemy.or_(
+                    *[
+                        SHARED_ATTRS_JSON[name]
+                        .as_string()
+                        .is_distinct_from(OLD_SHARED_ATTRS_JSON[name].as_string())
+                        for name in LOGGED_ATTRIBUTE_NAMES
+                    ]
+                )
+            )
+        )
+        .outerjoin(
+            StateAttributes, (States.attributes_id == StateAttributes.attributes_id)
+        )
+        .outerjoin(
+            OLD_STATE_ATTRIBUTES,
+            (OLD_STATE.attributes_id == OLD_STATE_ATTRIBUTES.attributes_id),
+        )
+        .join(StatesMeta, (States.metadata_id == StatesMeta.metadata_id))
+    )
+
+
+def _logged_attributes_domain_matcher() -> ColumnElement[bool]:
+    """Match the domains that have logged attributes."""
+    return sqlalchemy.or_(
+        *[
+            StatesMeta.entity_id.like(entity_domain)
+            for entity_domain in LOGGED_ATTRIBUTE_CHANGES_ENTITY_ID_LIKE
+        ]
+    ).self_group()
+
+
+def _state_change_matcher() -> ColumnElement[bool]:
+    """Match the rows written when the state changed."""
+    return (
+        States.last_updated_ts == States.last_changed_ts
+    ) | States.last_changed_ts.is_(None)
 
 
 def _missing_state_matcher() -> ColumnElement[bool]:

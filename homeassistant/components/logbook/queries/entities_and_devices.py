@@ -22,6 +22,7 @@ from .common import (
     select_events_context_only,
     select_events_without_states,
     select_states_context_only,
+    select_states_with_logged_attributes,
 )
 from .devices import apply_event_device_id_matchers
 from .entities import (
@@ -61,6 +62,7 @@ def _apply_entities_devices_context_union(
     end_day: float,
     event_type_ids: tuple[int, ...],
     states_metadata_ids: Collection[int],
+    logged_attributes_metadata_ids: Collection[int],
     json_quoted_entity_ids: list[str],
     json_quoted_device_ids: list[str],
 ) -> CompoundSelect:
@@ -79,6 +81,11 @@ def _apply_entities_devices_context_union(
     # set on them the impact is minimal.
     return sel.union_all(
         states_select_for_entity_ids(start_day, end_day, states_metadata_ids),
+        apply_entities_hints(
+            select_states_with_logged_attributes(
+                start_day, end_day, logged_attributes_metadata_ids
+            )
+        ),
         apply_events_context_hints(
             select_events_context_only()
             .select_from(devices_entities_cte)
@@ -104,6 +111,7 @@ def entities_devices_stmt(
     end_day: float,
     event_type_ids: tuple[int, ...],
     states_metadata_ids: Collection[int],
+    logged_attributes_metadata_ids: Collection[int],
     json_quoted_entity_ids: list[str],
     json_quoted_device_ids: list[str],
 ) -> StatementLambdaElement:
@@ -119,6 +127,7 @@ def entities_devices_stmt(
             end_day,
             event_type_ids,
             states_metadata_ids,
+            logged_attributes_metadata_ids,
             json_quoted_entity_ids,
             json_quoted_device_ids,
         ).order_by(Events.time_fired_ts)

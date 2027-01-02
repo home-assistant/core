@@ -12,6 +12,8 @@ from homeassistant.const import (
     EVENT_CALL_SERVICE,
     EVENT_LOGBOOK_ENTRY,
     EVENT_STATE_CHANGED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
 )
 from homeassistant.core import (
@@ -38,6 +40,7 @@ from .const import (
     LOGBOOK_ENTRY_ENTITY_ID,
     LOGBOOK_ENTRY_MESSAGE,
     LOGBOOK_ENTRY_NAME,
+    LOGGED_ATTRIBUTE_CHANGES,
 )
 from .models import LogbookConfig
 
@@ -300,15 +303,51 @@ def is_sensor_continuous(
     )
 
 
+def get_attribute_changes(
+    domain: str,
+    old_state: str | None,
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Return the new value, and the old one if any, of each changed logged attribute.
+
+    An attribute without an old value does not count if the entity only became
+    available.
+    """
+    became_available = old_state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+    changes: dict[str, dict[str, Any]] = {}
+    for name in LOGGED_ATTRIBUTE_CHANGES.get(domain, ()):
+        old = old_attributes.get(name)
+        new = new_attributes.get(name)
+        if new is None or old == new:
+            continue
+        if old is not None:
+            changes[name] = {"old": old, "new": new}
+        elif not became_available:
+            changes[name] = {"new": new}
+    return changes
+
+
 def _is_state_filtered(new_state: State, old_state: State) -> bool:
     """Check if the logbook should filter a state.
 
     Used when we are in live mode to ensure
     we only get significant changes (state.last_changed != state.last_updated)
+    or changes of a logged attribute.
     """
     return bool(
-        new_state.state == old_state.state
-        or new_state.last_changed != new_state.last_updated
+        (
+            (
+                new_state.state == old_state.state
+                or new_state.last_changed != new_state.last_updated
+            )
+            and not get_attribute_changes(
+                new_state.domain,
+                old_state.state,
+                old_state.attributes,
+                new_state.attributes,
+            )
+        )
         or new_state.domain in ALWAYS_CONTINUOUS_DOMAINS
         or (
             new_state.domain == SENSOR_DOMAIN
