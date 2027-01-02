@@ -3,8 +3,9 @@
   "name": "No-IP.com",
   "categories": ["computers_network.routers_network"],
   "codeowners": [],
+  "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/no_ip",
-  "iot_class": "cloud_polling",
-  "quality_scale": "legacy"
+  "integration_type": "service",
+  "iot_class": "cloud_polling"
 }

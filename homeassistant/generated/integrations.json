@@ -10398,14 +10398,14 @@
     },
     "no_ip": {
       "name": "No-IP.com",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "computers_network.routers_network"
       ],
       "connectivity": [
         "cloud"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "cloud_polling"
     },
     "noaa_tides": {

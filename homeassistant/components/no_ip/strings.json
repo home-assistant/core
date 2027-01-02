@@ -1,0 +1,67 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "host_not_found": "[%key:component::no_ip::config::error::host_not_found%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "update_failed": "[%key:component::no_ip::config::error::update_failed%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "host_not_found": "The hostname does not exist in this No-IP account",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "update_failed": "Updating the hostname failed"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "domain": "Hostname",
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "domain": "The full No-IP hostname to update, for example 'myhome.ddns.net'",
+          "password": "The password of your No-IP account or DDNS key",
+          "username": "The username or email address of your No-IP account, or the username of your DDNS key"
+        },
+        "description": "Enter your No-IP hostname and credentials to keep the hostname pointed at your public IP address. Add the integration again for each additional hostname."
+      }
+    }
+  },
+  "exceptions": {
+    "connection_error": {
+      "message": "Updating No-IP hostname {domain} failed due to a connection error"
+    },
+    "update_failed": {
+      "message": "Updating No-IP hostname {domain} failed"
+    },
+    "update_rejected": {
+      "message": "No-IP rejected the update for hostname {domain}. Check the hostname and credentials"
+    }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "Configuring No-IP.com using YAML is being removed, but No-IP could not be reached while importing your YAML configuration.\n\nCheck your internet connection and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "The No-IP.com YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_host_not_found": {
+      "description": "Configuring No-IP.com using YAML is being removed, but the hostname in your YAML configuration does not exist in your No-IP account.\n\nCorrect the hostname and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_invalid_auth": {
+      "description": "Configuring No-IP.com using YAML is being removed, but No-IP rejected the username or password in your YAML configuration.\n\nCorrect the credentials and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring No-IP.com using YAML is being removed, but an unexpected error occurred while importing your YAML configuration.\n\nCheck the logs for details and restart Home Assistant to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    },
+    "deprecated_yaml_import_issue_update_failed": {
+      "description": "Configuring No-IP.com using YAML is being removed, but No-IP did not accept the update while importing your YAML configuration.\n\nCheck that your No-IP account is active, and restart Home Assistant later to try again. Alternatively, remove the No-IP.com YAML configuration from your `configuration.yaml` file and [set up the integration]({url}) manually.",
+      "title": "[%key:component::no_ip::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
+    }
+  }
+}
