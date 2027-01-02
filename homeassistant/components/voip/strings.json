@@ -36,6 +36,9 @@
     }
   },
   "exceptions": {
+    "incoming_only": {
+      "message": "Home Assistant can only receive calls from this phone."
+    },
     "non_tts_announcement": {
       "message": "VoIP does not currently support non-TTS announcements"
     }
