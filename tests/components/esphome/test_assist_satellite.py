@@ -10,7 +10,7 @@ from pathlib import Path
 import socket
 import struct
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 import wave
 
 from aioesphomeapi import (
@@ -2031,6 +2031,195 @@ async def test_pipeline_abort(
 
             # Only first chunk
             assert chunks == [b"before-abort"]
+
+
+@pytest.mark.parametrize(
+    "audio",
+    [
+        pytest.param([], id="no-audio"),
+        pytest.param([b"command"], id="audio-stops"),
+    ],
+)
+@patch("homeassistant.components.esphome.assist_satellite._AUDIO_TIMEOUT_SEC", 0.05)
+async def test_pipeline_ends_without_audio(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    audio: list[bytes],
+) -> None:
+    """A satellite that sends no audio has left its run, so the run ends."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    engine = Mock()
+    finished = asyncio.Event()
+
+    async def upload(stt_stream: AsyncIterable[bytes]) -> None:
+        async for chunk in stt_stream:
+            engine.send(chunk)
+        engine.transcribe()
+
+    async def run_pipeline(
+        *args: Any,
+        event_callback: Callable[[PipelineEvent], None],
+        stt_stream: AsyncIterable[bytes],
+        **kwargs: Any,
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.RUN_START, {}))
+        event_callback(PipelineEvent(PipelineEventType.STT_START, {}))
+        try:
+            # Some engines read the audio in a task of their own
+            await asyncio.create_task(upload(stt_stream))
+        finally:
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+            finished.set()
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=run_pipeline,
+    ):
+        async with asyncio.timeout(1):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            for chunk in audio:
+                await satellite.handle_audio(chunk)
+            await finished.wait()
+        await hass.async_block_till_done()
+
+    # A command that was cut off is not transcribed
+    assert engine.mock_calls == [call.send(chunk) for chunk in audio]
+    assert satellite.state == AssistSatelliteState.IDLE
+    assert (
+        mock_client.send_voice_assistant_event.call_args_list[-1].args[0]
+        == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END
+    )
+
+
+@pytest.mark.parametrize(
+    "command_end",
+    [
+        pytest.param(PipelineEvent(PipelineEventType.STT_VAD_END, {}), id="vad-end"),
+        pytest.param(
+            PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "hi"}}),
+            id="stt-end",
+        ),
+    ],
+)
+@patch("homeassistant.components.esphome.assist_satellite._AUDIO_TIMEOUT_SEC", 0.02)
+async def test_pipeline_goes_on_without_audio_after_the_command(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    command_end: PipelineEvent,
+) -> None:
+    """The satellite stops its audio at the end of the command, not the run."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    answered = asyncio.Event()
+
+    async def run_pipeline(
+        *args: Any,
+        event_callback: Callable[[PipelineEvent], None],
+        stt_stream: AsyncIterable[bytes],
+        **kwargs: Any,
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.RUN_START, {}))
+        # The Voice Support app can read on while the command is transcribed
+        reader = asyncio.create_task(anext(aiter(stt_stream)))
+        event_callback(command_end)
+        try:
+            await asyncio.sleep(0.1)
+            answered.set()
+        finally:
+            reader.cancel()
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=run_pipeline,
+    ):
+        async with asyncio.timeout(1):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            await answered.wait()
+        await hass.async_block_till_done()
+
+
+@patch("homeassistant.components.esphome.assist_satellite._AUDIO_TIMEOUT_SEC", 0.02)
+async def test_replaced_pipeline_without_audio_keeps_the_new_one(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """A replaced run that still reads its audio must not stop its replacement."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    received: list[bytes] = []
+
+    async def replaced_run(
+        *args: Any, stt_stream: AsyncIterable[bytes], **kwargs: Any
+    ) -> None:
+        reader = asyncio.create_task(anext(aiter(stt_stream)))
+        started.set()
+        try:
+            await asyncio.Future[None]()
+        finally:
+            # The run takes longer to end than the audio timeout
+            await asyncio.sleep(0.1)
+            reader.cancel()
+
+    async def new_run(
+        *args: Any, stt_stream: AsyncIterable[bytes], **kwargs: Any
+    ) -> None:
+        received.extend([chunk async for chunk in stt_stream])
+        finished.set()
+
+    pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    async with asyncio.timeout(1):
+        with patch(pipeline, new=replaced_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            await started.wait()
+        with patch(pipeline, new=new_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            await satellite.handle_audio(b"new command")
+            await satellite.handle_pipeline_stop(abort=False)
+            await finished.wait()
+
+    assert received == [b"new command"]
 
 
 async def test_get_set_configuration(
