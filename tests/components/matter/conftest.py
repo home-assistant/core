@@ -14,6 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.matter import DOMAIN
 from homeassistant.components.matter.discovery import async_discover_entities
 from homeassistant.components.matter.models import MatterEntityInfo
+from homeassistant.components.thread import dataset_store
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
@@ -121,3 +122,28 @@ async def matter_node(
     return await setup_integration_with_node_fixture(
         hass, node_fixture, matter_client, attributes
     )
+
+
+@pytest.fixture
+def answer_reads_from_the_cache(matter_client: MagicMock) -> None:
+    """Have a device answer reads with what it reported last."""
+
+    async def read(node_id: int, attribute_path: str | list[str]) -> dict[str, Any]:
+        attributes = matter_client.get_node(node_id).node_data.attributes
+        paths = [attribute_path] if isinstance(attribute_path, str) else attribute_path
+        return {path: attributes.get(path) for path in paths}
+
+    matter_client.read_attribute.side_effect = read
+
+
+@pytest.fixture
+def short_border_agent_discovery_timeout() -> Generator[None]:
+    """Skip the Thread store's border agent discovery wait, which never elapses under a frozen clock."""
+    with patch.object(dataset_store, "BORDER_AGENT_DISCOVERY_TIMEOUT", 0):
+        yield
+
+
+@pytest.fixture
+def mock_thread_discovery(mock_async_zeroconf: MagicMock) -> MagicMock:
+    """Adding a Thread dataset starts Thread discovery, which would open a real socket."""
+    return mock_async_zeroconf

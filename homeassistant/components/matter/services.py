@@ -1,7 +1,9 @@
 """Services for Matter devices."""
 
 from collections.abc import Callable
+from typing import cast
 
+from matter_server.client.models.node import MatterEndpoint
 import probatio
 
 from homeassistant.components.climate import (
@@ -9,10 +11,24 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
 )
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
+from homeassistant.components.thread import (
+    async_get_dataset,
+    async_get_preferred_dataset,
+    dataset_extended_pan_id,
+)
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
-from homeassistant.core import HomeAssistant, SupportsResponse, callback
+from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
+from .adapter import MatterAdapter
 from .const import (
     CLEAR_ALL_INDEX,
     CREDENTIAL_RULE_REVERSE_MAP,
@@ -28,6 +44,95 @@ from .const import (
     MatterService,
     MatterServiceArgument,
 )
+from .helpers import MissingNode, get_device_endpoints, get_matter
+from .thread_migration import (
+    async_migrate_device,
+    async_migrate_fleet,
+    get_thread_network_endpoint,
+)
+
+
+def _get_matter(call: ServiceCall) -> MatterAdapter:
+    """Return the Matter adapter; raise when Matter is not loaded."""
+    try:
+        return get_matter(call.hass)
+    except IndexError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="matter_not_set_up"
+        ) from err
+
+
+def _get_thread_device(call: ServiceCall) -> MatterEndpoint:
+    """Return the Thread network endpoint of the chosen device."""
+    device_id = call.data[ATTR_DEVICE_ID]
+    try:
+        node, endpoints = get_device_endpoints(call.hass, device_id)
+    except MissingNode as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_device",
+            translation_placeholders={"device_id": device_id},
+        ) from err
+    endpoint = get_thread_network_endpoint(node)
+    if endpoint is None or endpoint not in endpoints:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="not_a_thread_device"
+        )
+    return endpoint
+
+
+async def _async_get_network(call: ServiceCall) -> str:
+    """Return the extended PAN ID of the stored dataset of the call.
+
+    By default of the preferred one.
+    """
+    if (dataset_id := call.data.get(MatterServiceArgument.DATASET_ID)) is None:
+        if (dataset := await async_get_preferred_dataset(call.hass)) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_preferred_dataset"
+            )
+    elif (dataset := await async_get_dataset(call.hass, dataset_id)) is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_dataset",
+            translation_placeholders={"dataset_id": dataset_id},
+        )
+    # The store has no dataset without one
+    return cast(str, dataset_extended_pan_id(bytes.fromhex(dataset)))
+
+
+async def _async_migrate_thread_device(call: ServiceCall) -> ServiceResponse:
+    """Move a Thread device to another network."""
+    matter = _get_matter(call)
+    endpoint = _get_thread_device(call)
+    network = await _async_get_network(call)
+    return {
+        "result": await async_migrate_device(
+            call.hass, matter.config_entry, endpoint, network
+        )
+    }
+
+
+async def _async_migrate_thread_fleet(call: ServiceCall) -> ServiceResponse:
+    """Move all Thread devices to another network.
+
+    Devices which are not moved fail the action, unless it is asked for a response.
+    """
+    matter = _get_matter(call)
+    network = await _async_get_network(call)
+    report = await async_migrate_fleet(call.hass, matter.config_entry, network)
+    not_moved = report["failed"] + report["held_back"]
+    if not_moved and not call.return_response:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="thread_migration_incomplete",
+            translation_placeholders={
+                "devices": ", ".join(
+                    str(device["name"] or device["node_id"]) for device in not_moved
+                )
+            },
+        )
+    return cast(ServiceResponse, report)
 
 
 def _max_utf8_bytes(max_bytes: int) -> Callable[[str], str]:
@@ -44,6 +149,31 @@ def _max_utf8_bytes(max_bytes: int) -> Callable[[str], str]:
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the Matter services."""
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        MatterService.MIGRATE_THREAD_DEVICE,
+        _async_migrate_thread_device,
+        schema=probatio.Schema(
+            {
+                probatio.Required(ATTR_DEVICE_ID): cv.string,
+                probatio.Optional(MatterServiceArgument.DATASET_ID): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        MatterService.MIGRATE_THREAD_FLEET,
+        _async_migrate_thread_fleet,
+        schema=probatio.Schema(
+            {probatio.Optional(MatterServiceArgument.DATASET_ID): cv.string}
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
     service.async_register_platform_entity_service(
         hass,

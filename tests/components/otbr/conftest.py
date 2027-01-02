@@ -86,6 +86,24 @@ def mock_api_actions(
     aioclient_mock.get(re.compile(r".*/api/actions$"), status=status)
 
 
+@pytest.fixture(name="pending_dataset")
+def pending_dataset_fixture() -> bytes | HTTPStatus:
+    """Return the pending dataset of the mocked OTBR, or the status without one."""
+    return HTTPStatus.NO_CONTENT
+
+
+@pytest.fixture(autouse=True)
+def mock_pending_dataset(
+    aioclient_mock: AiohttpClientMocker, pending_dataset: bytes | HTTPStatus
+) -> None:
+    """Mock the pending dataset endpoint."""
+    url = re.compile(r".*/node/dataset/pending$")
+    if isinstance(pending_dataset, HTTPStatus):
+        aioclient_mock.get(url, status=pending_dataset)
+        return
+    aioclient_mock.get(url, text=pending_dataset.hex())
+
+
 @pytest.fixture(name="get_active_dataset_tlvs")
 def get_active_dataset_tlvs_fixture(dataset: Any) -> Generator[AsyncMock]:
     """Mock get_active_dataset_tlvs."""

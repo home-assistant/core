@@ -4,7 +4,6 @@ from collections.abc import Callable, Coroutine
 import dataclasses
 from functools import wraps
 import logging
-import random
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import aiohttp
@@ -48,26 +47,6 @@ INSECURE_PASSPHRASES = (
 
 class GetBorderAgentIdNotSupported(HomeAssistantError):
     """Raised from python_otbr_api.GetBorderAgentIdNotSupportedError."""
-
-
-def compose_default_network_name(pan_id: int) -> str:
-    """Generate a default network name."""
-    return f"ha-thread-{pan_id:04x}"
-
-
-def generate_random_pan_id() -> int:
-    """Generate a random PAN ID."""
-    # PAN ID is 2 bytes, 0xffff is reserved for broadcast
-    return random.randint(0, 0xFFFE)
-
-
-def new_network_dataset_tlvs(channel: int) -> bytes:
-    """Return the TLVs of an active dataset for a new Thread network."""
-    pan_id = generate_random_pan_id()
-    dataset = tlv_parser.new_network_dataset(
-        compose_default_network_name(pan_id), channel, pan_id
-    )
-    return bytes.fromhex(tlv_parser.encode_tlv(dataset))
 
 
 def parse_dataset(dataset_tlvs: bytes) -> Dataset:
@@ -183,6 +162,11 @@ class OTBRData:
     async def set_active_dataset_tlvs(self, dataset: bytes) -> None:
         """Set current active operational dataset in TLVS format."""
         await self.api.set_active_dataset_tlvs(dataset)
+
+    @_handle_otbr_error
+    async def registers_pending_dataset_with_leader(self) -> bool:
+        """Return if the router registers a pending dataset with the leader."""
+        return await self.api.registers_pending_dataset_with_leader()
 
     @_handle_otbr_error
     async def set_pending_dataset_tlvs(self, dataset: bytes) -> None:

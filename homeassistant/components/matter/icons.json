@@ -408,6 +408,12 @@
     "get_year_day_schedule": {
       "service": "mdi:calendar-search"
     },
+    "migrate_thread_device": {
+      "service": "mdi:swap-horizontal"
+    },
+    "migrate_thread_fleet": {
+      "service": "mdi:swap-horizontal-bold"
+    },
     "set_holiday_schedule": {
       "service": "mdi:calendar-clock"
     },

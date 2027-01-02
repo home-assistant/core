@@ -13,14 +13,41 @@
     "border_router_dataset_invalid": {
       "message": "The border router returned a dataset that could not be used"
     },
+    "border_router_has_dataset": {
+      "message": "The border router is already part of a Thread network and has to be reset first"
+    },
     "border_router_has_no_dataset": {
       "message": "The border router is not part of a Thread network"
+    },
+    "border_router_not_found": {
+      "message": "Home Assistant does not manage a border router with this border agent ID"
+    },
+    "border_router_reset_unsupported": {
+      "message": "The border router can't be reset"
+    },
+    "incomplete_dataset": {
+      "message": "The dataset does not describe the whole Thread network"
     },
     "invalid_dataset": {
       "message": "Invalid dataset"
     },
+    "invalid_dataset_tlv": {
+      "message": "The Thread dataset is malformed."
+    },
+    "network_changing": {
+      "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
+    },
     "preferred_extended_address_required": {
       "message": "Must set preferred extended address with preferred border agent ID"
+    },
+    "same_network": {
+      "message": "The border router is already part of this Thread network"
+    },
+    "stopping": {
+      "message": "Home Assistant is stopping, the Thread network was not changed"
+    },
+    "unknown_dataset": {
+      "message": "Unknown dataset"
     }
   }
 }

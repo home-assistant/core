@@ -3,6 +3,7 @@
     "abort": {
       "addon_managed": "This Thread border router is managed by an app. Its URL is updated automatically.",
       "already_configured": "The Thread border router is already configured",
+      "stopping": "Home Assistant is stopping. Set up the Thread border router once it has started again.",
       "unique_id_mismatch": "The Thread border router at this URL is not the one that was originally set up.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
@@ -34,6 +35,12 @@
     },
     "cannot_connect": {
       "message": "Unable to connect to the OTBR"
+    },
+    "channel_conflict": {
+      "message": "Can't connect to a Thread network on channel {channel}, ZHA is using channel {zha_channel}"
+    },
+    "multiprotocol_enabled": {
+      "message": "Channel change not allowed when in multiprotocol mode"
     },
     "pending_dataset_in_place": {
       "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."

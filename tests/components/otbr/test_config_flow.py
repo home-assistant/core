@@ -24,6 +24,7 @@ from homeassistant.components.homeassistant_hardware.util import (
     FirmwareInfo,
     OwningAddon,
 )
+from homeassistant.components.thread import async_get_dataset_changes
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -96,6 +97,43 @@ async def test_user_flow(
 ) -> None:
     """Test the user flow."""
     await _finish_user_flow(hass, url)
+
+
+async def test_flow_waits_for_dataset_change(
+    hass: HomeAssistant,
+    get_active_dataset_tlvs: AsyncMock,
+    get_border_agent_id: AsyncMock,
+) -> None:
+    """Test a router is not given a dataset while another one is being changed."""
+    reached_router = asyncio.Event()
+
+    async def border_agent_id() -> bytes:
+        reached_router.set()
+        return TEST_BORDER_AGENT_ID
+
+    get_border_agent_id.side_effect = border_agent_id
+    result = await hass.config_entries.flow.async_init(
+        otbr.DOMAIN, context={"source": "user"}
+    )
+
+    with patch("homeassistant.components.otbr.async_setup_entry", return_value=True):
+        async with async_get_dataset_changes(hass).lock:
+            task = hass.async_create_task(
+                hass.config_entries.flow.async_configure(
+                    result["flow_id"], {"url": "http://custom_url:1234"}
+                )
+            )
+            await reached_router.wait()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not task.done()
+            get_active_dataset_tlvs.assert_not_awaited()
+
+        result = await task
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == TEST_BORDER_AGENT_ID.hex()
+    get_active_dataset_tlvs.assert_awaited_once()
 
 
 @pytest.mark.usefixtures(
@@ -262,6 +300,32 @@ async def test_user_flow_additional_entry_same_address(
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == TEST_BORDER_AGENT_ID_2.hex()
+
+
+@pytest.mark.usefixtures("get_border_agent_id")
+async def test_flow_aborts_once_stopping(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a flow whose turn comes only while stopping writes nothing."""
+    url = "http://custom_url:1234"
+    aioclient_mock.get(f"{url}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
+    result = await hass.config_entries.flow.async_init(
+        otbr.DOMAIN, context={"source": "user"}
+    )
+    async with async_get_dataset_changes(hass).lock:
+        flow = asyncio.create_task(
+            hass.config_entries.flow.async_configure(result["flow_id"], {"url": url})
+        )
+        stop = asyncio.create_task(hass.async_stop(force=True))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not flow.done()
+    result = await flow
+    await stop
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "stopping"
+    assert all(mock_call[0] != "PUT" for mock_call in aioclient_mock.mock_calls)
 
 
 @pytest.mark.usefixtures("get_border_agent_id")
