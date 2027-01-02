@@ -81,10 +81,9 @@ class ScreenlogicDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     async def _async_update_configured_data(self) -> None:
         """Update data sets based on equipment config."""
-        if not self.gateway.is_client:
-            await self.gateway.async_get_status()
-            if EQUIPMENT_FLAG.INTELLICHEM in self.gateway.equipment_flags:
-                await self.gateway.async_get_chemistry()
+        await self.gateway.async_get_status()
+        if EQUIPMENT_FLAG.INTELLICHEM in self.gateway.equipment_flags:
+            await self.gateway.async_get_chemistry()
 
         await self.gateway.async_get_pumps()
         if EQUIPMENT_FLAG.CHLORINATOR in self.gateway.equipment_flags:
