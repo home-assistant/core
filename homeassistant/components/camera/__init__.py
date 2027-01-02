@@ -288,7 +288,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             stream_prefs = await prefs.get_dynamic_stream_settings(camera.entity_id)
             if not stream_prefs.preload_stream:
                 continue
-            stream = await camera.async_create_stream()
+            try:
+                stream = await camera.async_create_stream()
+            except (HomeAssistantError, TimeoutError) as err:
+                _LOGGER.error(
+                    "Error preloading the stream of %s: %r", camera.entity_id, err
+                )
+                continue
             if not stream:
                 continue
             stream.add_provider("hls")

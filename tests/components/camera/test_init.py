@@ -721,6 +721,43 @@ async def test_preload_stream(hass: HomeAssistant, mock_create_stream: Mock) -> 
         assert mock_create_stream.start.called
 
 
+@pytest.mark.parametrize("error", [HomeAssistantError, TimeoutError])
+@pytest.mark.usefixtures("mock_stream")
+async def test_preload_stream_continues_after_error(
+    hass: HomeAssistant,
+    mock_create_stream: Mock,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
+) -> None:
+    """Test a camera failing to preload does not stop the other cameras."""
+    demo_settings = camera.DynamicStreamSettings(preload_stream=True)
+
+    async def stream_source(entity: Camera) -> str:
+        if entity.entity_id == "camera.demo_camera":
+            raise error
+        return "http://example.com"
+
+    with (
+        patch(
+            "homeassistant.components.camera.prefs.CameraPreferences.get_dynamic_stream_settings",
+            return_value=demo_settings,
+        ),
+        patch(
+            "homeassistant.components.demo.camera.DemoCamera.stream_source",
+            autospec=True,
+            side_effect=stream_source,
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {"platform": "demo"}})
+        await hass.async_block_till_done()
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    # The demo platform has three cameras, only the first one fails.
+    assert mock_create_stream.start.call_count == 2
+    assert "Error preloading the stream of camera." in caplog.text
+
+
 @pytest.mark.usefixtures("mock_camera")
 async def test_record_service_not_supported(hass: HomeAssistant) -> None:
     """Test record service on a camera without stream support."""
