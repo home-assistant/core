@@ -2188,6 +2188,61 @@ async def test_integration_discovery_already_configured(hass: HomeAssistant) -> 
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(
+            [
+                config_entries.SOURCE_HASSIO,
+                config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            ],
+            id="app_first",
+        ),
+        pytest.param(
+            [
+                config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                config_entries.SOURCE_HASSIO,
+            ],
+            id="integration_first",
+        ),
+    ],
+)
+async def test_integration_discovery_wins_over_app(
+    hass: HomeAssistant, sources: list[str]
+) -> None:
+    """Test a server offered by an app and an integration is only discovered once."""
+    discovery_info = {
+        config_entries.SOURCE_HASSIO: ADDON_DISCOVERY_INFO,
+        config_entries.SOURCE_INTEGRATION_DISCOVERY: INTEGRATION_DISCOVERY_INFO,
+    }
+    for source in sources:
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=discovery_info[source]
+        )
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == config_entries.SOURCE_INTEGRATION_DISCOVERY
+
+
+async def test_integration_discovery_keeps_app_with_other_url(
+    hass: HomeAssistant,
+) -> None:
+    """Test an app that offers another server stays discovered."""
+    await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_HASSIO},
+        data=ADDON_DISCOVERY_INFO,
+    )
+    await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=replace(INTEGRATION_DISCOVERY_INFO, url="http://1.1.1.1:8081/mcp"),
+    )
+
+    assert len(hass.config_entries.flow.async_progress()) == 2
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_integration_discovery_other_server(hass: HomeAssistant) -> None:
     """Test discovery by an integration leaves an entry for another server alone."""

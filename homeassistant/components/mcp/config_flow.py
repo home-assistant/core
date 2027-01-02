@@ -299,6 +299,19 @@ class ModelContextProtocolConfigFlow(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 self.hass.config_entries.async_schedule_reload(entry.entry_id)
         self._abort_if_unique_id_configured()
         self._async_abort_entries_match({CONF_URL: url})
+        # An app and an integration can offer the same server. Show one discovery
+        # and prefer the integration, as it says who may use the server
+        flow_manager = self.hass.config_entries.flow
+        if slug is None:
+            for flow in flow_manager.async_progress_by_init_data_type(
+                HassioServiceInfo, lambda info: info.config.get(CONF_URL) == url
+            ):
+                if flow["handler"] == DOMAIN:
+                    flow_manager.async_abort(flow["flow_id"])
+        elif flow_manager.async_progress_by_init_data_type(
+            MCPServerDiscoveryInfo, lambda info: info.url == url
+        ):
+            return self.async_abort(reason="already_in_progress")
         self.data.update(updates)
         self.discovery_name = name
         self.context["title_placeholders"] = {"name": name}
