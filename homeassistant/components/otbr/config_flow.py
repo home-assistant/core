@@ -55,6 +55,11 @@ def _is_yellow(hass: HomeAssistant) -> bool:
     return True
 
 
+def _user_title(url: str) -> str:
+    """Return the title of a config entry added by URL."""
+    return f"OpenThread Border Router ({yarl.URL(url).host})"
+
+
 async def _title(hass: HomeAssistant, discovery_info: HassioServiceInfo) -> str:
     """Return config entry title."""
     device: str | None = None
@@ -175,7 +180,7 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(border_agent_id.hex())
                 return self.async_create_entry(
-                    title="OpenThread Border Router",
+                    title=_user_title(url),
                     data={CONF_URL: url},
                 )
 
@@ -208,13 +213,17 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("Failed to communicate with OTBR@%s: %s", url, exc)
                 errors["base"] = "cannot_connect"
             else:
+                title = entry.title
+                # Keep titles which were not generated from the previous URL
+                if title == _user_title(entry.data[CONF_URL]):
+                    title = _user_title(url)
                 # The update listener is only registered after a successful setup
                 if entry.update_listeners:
                     return self.async_update_and_abort(
-                        entry, data_updates={CONF_URL: url}
+                        entry, title=title, data_updates={CONF_URL: url}
                     )
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_URL: url}
+                    entry, title=title, data_updates={CONF_URL: url}
                 )
 
         return self.async_show_form(
