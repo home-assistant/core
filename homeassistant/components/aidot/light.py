@@ -70,10 +70,35 @@ class AidotLight(CoordinatorEntity[AidotDeviceUpdateCoordinator], LightEntity):
         else:
             self._attr_color_mode = ColorMode.BRIGHTNESS
             self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+        # Seed the last reported color values so that _update_status can
+        # tell which of them changed in later device reports.
+        self._attr_color_temp_kelvin = coordinator.data.cct
+        self._attr_rgbw_color = coordinator.data.rgbw
         self._update_status()
 
     def _update_status(self) -> None:
         """Update light status from coordinator data."""
+        # The device reports color temperature and RGBW color separately,
+        # and the library keeps the last value of each, so the active
+        # color mode can only be derived from which value changed.
+        # Without this, switching from an RGB color to a white color
+        # temperature (for example in the AiDot app) leaves the entity
+        # in RGBW mode with a stale color.
+        color_temp_changed = self.coordinator.data.cct != self._attr_color_temp_kelvin
+        rgbw_changed = self.coordinator.data.rgbw != self._attr_rgbw_color
+        supported_color_modes = self._attr_supported_color_modes or set()
+        if (
+            color_temp_changed
+            and not rgbw_changed
+            and ColorMode.COLOR_TEMP in supported_color_modes
+        ):
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+        elif (
+            rgbw_changed
+            and not color_temp_changed
+            and ColorMode.RGBW in supported_color_modes
+        ):
+            self._attr_color_mode = ColorMode.RGBW
         self._attr_is_on = self.coordinator.data.on
         self._attr_brightness = self.coordinator.data.dimming
         self._attr_color_temp_kelvin = self.coordinator.data.cct
