@@ -259,3 +259,40 @@ async def test_thread_safety_checks(hass: HomeAssistant) -> None:
 
     async_dispatcher_send(hass, "test", 4)
     assert calls == [4]
+
+
+@pytest.mark.parametrize("warm_up", [False, True])
+async def test_dispatcher_remove_dispatcher_during_send(
+    hass: HomeAssistant, warm_up: bool
+) -> None:
+    """Test a dispatcher removed by another dispatcher during a send.
+
+    The removed dispatcher must not be called for the rest of that send,
+    and must not be re-added for later sends.
+    """
+    calls = []
+    remove_second = False
+
+    @callback
+    def _second(data):
+        calls.append(("second", data))
+
+    @callback
+    def _first(data):
+        calls.append(("first", data))
+        if remove_second:
+            unsub_second()
+
+    async_dispatcher_connect(hass, "test", _first)
+    unsub_second = async_dispatcher_connect(hass, "test", _second)
+
+    if warm_up:
+        async_dispatcher_send(hass, "test", 0)
+        calls.clear()
+
+    remove_second = True
+    async_dispatcher_send(hass, "test", 1)
+    remove_second = False
+    async_dispatcher_send(hass, "test", 2)
+
+    assert calls == [("first", 1), ("first", 2)]

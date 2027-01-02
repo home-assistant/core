@@ -462,7 +462,7 @@ async def test_internal_discovery_callback_fill_out_cast_type_manufacturer(
         # when called with incomplete info, it should use HTTP to get missing
         get_cast_type_mock.assert_called_once()
         assert get_cast_type_mock.call_count == 1
-        discover = signal.mock_calls[2][1][0]
+        discover = signal.call_args[0][0]
         assert discover == full_info
         assert "Fetched cast details for unknown model 'Chromecast'" in caplog.text
 
@@ -471,7 +471,7 @@ async def test_internal_discovery_callback_fill_out_cast_type_manufacturer(
         discover_cast(FAKE_MDNS_SERVICE, info)
         await hass.async_block_till_done()
         assert get_cast_type_mock.call_count == 1  # No additional calls
-        discover = signal.mock_calls[0][1][0]
+        discover = signal.call_args[0][0]
         assert discover == full_info
 
         signal.reset_mock()
@@ -480,7 +480,7 @@ async def test_internal_discovery_callback_fill_out_cast_type_manufacturer(
         discover_cast(FAKE_MDNS_SERVICE, info2)
         await hass.async_block_till_done()
         assert get_cast_type_mock.call_count == 2
-        discover = signal.mock_calls[0][1][0]
+        discover = signal.call_args[0][0]
         assert discover == full_info2
 
 
