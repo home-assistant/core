@@ -76,10 +76,7 @@ async def test_local_binary_sensor_updates_and_availability(
     mock_local_client: FakeLocalClient,
 ) -> None:
     """Test local binary sensor push transitions and disconnect availability."""
-    with patch(
-        "homeassistant.components.justnimbus.PLATFORMS", [Platform.BINARY_SENSOR]
-    ):
-        await setup_integration(hass, mock_local_config_entry)
+    await setup_integration(hass, mock_local_config_entry)
 
     assert (pump := hass.states.get(ENTITY_PUMP)) is not None
     assert pump.state == STATE_UNKNOWN
