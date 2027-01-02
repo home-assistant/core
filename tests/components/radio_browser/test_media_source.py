@@ -438,6 +438,23 @@ async def test_browsing_continent(
     assert [child.identifier for child in item.children] == expected
 
 
+async def test_browsing_unknown_continent(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    patch_radios: Callable[[MediaSource], None],
+) -> None:
+    """Test browsing an unknown continent does not call the API."""
+    source = await async_get_media_source(hass)
+    patch_radios(source)
+
+    item = await media_source.async_browse_media(
+        hass, f"{media_source.URI_SCHEME}{DOMAIN}/continent/unknown"
+    )
+
+    assert item.children == []
+    source.radios.countries.assert_not_awaited()
+
+
 def test_continent_mapping_is_complete() -> None:
     """Test all countries, except for Antarctica, are mapped to a continent."""
     assert (COUNTRIES | {"XK"}) - CONTINENT_BY_COUNTRY.keys() == {"AQ"}

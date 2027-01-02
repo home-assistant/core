@@ -249,6 +249,9 @@ class RadioMediaSource(MediaSource):
             ]
 
         if category == "continent":
+            if country_code not in CONTINENTS:
+                return []
+
             countries = await radios.countries(order=Order.NAME)
             return [
                 BrowseMediaSource(

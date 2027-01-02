@@ -45,26 +45,44 @@ def _territories(containment: dict, region: str) -> Iterator[str]:
             yield code
 
 
-with urlopen(CLDR_URL) as response:
-    territory_containment = json.load(response)["supplemental"]["territoryContainment"]
+def _build_mapping(containment: dict) -> dict[str, str]:
+    """Build the continent mapping and reject duplicate territory assignments."""
+    mapping: dict[str, str] = {}
 
-mapping = {
-    code: continent
-    for continent, region in REGIONS.items()
-    for code in _territories(territory_containment, region)
-} | OVERRIDES
+    for continent, region in REGIONS.items():
+        for code in _territories(containment, region):
+            if code in mapping:
+                raise ValueError(f"Duplicate territory assignment: {code}")
+            mapping[code] = continent
 
-generator_string = f"""script.radio_browser_continents
+    mapping.update(OVERRIDES)
+    return mapping
+
+
+def _generate() -> None:
+    """Fetch CLDR data and generate the continent mapping module."""
+    with urlopen(CLDR_URL) as response:
+        territory_containment = json.load(response)["supplemental"][
+            "territoryContainment"
+        ]
+
+    mapping = _build_mapping(territory_containment)
+
+    generator_string = f"""script.radio_browser_continents
 
 Generated from the territory containment data of the Unicode CLDR {CLDR_VERSION},
 used under the Unicode License V3: https://www.unicode.org/license.txt
 """
 
-Path("homeassistant/components/radio_browser/continents.py").write_text(
-    format_python_namespace(
-        {"CONTINENT_BY_COUNTRY": mapping},
-        generator=generator_string,
-        annotations={"CONTINENT_BY_COUNTRY": "Final[dict[str, str]]"},
-    ),
-    encoding="utf-8",
-)
+    Path("homeassistant/components/radio_browser/continents.py").write_text(
+        format_python_namespace(
+            {"CONTINENT_BY_COUNTRY": mapping},
+            generator=generator_string,
+            annotations={"CONTINENT_BY_COUNTRY": "Final[dict[str, str]]"},
+        ),
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    _generate()
