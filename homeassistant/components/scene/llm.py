@@ -205,7 +205,9 @@ _CONFIG_DESCRIPTION = (
     "The complete configuration as a JSON object encoded as a string. "
     "Use name, optional icon and metadata, and entities mapping entity IDs to "
     "states or to objects with the state and its attributes side by side, like "
-    '{"state": "on", "brightness": 128}.'
+    '{"state": "on", "brightness": 128}. '
+    "Use the attributes that the entity has in its state, not the parameters of "
+    "an action: brightness is from 0 to 255, and brightness_pct has no effect."
 )
 
 
