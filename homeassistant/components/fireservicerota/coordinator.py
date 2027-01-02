@@ -171,10 +171,16 @@ class FireServiceRotaClient:
         if self.token_refresh_failure:
             return None
 
+        def _call() -> Any:
+            try:
+                return func(*args)
+            except ExpiredTokenError, InvalidTokenError:
+                self.websocket.stop_listener()
+                raise
+
         try:
-            return await self._hass.async_add_executor_job(func, *args)
+            return await self._hass.async_add_executor_job(_call)
         except ExpiredTokenError, InvalidTokenError:
-            await self._hass.async_add_executor_job(self.websocket.stop_listener)
             self.token_refresh_failure = True
 
             if await self.oauth.async_refresh_tokens():
