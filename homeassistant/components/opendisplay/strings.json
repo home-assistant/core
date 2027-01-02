@@ -82,11 +82,17 @@
     "display_not_supported": {
       "message": "Images cannot be uploaded to this device: its configuration has no display, or a color scheme this integration does not support yet."
     },
+    "drive_mode_tone_compression": {
+      "message": "Tone compression cannot be combined with a drive mode."
+    },
     "media_download_error": {
       "message": "Failed to download media: {error}"
     },
     "setup_connection_error": {
       "message": "Failed to connect to OpenDisplay device."
+    },
+    "unknown_drive_mode": {
+      "message": "The device has no drive mode named `{drive_mode}`. Available drive modes: {available}."
     },
     "upload_error": {
       "message": "Failed to upload image to the display."
@@ -132,6 +138,10 @@
         "dither_mode": {
           "description": "The dithering algorithm to use for converting the image to the display's color palette.",
           "name": "Dither mode"
+        },
+        "drive_mode": {
+          "description": "Name of a drive mode declared in the device configuration, for example `gray4`, to draw the image with instead of the display's default full refresh. Leave empty to use the default. Cannot be combined with tone compression.",
+          "name": "Drive mode"
         },
         "fit_mode": {
           "description": "How the image is fitted to the display dimensions.",
