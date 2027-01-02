@@ -30,6 +30,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import automation, input_boolean, script
 from homeassistant.components.automation import (
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
     ATTR_SOURCE,
     DOMAIN,
     EVENT_AUTOMATION_RELOADED,
@@ -45,8 +47,6 @@ from homeassistant.components.automation.entity import BaseAutomationEntity
 from homeassistant.config import async_hass_config_yaml
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_NAME,
     CONF_ID,
     STATE_OFF,
     STATE_ON,
@@ -205,7 +205,7 @@ async def test_service_specify_entity_id(
     hass.bus.async_fire("test_event")
     await hass.async_block_till_done()
     assert len(calls) == 1
-    assert calls[0].data.get(ATTR_ENTITY_ID) == ["hello.world"]
+    assert calls[0].data.get(TargetKey.ENTITY_ID) == ["hello.world"]
 
 
 async def test_service_specify_entity_id_list(
@@ -229,7 +229,7 @@ async def test_service_specify_entity_id_list(
     hass.bus.async_fire("test_event")
     await hass.async_block_till_done()
     assert len(calls) == 1
-    assert calls[0].data.get(ATTR_ENTITY_ID) == ["hello.world", "hello.world2"]
+    assert calls[0].data.get(TargetKey.ENTITY_ID) == ["hello.world", "hello.world2"]
 
 
 async def test_two_triggers(hass: HomeAssistant, calls: list[ServiceCall]) -> None:
@@ -2074,7 +2074,7 @@ async def test_automation_not_trigger_on_bootstrap(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert len(calls) == 1
-    assert calls[0].data.get(ATTR_ENTITY_ID) == ["hello.world"]
+    assert calls[0].data.get(TargetKey.ENTITY_ID) == ["hello.world"]
 
 
 def _error_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -5558,7 +5558,7 @@ async def test_action_backward_compatibility(
     hass.bus.async_fire("test_event")
     await hass.async_block_till_done()
     assert len(calls) == 1
-    assert calls[0].data.get(ATTR_ENTITY_ID) == ["hello.world"]
+    assert calls[0].data.get(TargetKey.ENTITY_ID) == ["hello.world"]
     assert calls[0].data.get("event") == "test_event"
 
 

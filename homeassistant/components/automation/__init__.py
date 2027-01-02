@@ -16,6 +16,8 @@ from homeassistant.helpers.typing import ConfigType
 
 from .config import async_get_config_editor
 from .const import (
+    ATTR_ENTITY_ID,
+    ATTR_NAME,
     ATTR_SOURCE,
     DATA_COMPONENT,
     DOMAIN,
@@ -50,7 +52,9 @@ _DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(
 )
 
 __all__ = [
+    "ATTR_ENTITY_ID",
     "ATTR_LAST_TRIGGERED",
+    "ATTR_NAME",
     "ATTR_SOURCE",
     "DOMAIN",
     "ENTITY_ID_FORMAT",
