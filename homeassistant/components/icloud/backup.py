@@ -1,7 +1,7 @@
 """Backup platform for the iCloud integration."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass
 import functools
 import io
@@ -157,14 +157,20 @@ class IcloudBackupAgent(BackupAgent):
     async def _async_call[*_Ts, _R](
         self, timeout: float | None, func: Callable[[*_Ts], _R], *args: *_Ts
     ) -> _R:
-        """Run a blocking iCloud Drive operation and translate its errors.
+        """Run a blocking iCloud Drive operation and translate its errors."""
+        return await self._async_wait(
+            timeout, self._hass.async_add_executor_job(func, *args)
+        )
+
+    async def _async_wait[_R](self, timeout: float | None, job: Awaitable[_R]) -> _R:
+        """Wait for a blocking iCloud Drive operation and translate its errors.
 
         pyicloud has no timeout for listing a folder or deleting a file. The
         timeout here stops waiting for the operation, but cannot stop it.
         """
         try:
             async with asyncio.timeout(timeout):
-                return await self._hass.async_add_executor_job(func, *args)
+                return await job
         except BackupAgentError:
             raise
         except TimeoutError as err:
@@ -302,18 +308,22 @@ class IcloudBackupAgent(BackupAgent):
         )
 
     async def _async_remove_incomplete_upload(
-        self, folder: DriveNode, base_name: str
+        self, upload: asyncio.Future[None], folder: DriveNode, base_name: str
     ) -> None:
         """Remove the files of an upload that failed.
 
         An archive without metadata is not listed and would never be deleted.
         """
         names = (base_name + ARCHIVE_SUFFIX, base_name + METADATA_SUFFIX)
+        # A cancelled upload can still add its files until it ends
+        await asyncio.wait([upload])
         try:
             async with self._lock:
                 await self._async_call(OPERATION_TIMEOUT, _delete_files, folder, names)
         except BackupAgentError:
             _LOGGER.warning("Could not remove the incomplete upload %s", names[0])
+        finally:
+            self._cache_expiration = 0.0
 
     @staticmethod
     def _delete(copies: list[_StoredBackup]) -> None:
@@ -393,11 +403,12 @@ class IcloudBackupAgent(BackupAgent):
         base_name = _base_name(backup)
         uploaded = False
         reader = AsyncIteratorReader(self._hass.loop, await open_stream())
+        upload = self._hass.async_add_executor_job(
+            self._upload, folder, base_name, backup, reader, report_progress
+        )
         try:
             # Every request of the upload has a timeout of its own
-            await self._async_call(
-                None, self._upload, folder, base_name, backup, reader, report_progress
-            )
+            await self._async_wait(None, asyncio.shield(upload))
             uploaded = True
         finally:
             # Also stops the upload in the executor if this task is cancelled
@@ -407,7 +418,7 @@ class IcloudBackupAgent(BackupAgent):
                 # In the background, so a slow cleanup does not hold back the error
                 self._entry.async_create_background_task(
                     self._hass,
-                    self._async_remove_incomplete_upload(folder, base_name),
+                    self._async_remove_incomplete_upload(upload, folder, base_name),
                     "icloud_backup_remove_incomplete_upload",
                 )
 

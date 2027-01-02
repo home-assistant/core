@@ -1,6 +1,7 @@
 """Test the backup platform of the iCloud integration."""
 
-from collections.abc import AsyncGenerator, Callable
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 import io
 import threading
 from typing import Any
@@ -80,6 +81,9 @@ class MockDriveNode:
         self.failing_upload = 0
         self.failing_listing = 0
         self.uploads = 0
+        self.upload_read = threading.Event()
+        self.upload_released = threading.Event()
+        self.upload_released.set()
         self.response: Response | None = None
 
     def _raise_error(self) -> None:
@@ -138,6 +142,8 @@ class MockDriveNode:
         while chunk := stream.read(4):
             content += chunk
         self.uploads += 1
+        self.upload_read.set()
+        self.upload_released.wait()
         if len(content) != size:
             raise PyiCloudUploadSizeException("Size differs")
         if self.uploads == self.failing_upload:
@@ -426,6 +432,43 @@ async def test_agents_failed_upload_that_cannot_be_removed(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert "Could not remove the incomplete upload" in caplog.text
     assert UPLOADED_ARCHIVE_NAME in backup_folder.names()
+
+
+async def test_agents_cancelled_upload_is_removed_after_it_ended(
+    hass: HomeAssistant,
+    devices_config_entry: MockConfigEntry,
+    backup_folder: MockDriveNode,
+) -> None:
+    """Test the files of a cancelled upload are removed once it can add no more."""
+
+    async def open_stream() -> AsyncIterator[bytes]:
+        async def stream() -> AsyncIterator[bytes]:
+            yield BACKUP_DATA
+
+        return stream()
+
+    agent = devices_config_entry.runtime_data.backup_agent
+    backup_folder.upload_released.clear()
+    task = hass.async_create_task(
+        agent.async_upload_backup(
+            open_stream=open_stream,
+            backup=AgentBackup.from_dict(BACKUP_METADATA),
+            on_progress=lambda **kwargs: None,
+        )
+    )
+    await hass.async_add_executor_job(backup_folder.upload_read.wait)
+    listings = backup_folder.listings
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.1)
+    cleanup_listings = backup_folder.listings - listings
+
+    backup_folder.upload_released.set()
+    assert cleanup_listings == 0
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert backup_folder.names() == [METADATA_NAME, ARCHIVE_NAME]
 
 
 async def test_agents_upload_does_not_share_file_names(
