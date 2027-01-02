@@ -50,5 +50,8 @@ class XiaomiWeatherCoordinator(DataUpdateCoordinator[WeatherData]):
             )
             validate_current_temperature(data)
         except XiaomiWeatherError as err:
-            raise UpdateFailed("Unable to update Xiaomi weather") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+            ) from err
         return data
