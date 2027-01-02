@@ -154,6 +154,7 @@ def create_insteon_device(hass, device, config_entry_id):
         identifiers={(DOMAIN, str(device.address))},
         manufacturer="SmartLabs, Inc",
         name=f"{device.description} {device.address}",
-        model=f"{device.model} ({device.cat!r}, 0x{device.subcat:02x})",
+        model=device.description or None,
+        model_id=device.model or None,
         sw_version=f"{device.firmware:02x} Engine Version: {device.engine_version}",
     )
