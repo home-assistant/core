@@ -51,6 +51,20 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "overflow": {
+        "name": "Overflow"
+      },
+      "pump_active": {
+        "name": "Pump"
+      },
+      "valve_in_active": {
+        "name": "Inlet valve"
+      },
+      "valve_out_active": {
+        "name": "Outlet valve"
+      }
+    },
     "sensor": {
       "pump_pressure": {
         "name": "Pump pressure"

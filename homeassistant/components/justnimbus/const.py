@@ -7,6 +7,7 @@ from homeassistant.const import Platform
 DOMAIN = "justnimbus"
 
 PLATFORMS = [
+    Platform.BINARY_SENSOR,
     Platform.SENSOR,
 ]
 

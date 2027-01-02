@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from justnimbus import JustNimbusLocalModel
@@ -19,7 +20,12 @@ from homeassistant.components.homeassistant.const import (
 )
 from homeassistant.components.justnimbus.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -66,7 +72,8 @@ async def test_local_sensors(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test local MQTT sensor entities and device metadata match snapshot."""
-    await setup_integration(hass, mock_local_config_entry)
+    with patch("homeassistant.components.justnimbus.PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_local_config_entry)
 
     assert mock_local_config_entry.state is ConfigEntryState.LOADED
 
