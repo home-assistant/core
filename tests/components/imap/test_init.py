@@ -921,13 +921,28 @@ async def test_initial_after_reload(
     assert [event.data["initial"] for event in events] == [True, initial, True]
 
 
+@pytest.mark.parametrize(
+    ("state", "message_id"),
+    [
+        pytest.param(
+            CoreState.running,
+            "<N753P9hLvLw3lYGan11ji9WggPjxtLSpKvFOYgdnE@example.com>",
+            id="event_sent",
+        ),
+        pytest.param(CoreState.starting, None, id="event_waiting"),
+    ],
+)
 @pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
 @pytest.mark.usefixtures("mock_imap_protocol")
 async def test_last_message_stored_on_stop(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    state: CoreState,
+    message_id: str | None,
 ) -> None:
-    """Test the last message is stored when Home Assistant stops."""
+    """Test the last message with an event is stored when Home Assistant stops."""
+    hass.set_state(state)
     config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -936,9 +951,7 @@ async def test_last_message_stored_on_stop(
     assert storage_key not in hass_storage
 
     await hass.async_stop()
-    assert hass_storage[storage_key]["data"] == {
-        "message_id": "<N753P9hLvLw3lYGan11ji9WggPjxtLSpKvFOYgdnE@example.com>"
-    }
+    assert hass_storage[storage_key]["data"] == {"message_id": message_id}
 
 
 @pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
@@ -954,6 +967,11 @@ async def test_event_waits_for_startup(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.imap_email_email_com_messages").state == "1"
+    assert not events
+
+    # A reload replaces the waiting event
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
     assert not events
 
     hass.set_state(CoreState.running)

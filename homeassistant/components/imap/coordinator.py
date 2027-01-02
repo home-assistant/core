@@ -392,15 +392,18 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 )
                 return
 
+            @callback
+            def async_send_event(hass: HomeAssistant) -> None:
+                hass.bus.async_fire(EVENT_IMAP, data)
+                self._last_message_id = message_id
+
             if self.hass.state in (CoreState.not_running, CoreState.starting):
                 # Automations do not listen for events until Home Assistant has started
-                async_at_started(
-                    self.hass,
-                    callback(lambda hass: hass.bus.async_fire(EVENT_IMAP, data)),
+                self.config_entry.async_on_unload(
+                    async_at_started(self.hass, async_send_event)
                 )
             else:
-                self.hass.bus.fire(EVENT_IMAP, data)
-            self._last_message_id = message_id
+                async_send_event(self.hass)
             _LOGGER.debug(
                 "Message with id %s (%s) processed,"
                 " sender: %s, subject: %s, initial: %s",
