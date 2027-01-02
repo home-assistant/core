@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import HomevoltConfigEntry, HomevoltDataUpdateCoordinator
-from .entity import HomevoltEntity, homevolt_exception_handler
+from .entity import HomevoltEntity, homevolt_exception_handler, stable_device_id
 
 PARALLEL_UPDATES = 0  # Coordinator-based updates
 
@@ -80,7 +80,7 @@ class HomevoltNumberEntity(HomevoltEntity, NumberEntity):
     ) -> None:
         """Initialize the number entity."""
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.data.unique_id}_{description.key}"
+        self._attr_unique_id = f"{stable_device_id(coordinator)}_{description.key}"
         device_id = coordinator.data.unique_id
         super().__init__(coordinator, f"ems_{device_id}")
 

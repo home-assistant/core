@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import HomevoltConfigEntry, HomevoltDataUpdateCoordinator
-from .entity import HomevoltEntity, homevolt_exception_handler
+from .entity import HomevoltEntity, homevolt_exception_handler, stable_device_id
 
 PARALLEL_UPDATES = 0  # Coordinator-based updates
 
@@ -31,7 +31,7 @@ class HomevoltLocalModeSwitch(HomevoltEntity, SwitchEntity):
 
     def __init__(self, coordinator: HomevoltDataUpdateCoordinator) -> None:
         """Initialize the switch entity."""
-        self._attr_unique_id = f"{coordinator.data.unique_id}_local_mode"
+        self._attr_unique_id = f"{stable_device_id(coordinator)}_local_mode"
         device_id = coordinator.data.unique_id
         super().__init__(coordinator, f"ems_{device_id}")
 
