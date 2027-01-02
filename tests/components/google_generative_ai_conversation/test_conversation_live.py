@@ -684,7 +684,7 @@ async def test_token_stats_reported(
         {
             "input_tokens": 115,
             "cached_input_tokens": 40,
-            "output_tokens": 25,
+            "output_tokens": 55,
             "thought_tokens": 30,
         }
     ]

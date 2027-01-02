@@ -566,7 +566,8 @@ class TokenUsage:
         return {
             "input_tokens": self.input_tokens,
             "cached_input_tokens": self.cached_input_tokens,
-            "output_tokens": self.output_tokens,
+            # Trace output_tokens includes thought_tokens; Gemini reports them disjointly.
+            "output_tokens": self.output_tokens + self.thought_tokens,
             "thought_tokens": self.thought_tokens,
         }
 

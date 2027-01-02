@@ -1230,7 +1230,7 @@ def test_create_thinking_config_gemini25_flash_custom() -> None:
             {
                 "input_tokens": 18675,
                 "cached_input_tokens": 16409,
-                "output_tokens": 38,
+                "output_tokens": 689,
                 "thought_tokens": 651,
             },
             id="thinking_chunks_with_null_candidates",
@@ -1276,7 +1276,7 @@ def test_create_thinking_config_gemini25_flash_custom() -> None:
             {
                 "input_tokens": 18352,
                 "cached_input_tokens": 0,
-                "output_tokens": 27,
+                "output_tokens": 70,
                 "thought_tokens": 43,
             },
             id="hidden_thinking_and_tool_use_prompt",
@@ -1306,7 +1306,7 @@ def test_create_thinking_config_gemini25_flash_custom() -> None:
             {
                 "input_tokens": 100,
                 "cached_input_tokens": 20,
-                "output_tokens": 5,
+                "output_tokens": 17,
                 "thought_tokens": 12,
             },
             id="interrupted_stream",
@@ -1428,13 +1428,13 @@ async def test_token_stats_reported_tool_call(
         {
             "input_tokens": 1000,
             "cached_input_tokens": 400,
-            "output_tokens": 20,
+            "output_tokens": 100,
             "thought_tokens": 80,
         },
         {
             "input_tokens": 1200,
             "cached_input_tokens": 900,
-            "output_tokens": 15,
+            "output_tokens": 40,
             "thought_tokens": 25,
         },
     ]
