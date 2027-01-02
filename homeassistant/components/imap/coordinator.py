@@ -20,13 +20,14 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     CONTENT_TYPE_TEXT_PLAIN,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     TemplateError,
 )
 from homeassistant.helpers.json import json_bytes
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.template import Template
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -64,6 +65,8 @@ MAX_EVENT_DATA_BYTES = 32168
 
 DIAGNOSTICS_ATTRIBUTES = ["date", "initial"]
 
+STORAGE_VERSION = 1
+
 # Limitation of aioimaplib: it does not parse UIDVALIDITY from the SELECT response
 UID_VALIDITY_RE = re.compile(rb"\[UIDVALIDITY (\d+)\]", re.IGNORECASE)
 
@@ -75,6 +78,14 @@ class ImapClient(IMAP4_SSL):  # type: ignore[misc]
     """
 
     uid_validity: str | None = None
+
+
+@callback
+def async_get_store(
+    hass: HomeAssistant, entry: ImapConfigEntry
+) -> Store[dict[str, str | None]]:
+    """Return the store for the `Message-ID` of the last message processed."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}", owner=entry)
 
 
 async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
@@ -279,6 +290,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         self.auth_errors: int = 0
         self._last_message_uid: str | None = None
         self._last_message_id: str | None = None
+        self._store = async_get_store(hass, entry)
         self.custom_event_template = None
         self._diagnostics_data: dict[str, Any] = {}
         self._event_data_keys: list[str] = entry.data.get(
@@ -297,6 +309,12 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
             name=DOMAIN,
             update_interval=update_interval,
         )
+
+    @override
+    async def _async_setup(self) -> None:
+        """Restore the `Message-ID` of the last message processed."""
+        if (stored := await self._store.async_load()) is not None:
+            self._last_message_id = stored["message_id"]
 
     async def async_start(self) -> None:
         """Start coordinator."""
@@ -322,7 +340,6 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
             initial: bool = True
             if (message_id := message.message_id) == self._last_message_id:
                 initial = False
-            self._last_message_id = message_id
             data = {
                 "entry_id": self.config_entry.entry_id,
                 "server": self.config_entry.data[CONF_SERVER],
@@ -375,6 +392,9 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 return
 
             self.hass.bus.fire(EVENT_IMAP, data)
+            # Automations miss an event that is sent during startup
+            if self.hass.state is CoreState.running:
+                self._last_message_id = message_id
             _LOGGER.debug(
                 "Message with id %s (%s) processed,"
                 " sender: %s, subject: %s, initial: %s",
@@ -445,7 +465,8 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 self.imap_client = None
 
     async def shutdown(self, *_: Any) -> None:
-        """Close resources."""
+        """Store the last message processed and close resources."""
+        self._store.async_delay_save(lambda: {"message_id": self._last_message_id})
         await self._cleanup(log_error=True)
 
     def _update_diagnostics(self, data: dict[str, Any]) -> None:
