@@ -92,7 +92,6 @@ class Control4Cover(Control4Entity, CoverEntity):
     """Control4 cover entity."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "blind"
     _attr_device_class = CoverDeviceClass.SHADE
     _attr_supported_features = (
         CoverEntityFeature.OPEN
