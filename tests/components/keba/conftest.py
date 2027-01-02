@@ -10,6 +10,7 @@ from keba_kecontact.connection import KebaKeContact
 from keba_kecontact.keba_protocol import KebaProtocol
 import pytest
 from pytest_homeassistant.common import (
+    MockConfigEntry,
     async_fire_time_changed,
     load_json_object_fixture,
 )
@@ -17,9 +18,9 @@ from pytest_homeassistant.common import (
 from homeassistant.components.keba.const import DOMAIN
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 HOST = "192.0.2.10"
+SERIAL = "12345678"
 
 
 @pytest.fixture
@@ -42,12 +43,14 @@ def mock_keba(
 
     Each connection the integration sets up gets a UDP transport of its own, in
     `transports`. `setup_error` makes the next connections fail the way the
-    library does, after it has bound the UDP port. `stale_data_at_setup`
-    records what each connection found in the library's report store.
+    library does, after it has bound the UDP port. `open_transports_at_setup`
+    and `stale_data_at_setup` record what each connection found when it was
+    set up.
     """
     client = MagicMock()
     client.transports = []
     client.setup_error = None
+    client.open_transports_at_setup = []
     client.stale_data_at_setup = []
     client.get_value = MagicMock(side_effect=keba_data.get)
     client.set_failsafe = AsyncMock()
@@ -59,6 +62,9 @@ def mock_keba(
     client.set_current = AsyncMock()
 
     def setup(keba: KebaKeContact, loop: Any = None) -> None:
+        client.open_transports_at_setup.append(
+            sum(not transport.close.called for transport in client.transports)
+        )
         client.stale_data_at_setup.append(dict(KebaProtocol.data))
         transport = MagicMock()
         client.transports.append(transport)
@@ -97,17 +103,30 @@ def mock_keba(
 
 
 @pytest.fixture
-def keba_config() -> dict[str, Any]:
-    """Return the YAML configuration for the integration."""
-    return {DOMAIN: {CONF_HOST: HOST}}
+def keba_options() -> dict[str, Any]:
+    """Return the options of the config entry."""
+    return {}
+
+
+@pytest.fixture
+def mock_config_entry(keba_options: dict[str, Any]) -> MockConfigEntry:
+    """Return the config entry of the station."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="KEBA P30",
+        data={CONF_HOST: HOST},
+        options=keba_options,
+        unique_id=SERIAL,
+    )
 
 
 @pytest.fixture
 async def setup_keba(
-    hass: HomeAssistant, mock_keba: MagicMock, keba_config: dict[str, Any]
+    hass: HomeAssistant, mock_keba: MagicMock, mock_config_entry: MockConfigEntry
 ) -> MagicMock:
     """Set up the integration against the mocked library."""
-    assert await async_setup_component(hass, DOMAIN, keba_config)
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await async_settle(hass)
     return mock_keba
 

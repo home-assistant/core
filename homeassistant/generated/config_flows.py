@@ -440,6 +440,7 @@ FLOWS = {
         "kaco_rs485",
         "kaleidescape",
         "karakeep",
+        "keba",
         "keenetic_ndms2",
         "kegtron",
         "keyboard_remote",
