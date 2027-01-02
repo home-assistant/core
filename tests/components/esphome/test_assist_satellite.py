@@ -3432,6 +3432,76 @@ async def test_ask_question_during_pipeline_replacement(
     assert answer.sentence == "yes"
 
 
+async def test_ask_question_during_wake_word(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Replacing a wake word run during a question must leave the answer pending."""
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, device.device_info.mac_address)
+    assert satellite is not None
+
+    listening = asyncio.Event()
+
+    async def announce(*args: Any, **kwargs: Any) -> None:
+        await satellite.handle_pipeline_start(
+            "",
+            VoiceAssistantCommandFlag.USE_WAKE_WORD,
+            VoiceAssistantAudioSettings(),
+            None,
+        )
+
+    async def wake_word_run(
+        *args: Any, event_callback: Callable[[PipelineEvent], None], **kwargs: Any
+    ) -> None:
+        event_callback(PipelineEvent(PipelineEventType.WAKE_WORD_START))
+        listening.set()
+        try:
+            await asyncio.Future[None]()
+        finally:
+            event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    async def answer_run(
+        *args: Any,
+        event_callback: Callable[[PipelineEvent], None],
+        end_stage: PipelineStage,
+        **kwargs: Any,
+    ) -> None:
+        assert end_stage is PipelineStage.STT
+        event_callback(
+            PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "yes"}})
+        )
+        event_callback(PipelineEvent(PipelineEventType.RUN_END))
+
+    mock_client.send_voice_assistant_announcement_await_response.side_effect = announce
+    pipeline = "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream"
+    async with asyncio.timeout(1):
+        with patch(pipeline, new=wake_word_run):
+            question = create_eager_task(
+                satellite.async_internal_ask_question(
+                    question_media_id="https://example.com/question.mp3",
+                    preannounce=False,
+                )
+            )
+            await listening.wait()
+
+        with patch(pipeline, new=answer_run):
+            await satellite.handle_pipeline_start(
+                "", 0, VoiceAssistantAudioSettings(), None
+            )
+            answer = await question
+    assert answer.sentence == "yes"
+
+
 async def test_ask_question_answer_run_replaced(
     hass: HomeAssistant,
     mock_client: APIClient,
