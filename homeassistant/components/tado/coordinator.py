@@ -2,6 +2,7 @@
 
 from datetime import datetime, time, timedelta
 import logging
+import math
 from typing import Any, override
 from zoneinfo import ZoneInfo
 
@@ -30,6 +31,12 @@ _LOGGER = logging.getLogger(__name__)
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(minutes=4)
 SCAN_INTERVAL = timedelta(minutes=5)
+# Settings (temperature offsets and default overlays) rarely change, so they
+# are only fetched again after this interval. A reload of the config entry
+# always fetches them.
+SETTINGS_REFRESH_INTERVAL = timedelta(hours=6)
+# Devices, zone states, weather and home state are fetched on every refresh.
+CALLS_PER_REFRESH = 4
 
 type TadoConfigEntry = ConfigEntry[TadoDataUpdateCoordinator]
 
@@ -68,6 +75,11 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zones: list[dict[Any, Any]] = []
         self.devices: list[dict[Any, Any]] = []
         self.heating_circuits: dict[str, dict[str, Any]] = {}
+        self._temperature_offsets: dict[str, dict[str, Any]] = {}
+        self._offset_changes = 0
+        self._uncached_offsets = 0
+        self._overlay_defaults: dict[int, dict[str, Any]] = {}
+        self._settings_updated: datetime | None = None
         self.data: dict[str, Any] = {
             "device": {},
             "weather": {},
@@ -124,6 +136,14 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @override
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest data from Tado."""
+        refresh_settings = (
+            self._settings_updated is None
+            or dt_util.utcnow() - self._settings_updated >= SETTINGS_REFRESH_INTERVAL
+        )
+        if refresh_settings:
+            self._temperature_offsets.clear()
+            self._overlay_defaults.clear()
+
         try:
             self.devices = await self.hass.async_add_executor_job(
                 self._tado.get_devices
@@ -133,6 +153,11 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         devices = await self._async_update_devices()
         zones = await self._async_update_zones()
+        # The settings are in place now: a failing home fetch below must not
+        # make the next refresh fetch them all again.
+        if refresh_settings:
+            self._settings_updated = dt_util.utcnow()
+
         home = await self._async_update_home()
 
         self.data["device"] = devices
@@ -196,13 +221,37 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return
 
-        # Each refresh cycle costs 6 calls plus one per zone
-        # Also take 10% of the remaining calls as buffer
-        self._current_interval = max(
-            min_interval,
-            (self._time_until_reset * (6 + len(self.data["zone"])))
-            / (remaining_calls * 0.9),
+        # Each refresh costs CALLS_PER_REFRESH calls, plus one for every
+        # temperature offset that couldn't be fetched, which is retried. A
+        # settings refresh adds one call for every temperature offset and
+        # every default overlay: reserve them for every settings refresh due
+        # before the reset (one due at the reset counts towards the next
+        # quota). Also take 10% of the remaining calls as buffer.
+        settings_refreshes = 0
+        if self._settings_updated is not None:
+            settings_due = self._settings_updated + SETTINGS_REFRESH_INTERVAL
+            if settings_due < next_reset:
+                settings_refreshes = math.ceil(
+                    (next_reset - settings_due) / SETTINGS_REFRESH_INTERVAL
+                )
+        calls_per_refresh = CALLS_PER_REFRESH + self._uncached_offsets
+        calls_per_settings_refresh = len(self._temperature_offsets) + len(
+            self._overlay_defaults
         )
+        usable_calls = remaining_calls * 0.9
+        if usable_calls > settings_refreshes * (
+            calls_per_refresh + calls_per_settings_refresh
+        ):
+            # More polls than settings refreshes: only some polls fetch them.
+            polls = (
+                usable_calls - settings_refreshes * calls_per_settings_refresh
+            ) / calls_per_refresh
+        else:
+            # Fewer polls than settings refreshes: every poll fetches them.
+            polls = usable_calls / (calls_per_refresh + calls_per_settings_refresh)
+        # Never wait past the reset, when the quota is full again.
+        interval = min(self._time_until_reset / polls, self._time_until_reset)
+        self._current_interval = max(min_interval, interval)
 
         self._next_update = reset_time + timedelta(seconds=self._current_interval)
         self.update_interval = timedelta(seconds=self._current_interval)
@@ -219,39 +268,61 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.devices:
             raise UpdateFailed(f"No linked devices found for home ID {self.home_id}")
 
-        return await self.hass.async_add_executor_job(
-            self._update_device_info, self.devices
+        offset_changes = self._offset_changes
+        (
+            mapped_devices,
+            fetched_offsets,
+            self._uncached_offsets,
+        ) = await self.hass.async_add_executor_job(
+            self._update_device_info, self.devices, dict(self._temperature_offsets)
         )
+        # Don't keep offsets fetched while HA was changing an offset.
+        if offset_changes == self._offset_changes:
+            self._temperature_offsets.update(fetched_offsets)
+        return mapped_devices
 
-    def _update_device_info(self, devices: list[dict[str, Any]]) -> dict[str, dict]:
-        """Update the device data from Tado."""
+    def _update_device_info(
+        self, devices: list[dict[str, Any]], cached_offsets: dict[str, dict[str, Any]]
+    ) -> tuple[dict[str, dict], dict[str, dict[str, Any]], int]:
+        """Update the device data from Tado.
+
+        Return the devices, the offsets fetched, and how many couldn't be.
+        """
         mapped_devices: dict[str, dict] = {}
+        fetched_offsets: dict[str, dict[str, Any]] = {}
+        failed_offsets = 0
         for device in devices:
             device_short_serial_no = device["shortSerialNo"]
             _LOGGER.debug("Updating device %s", device_short_serial_no)
-            try:
-                if (
-                    INSIDE_TEMPERATURE_MEASUREMENT
-                    in device["characteristics"]["capabilities"]
-                ):
+            if (
+                INSIDE_TEMPERATURE_MEASUREMENT
+                in device["characteristics"]["capabilities"]
+            ):
+                if device_short_serial_no in cached_offsets:
+                    device[TEMP_OFFSET] = cached_offsets[device_short_serial_no]
+                else:
                     _LOGGER.debug(
                         "Updating temperature offset for device %s",
                         device_short_serial_no,
                     )
-                    device[TEMP_OFFSET] = self._tado.get_device_info(
-                        device_short_serial_no, TEMP_OFFSET
-                    )
-            except RequestException as err:
-                _LOGGER.error(
-                    "Error updating device %s: %s", device_short_serial_no, err
-                )
+                    try:
+                        device[TEMP_OFFSET] = fetched_offsets[
+                            device_short_serial_no
+                        ] = self._tado.get_device_info(
+                            device_short_serial_no, TEMP_OFFSET
+                        )
+                    except RequestException as err:
+                        failed_offsets += 1
+                        _LOGGER.error(
+                            "Error updating device %s: %s", device_short_serial_no, err
+                        )
 
             _LOGGER.debug(
                 "Device %s updated, with data: %s", device_short_serial_no, device
             )
             mapped_devices[device_short_serial_no] = device
 
-        return mapped_devices
+        return mapped_devices, fetched_offsets, failed_offsets
 
     async def _async_update_zones(self) -> dict[int, TadoZone]:
         """Update the zone data from Tado."""
@@ -272,14 +343,19 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return mapped_zones
 
     async def _build_zone(self, zone_id: int, raw_state: dict[str, Any]) -> TadoZone:
-        """Fetch defaultOverlay for a zone and construct a TadoZone."""
+        """Construct a TadoZone with the zone's (cached) defaultOverlay."""
         _LOGGER.debug("Updating zone %s", zone_id)
-        try:
-            overlay_default = await self.hass.async_add_executor_job(
-                self._tado.get_zone_overlay_default, zone_id
-            )
-        except RequestException as err:
-            raise UpdateFailed(f"Error updating Tado zone {zone_id}: {err}") from err
+        overlay_default = self._overlay_defaults.get(zone_id)
+        if overlay_default is None:
+            try:
+                fetched = await self.hass.async_add_executor_job(
+                    self._tado.get_zone_overlay_default, zone_id
+                )
+            except RequestException as err:
+                raise UpdateFailed(
+                    f"Error updating Tado zone {zone_id}: {err}"
+                ) from err
+            overlay_default = self._overlay_defaults[zone_id] = fetched or {}
 
         data = TadoZone.from_data(zone_id, {**raw_state, **overlay_default})
         _LOGGER.debug("Zone %s updated, with data: %s", zone_id, data)
@@ -443,6 +519,10 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except RequestException as err:
             raise UpdateFailed(f"Error setting Tado temperature offset: {err}") from err
+
+        # Fetch the new offset of this device on the next refresh.
+        self._offset_changes += 1
+        self._temperature_offsets.pop(device_id, None)
 
     async def set_meter_reading(self, reading: int) -> dict[str, Any]:
         """Send meter reading to Tado."""

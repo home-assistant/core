@@ -1,6 +1,7 @@
 """Test the Tado integration."""
 
 import asyncio
+from collections import Counter
 from datetime import timedelta
 import threading
 import time
@@ -13,6 +14,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_load_fixture,
     async_load_json_array_fixture,
     async_load_json_object_fixture,
 )
@@ -21,9 +23,65 @@ import requests_mock
 
 from homeassistant.components.tado import CONF_REFRESH_TOKEN, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, STATE_UNAVAILABLE
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+
+API = "https://my.tado.com/api/v2"
+CLIMATE = "climate.baseboard_heater_baseboard_heater"
+# Settings in the fixtures: 2 temperature offsets, 6 default overlays
+SETTINGS_CALLS = 8
+CALLS_PER_REFRESH = 4
+
+
+def _gets(mocker: requests_mock.Mocker) -> Counter[str]:
+    """Count the GET requests by path, after the API base."""
+    return Counter(
+        request.url.removeprefix(API).rstrip("/")
+        for request in mocker.request_history
+        if request.method == "GET" and request.url.startswith(API)
+    )
+
+
+async def _tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delta: timedelta
+) -> None:
+    """Move the clock and run what is due."""
+    freezer.tick(delta)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _refresh_at(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, now: str, remaining: int
+) -> None:
+    """Let the scheduled refresh run at a time, with this many API calls left."""
+    freezer.move_to(now)
+    with patch(
+        "PyTado.interface.Tado.rate_limit_info",
+        return_value={"per-day": "1000", "remaining": str(remaining)},
+    ):
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _assert_next_refresh_after(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mocker: requests_mock.Mocker,
+    interval: timedelta,
+) -> None:
+    """Assert the next refresh runs after this interval, not a minute before."""
+    mocker.reset_mock()
+    await _tick(hass, freezer, interval - timedelta(minutes=1))
+    assert _gets(mocker)["/homes/1/zoneStates"] == 0
+    await _tick(hass, freezer, timedelta(minutes=2))
+    assert _gets(mocker)["/homes/1/zoneStates"] == 1
 
 
 async def test_v1_migration(hass: HomeAssistant) -> None:
@@ -194,7 +252,8 @@ async def test_refresh_does_not_fetch_home_and_zones(
     assert "https://my.tado.com/api/v2/homes/1/zones" not in urls
 
 
-# With 100 calls left and most of the day to go, the calls per refresh set the interval.
+# With 100 calls left and most of the day to go, the calls per refresh and the settings
+# refreshes still due before the reset set the interval.
 @pytest.mark.freeze_time("2026-01-15 12:30:00+00:00")
 async def test_refresh_interval_spreads_remaining_calls(
     hass: HomeAssistant,
@@ -202,17 +261,12 @@ async def test_refresh_interval_spreads_remaining_calls(
     init_integration: requests_mock.Mocker,
 ) -> None:
     """Test the remaining calls are spread over the time until the reset."""
-    init_integration.reset_mock()
-
-    freezer.tick(timedelta(hours=2, minutes=35))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert not init_integration.request_history
-
-    freezer.tick(timedelta(minutes=2))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert init_integration.request_history
+    # The fixture's first poll ran about 21 hours before the reset. 90 usable
+    # calls, 24 of them for the 3 settings refreshes due by then: 16.5 polls,
+    # one every 77 minutes.
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, timedelta(minutes=77)
+    )
 
 
 @pytest.mark.freeze_time("2026-01-15 12:30:00+00:00")
@@ -232,21 +286,13 @@ async def test_refresh_interval_counts_added_zone(
         json={"terminationCondition": {"type": "MANUAL"}},
     )
 
-    freezer.tick(timedelta(hours=2, minutes=37))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    init_integration.reset_mock()
+    await _tick(hass, freezer, timedelta(hours=2, minutes=37))
 
-    # The extra call makes the interval 11 minutes longer than with six zones.
-    freezer.tick(timedelta(hours=2, minutes=25))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert not init_integration.request_history
-
-    freezer.tick(timedelta(minutes=2))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert init_integration.request_history
+    # The new zone's default overlay adds a call to each of the 3 settings
+    # refreshes due before the reset: 71 minutes instead of 67 with six zones.
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, timedelta(minutes=71)
+    )
 
 
 async def test_setup_retries_when_zones_fetch_fails(
@@ -303,3 +349,252 @@ async def test_refresh_fails_when_devices_fetch_fails(
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
     assert f"Error fetching tado data: {error}" in caplog.text
+
+
+# Shortly before the rate limit resets at noon in Berlin, a refresh runs every 5 minutes.
+@pytest.mark.freeze_time("2026-01-15 10:40:00+00:00")
+async def test_refresh_reuses_settings(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a regular refresh only fetches the data that changes."""
+    init_integration.reset_mock()
+
+    await _tick(hass, freezer, timedelta(minutes=5))
+
+    assert _gets(init_integration) == {
+        "/homes/1/devices": 1,
+        "/homes/1/zoneStates": 1,
+        "/homes/1/weather": 1,
+        "/homes/1/state": 1,
+    }
+
+
+async def test_settings_refresh_after_interval(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test the settings are fetched again once they are 6 hours old."""
+    init_integration.reset_mock()
+
+    await _tick(hass, freezer, timedelta(hours=6))
+
+    gets = _gets(init_integration)
+    assert gets["/homes/1/devices"] == 1
+    assert gets["/devices/WR1/temperatureOffset"] == 1
+    assert gets["/homes/1/zones/1/defaultOverlay"] == 1
+    assert gets["/homes/1/zones/6/defaultOverlay"] == 1
+    # The home and its zones are only fetched during setup.
+    assert gets["/me"] == 0
+    assert gets["/homes/1/zones"] == 0
+
+
+async def test_settings_kept_after_home_fetch_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a failing weather fetch does not make the settings be fetched again."""
+    weather = await async_load_fixture(hass, "weather.json", DOMAIN)
+    failed = False
+
+    def weather_fails_once(request, context):
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise ReadTimeout
+        return weather
+
+    init_integration.get(f"{API}/homes/1/weather", text=weather_fails_once)
+    init_integration.reset_mock()
+
+    # The settings are due, and the weather fails after they are fetched.
+    await _tick(hass, freezer, timedelta(hours=6))
+    assert failed
+    gets = _gets(init_integration)
+    assert gets["/devices/WR1/temperatureOffset"] == 1
+    assert gets["/homes/1/zones/1/defaultOverlay"] == 1
+
+    # The next refresh recovers without fetching the settings again.
+    init_integration.reset_mock()
+    for _ in range(36):
+        await _tick(hass, freezer, timedelta(minutes=10))
+        if _gets(init_integration)["/homes/1/weather"]:
+            break
+    gets = _gets(init_integration)
+    assert gets["/homes/1/weather"] == 1
+    assert gets["/devices/WR1/temperatureOffset"] == 0
+    assert gets["/homes/1/zones/1/defaultOverlay"] == 0
+
+
+@pytest.mark.freeze_time("2026-01-15 10:40:00+00:00")
+async def test_offset_refetched_after_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a temperature offset set from Home Assistant is fetched again."""
+    init_integration.put(f"{API}/devices/WR4/temperatureOffset", json={})
+    init_integration.reset_mock()
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_climate_temperature_offset",
+        {ATTR_ENTITY_ID: CLIMATE, "offset": 1.0},
+        blocking=True,
+    )
+    await _tick(hass, freezer, timedelta(minutes=5))
+
+    gets = _gets(init_integration)
+    assert gets["/devices/WR4/temperatureOffset"] >= 1
+    assert gets["/devices/WR1/temperatureOffset"] == 0
+    assert gets["/homes/1/zones/1/defaultOverlay"] == 0
+
+
+@pytest.mark.freeze_time("2026-01-15 10:40:00+00:00")
+async def test_offset_changed_during_fetch_is_not_kept(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test an offset fetched while it was being changed is fetched again."""
+
+    async def set_offset(offset: float) -> None:
+        await hass.services.async_call(
+            DOMAIN,
+            "set_climate_temperature_offset",
+            {ATTR_ENTITY_ID: CLIMATE, "offset": offset},
+            blocking=True,
+        )
+
+    changed = False
+
+    def offset_changed_during_fetch(request, context):
+        # The second change lands while the refresh after the first one is
+        # still fetching the offset.
+        nonlocal changed
+        if not changed:
+            changed = True
+            asyncio.run_coroutine_threadsafe(set_offset(1.0), hass.loop).result(
+                timeout=5
+            )
+        return {"celsius": 0.5, "fahrenheit": 32.9}
+
+    # requests_mock handles one request at a time, so the change itself is
+    # stubbed. The racing fetch is in place before the first change, so it
+    # answers whichever refresh fetches the offset first.
+    init_integration.get(
+        f"{API}/devices/WR4/temperatureOffset", json=offset_changed_during_fetch
+    )
+    init_integration.reset_mock()
+    with patch("PyTado.interface.api.my_tado.Tado.set_temp_offset"):
+        await set_offset(0.5)
+        await _tick(hass, freezer, timedelta(minutes=5))
+    assert changed
+    assert _gets(init_integration)["/devices/WR4/temperatureOffset"] == 1
+
+    # The offset fetched during the change was not kept: the next refresh
+    # fetches it again.
+    init_integration.get(
+        f"{API}/devices/WR4/temperatureOffset",
+        json={"celsius": 1.0, "fahrenheit": 33.8},
+    )
+    init_integration.reset_mock()
+    await _tick(hass, freezer, timedelta(minutes=5))
+    assert _gets(init_integration)["/devices/WR4/temperatureOffset"] == 1
+
+    # And then it is kept.
+    init_integration.reset_mock()
+    await _tick(hass, freezer, timedelta(minutes=5))
+    assert _gets(init_integration)["/devices/WR4/temperatureOffset"] == 0
+
+
+@pytest.mark.freeze_time("2026-01-14 12:30:00+00:00")
+async def test_interval_reserves_settings_refresh_before_reset(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a settings refresh due before the reset is paid for in full."""
+    # Settings fetched at 04:01 are due again at 10:01, before the 12:00 reset.
+    await _refresh_at(hass, freezer, "2026-01-15 04:01:00+01:00", 999)
+
+    await _refresh_at(hass, freezer, "2026-01-15 10:00:00+01:00", 20)
+
+    # 18 usable calls: 8 for the settings refresh, 10 for 2.5 polls in 2 hours.
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, timedelta(minutes=48)
+    )
+
+
+@pytest.mark.freeze_time("2026-01-14 12:30:00+00:00")
+async def test_interval_ignores_settings_refresh_at_reset(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a settings refresh due at the reset is left to the next quota."""
+    # Settings fetched at 06:00 are due again at the 12:00 reset.
+    await _refresh_at(hass, freezer, "2026-01-15 06:00:00+01:00", 12)
+
+    # 10.8 usable calls, all for polls: 2.7 polls in 6 hours.
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, timedelta(hours=2, minutes=14)
+    )
+
+
+@pytest.mark.freeze_time("2026-01-14 12:30:00+00:00")
+async def test_interval_counts_offset_retries(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a temperature offset that couldn't be fetched is paid for on every poll."""
+    init_integration.get(
+        f"{API}/devices/WR1/temperatureOffset", exc=ReadTimeout("timed out")
+    )
+    # Fresh settings at 10:00, not due again before the reset; WR1's offset
+    # fails, so every poll retries it.
+    await _refresh_at(hass, freezer, "2026-01-15 10:00:00+01:00", 20)
+
+    # 18 usable calls at 5 calls a poll: 3.6 polls in 2 hours.
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, timedelta(minutes=34)
+    )
+    assert _gets(init_integration)["/devices/WR1/temperatureOffset"] == 1
+
+
+@pytest.mark.freeze_time("2026-01-14 12:30:00+00:00")
+async def test_interval_polls_before_reset_when_settings_are_costly(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test polling is not postponed to the reset to save every settings refresh."""
+    # Fresh settings just after the reset: 3 settings refreshes are due before
+    # the next one, and the calls left can't cover them all.
+    remaining = 3 * SETTINGS_CALLS
+    await _refresh_at(hass, freezer, "2026-01-15 12:01:00+01:00", remaining)
+
+    until_reset = timedelta(hours=23, minutes=59)
+    polls = remaining * 0.9 / (CALLS_PER_REFRESH + SETTINGS_CALLS)
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, until_reset / polls
+    )
+
+
+@pytest.mark.freeze_time("2026-01-14 12:30:00+00:00")
+async def test_interval_capped_at_reset(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test the coordinator never waits past the quota reset."""
+    # Fewer calls left than one poll needs.
+    await _refresh_at(hass, freezer, "2026-01-15 06:00:00+01:00", 3)
+
+    await _assert_next_refresh_after(
+        hass, freezer, init_integration, timedelta(hours=6)
+    )
