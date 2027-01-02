@@ -2,6 +2,7 @@
 
 from astroid import nodes
 from pylint.checkers import BaseChecker
+from pylint.checkers.utils import safe_infer
 from pylint.lint import PyLinter
 
 from pylint_homeassistant.const import Module, Platform
@@ -100,6 +101,24 @@ _MODULES: dict[str, set[str]] = {
 _MODULE_CLASSES = {
     class_name for classes in _MODULES.values() for class_name in classes
 }
+_DESCRIPTION_MODULES: dict[str, str] = {
+    class_name: module
+    for module, classes in _MODULES.items()
+    for class_name in classes
+    if class_name.endswith("EntityDescription")
+}
+
+
+def _description_module(func: nodes.NodeNG, name: str) -> str | None:
+    """Return the platform module of the entity description a call creates."""
+    if (module := _DESCRIPTION_MODULES.get(name)) is not None:
+        return module
+    if not isinstance(inferred := safe_infer(func), nodes.ClassDef):
+        return None
+    for ancestor in inferred.ancestors():
+        if (module := _DESCRIPTION_MODULES.get(ancestor.name)) is not None:
+            return module
+    return None
 
 
 class HassEnforceClassModule(BaseChecker):
@@ -112,6 +131,12 @@ class HassEnforceClassModule(BaseChecker):
             "Derived %s is recommended to be placed in the '%s' module",
             "home-assistant-enforce-class-module",
             "Used when derived class should be placed in its own module.",
+        ),
+        "C7413": (
+            "%s instance is recommended to be placed in the '%s' module",
+            "home-assistant-enforce-entity-description-module",
+            "Used when a platform entity description is created outside "
+            "its platform module.",
         ),
     }
     options = ()
@@ -153,6 +178,36 @@ class HassEnforceClassModule(BaseChecker):
                         args=(ancestor.name, expected_module),
                     )
                     return
+
+    def visit_call(self, node: nodes.Call) -> None:
+        """Check if an entity description is created in its platform module."""
+        func = node.func
+        if isinstance(func, nodes.Name):
+            name = func.name
+        elif isinstance(func, nodes.Attribute):
+            name = func.attrname
+        else:
+            return
+        # Only infer calls that look like descriptions, inference is costly
+        if "Description" not in name:
+            return
+
+        parsed = parse_module(node.root().name)
+        if parsed is None:
+            return
+
+        expected_module = _description_module(func, name)
+        if expected_module is None or expected_module in (
+            parsed.module,
+            parsed.domain,
+        ):
+            return
+
+        self.add_message(
+            "home-assistant-enforce-entity-description-module",
+            node=node,
+            args=(name, expected_module),
+        )
 
 
 def register(linter: PyLinter) -> None:
