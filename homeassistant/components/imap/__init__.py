@@ -20,6 +20,7 @@ from .coordinator import (
     ImapDataUpdateCoordinator,
     ImapPollingDataUpdateCoordinator,
     ImapPushDataUpdateCoordinator,
+    async_get_store,
     connect_to_server,
 )
 from .errors import InvalidAuth, InvalidFolder
@@ -80,3 +81,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ImapConfigEntry) -> Non
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     coordinator = entry.runtime_data
     await coordinator.shutdown()
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ImapConfigEntry) -> None:
+    """Remove the stored data of a config entry."""
+    await async_get_store(hass, entry).async_remove()

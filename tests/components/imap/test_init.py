@@ -22,8 +22,13 @@ from homeassistant.components.imap.const import CONF_CHARSET, MAX_ERRORS
 from homeassistant.components.imap.errors import InvalidAuth, InvalidFolder
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_PASSWORD, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONF_PASSWORD,
+    EVENT_HOMEASSISTANT_STARTED,
+    STATE_UNAVAILABLE,
+)
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -876,6 +881,144 @@ async def test_reset_last_message(
 
     # One new event
     assert len(event_called) == 2
+
+
+@pytest.mark.parametrize(
+    ("fetch_response", "initial"),
+    [
+        pytest.param(TEST_FETCH_RESPONSE_TEXT_PLAIN, False, id="same_message"),
+        pytest.param(TEST_FETCH_RESPONSE_OTHER_MESSAGE, True, id="new_message"),
+    ],
+)
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("hass_storage")
+async def test_initial_after_reload(
+    hass: HomeAssistant,
+    mock_imap_protocol: MagicMock,
+    fetch_response: tuple[str, list[bytes | bytearray]],
+    initial: bool,
+) -> None:
+    """Test a message is only initial after a reload if it was not processed before."""
+    events = async_capture_events(hass, "imap_content")
+
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True]
+
+    mock_imap_protocol.fetch.return_value = Response(*fetch_response)
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True, initial]
+
+    # Nothing is remembered after the entry is removed
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True, initial, True]
+
+
+@pytest.mark.parametrize(
+    ("state", "message_id"),
+    [
+        pytest.param(
+            CoreState.running,
+            "<N753P9hLvLw3lYGan11ji9WggPjxtLSpKvFOYgdnE@example.com>",
+            id="event_sent",
+        ),
+        pytest.param(CoreState.starting, None, id="event_waiting"),
+    ],
+)
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("mock_imap_protocol")
+async def test_last_message_stored_on_stop(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    state: CoreState,
+    message_id: str | None,
+) -> None:
+    """Test the last message with an event is stored when Home Assistant stops."""
+    hass.set_state(state)
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    storage_key = f"imap.{config_entry.entry_id}"
+    assert storage_key not in hass_storage
+
+    await hass.async_stop()
+    assert hass_storage[storage_key]["data"] == {"message_id": message_id}
+
+
+@pytest.mark.parametrize("method", ["close", "logout"])
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("hass_storage")
+async def test_unload_with_connection_error(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock, method: str
+) -> None:
+    """Test the last message is remembered if closing the connection fails."""
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    getattr(mock_imap_protocol, method).side_effect = OSError
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True, False]
+
+
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("mock_imap_protocol", "hass_storage")
+async def test_event_waits_for_startup(hass: HomeAssistant) -> None:
+    """Test the event is sent once Home Assistant has started."""
+    hass.set_state(CoreState.not_running)
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "1"
+    assert not events
+
+    # A reload replaces the waiting event
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not events
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True]
+
+
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("mock_imap_protocol", "hass_storage")
+async def test_initial_after_event_skipped(hass: HomeAssistant) -> None:
+    """Test a message stays initial if its event was skipped."""
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    with patch("homeassistant.components.imap.coordinator.MAX_EVENT_DATA_BYTES", 500):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert not events
+
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True]
 
 
 # The positions stay 1 and 2, only the UIDs change
