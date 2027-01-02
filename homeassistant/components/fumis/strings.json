@@ -177,9 +177,6 @@
       "time_to_service": {
         "name": "Time to service"
       },
-      "uptime": {
-        "name": "Uptime"
-      },
       "wifi_rssi": {
         "name": "Wi-Fi RSSI"
       },
