@@ -23,12 +23,17 @@ from homeassistant.util import dt as dt_util, slugify
 from .common import setup_home_connect_entry
 from .const import (
     APPLIANCES_WITH_PROGRAMS,
+    BSH_OPERATION_STATE_DELAYED_START,
     BSH_OPERATION_STATE_FINISHED,
     BSH_OPERATION_STATE_PAUSE,
     BSH_OPERATION_STATE_RUN,
     UNIT_MAP,
 )
-from .coordinator import HomeConnectApplianceCoordinator, HomeConnectConfigEntry
+from .coordinator import (
+    DefaultOptionEvent,
+    HomeConnectApplianceCoordinator,
+    HomeConnectConfigEntry,
+)
 from .entity import HomeConnectEntity, constraint_fetcher
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,8 +73,31 @@ class HomeConnectSensorEntityDescription(
     value_fn: Callable[[str | float], StateType | datetime] | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class HomeConnectProgramSensorEntityDescription(HomeConnectSensorEntityDescription):
+    """Entity Description class for program sensors."""
+
+    # Not DelayedStart: during the wait, the progress may count the wait
+    # and the finish time leaves the wait out.
+    operation_states: tuple[str, ...] = (
+        BSH_OPERATION_STATE_RUN,
+        BSH_OPERATION_STATE_PAUSE,
+        BSH_OPERATION_STATE_FINISHED,
+    )
+
+
 BSH_PROGRAM_SENSORS = (
-    HomeConnectSensorEntityDescription(
+    HomeConnectProgramSensorEntityDescription(
+        key=EventKey.BSH_COMMON_OPTION_START_IN_RELATIVE,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        translation_key="program_start_time",
+        value_fn=lambda start_in: (
+            dt_util.utcnow() + timedelta(seconds=cast(float, start_in))
+        ),
+        appliance_types=(ApplianceType.DISHWASHER,),
+        operation_states=(BSH_OPERATION_STATE_DELAYED_START,),
+    ),
+    HomeConnectProgramSensorEntityDescription(
         key=EventKey.BSH_COMMON_OPTION_REMAINING_PROGRAM_TIME,
         device_class=SensorDeviceClass.TIMESTAMP,
         translation_key="program_finish_time",
@@ -88,7 +116,7 @@ BSH_PROGRAM_SENSORS = (
             ApplianceType.WASHER_DRYER,
         ),
     ),
-    HomeConnectSensorEntityDescription(
+    HomeConnectProgramSensorEntityDescription(
         key=EventKey.BSH_COMMON_OPTION_ELAPSED_PROGRAM_TIME,
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
@@ -97,7 +125,7 @@ BSH_PROGRAM_SENSORS = (
         value_fn=lambda elapsed: round(cast(float, elapsed) / 60),
         appliance_types=(ApplianceType.HOOD, ApplianceType.OVEN),
     ),
-    HomeConnectSensorEntityDescription(
+    HomeConnectProgramSensorEntityDescription(
         key=EventKey.BSH_COMMON_OPTION_PROGRAM_PROGRESS,
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         translation_key="program_progress",
@@ -740,7 +768,9 @@ class HomeConnectSensor(HomeConnectEntity, SensorEntity):
 
 
 class HomeConnectProgramSensor(HomeConnectSensor):
-    """Sensor class for Home Connect running program information."""
+    """Sensor class for Home Connect program information."""
+
+    entity_description: HomeConnectProgramSensorEntityDescription
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -756,36 +786,34 @@ class HomeConnectProgramSensor(HomeConnectSensor):
     @callback
     def _handle_operation_state_event(self) -> None:
         """Update status when an event for the entity is received."""
-        if not self.program_running:
-            # reset the value when the program is not running, paused or finished
+        if not self._in_operation_state:
+            # reset the value when it doesn't apply to the operation state
             self._attr_native_value = None
         self.async_write_ha_state()
 
     @property
-    def program_running(self) -> bool:
-        """Return whether a program is running, paused or finished."""
+    def _in_operation_state(self) -> bool:
+        """Return whether the sensor applies to the current operation state."""
         status = self.appliance.status.get(StatusKey.BSH_COMMON_OPERATION_STATE)
-        # Not DelayedStart: during the wait, the progress may count the wait
-        # and the finish time leaves the wait out.
-        return status is not None and status.value in [
-            BSH_OPERATION_STATE_RUN,
-            BSH_OPERATION_STATE_PAUSE,
-            BSH_OPERATION_STATE_FINISHED,
-        ]
+        return (
+            status is not None
+            and status.value in self.entity_description.operation_states
+        )
 
     @property
     @override
     def available(self) -> bool:
         """Return true if the sensor is available."""
-        # These sensors are only available if the program is
-        # running, paused or finished. Otherwise, some sensors
-        # report erroneous values.
-        return super().available and self.program_running
+        # These sensors are only available in the operation states they
+        # apply to. Otherwise, some sensors report erroneous values.
+        return super().available and self._in_operation_state
 
     @override
     def update_native_value(self) -> None:
         """Update the program sensor's status."""
         event = self.appliance.events.get(cast(EventKey, self.bsh_key))
+        if isinstance(event, DefaultOptionEvent):
+            event = None
         self._update_native_value(event.value if event else None)
 
 
