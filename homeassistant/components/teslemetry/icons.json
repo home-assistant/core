@@ -647,6 +647,15 @@
           "warning": "mdi:alert"
         }
       },
+      "last_supercharger_energy": {
+        "default": "mdi:ev-station"
+      },
+      "last_supercharger_location": {
+        "default": "mdi:map-marker"
+      },
+      "last_supercharger_session": {
+        "default": "mdi:clock-outline"
+      },
       "lateral_acceleration": {
         "default": "mdi:axis-arrow"
       },
@@ -757,6 +766,9 @@
       },
       "speed_limit_warning": {
         "default": "mdi:car-cruise-control"
+      },
+      "supercharger_energy": {
+        "default": "mdi:ev-station"
       },
       "tonneau_tent_mode": {
         "default": "mdi:tent",
