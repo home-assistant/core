@@ -123,6 +123,8 @@ def get_aircon_mock(said):
     mock_aircon.get_online.return_value = True
     mock_aircon.get_power_on.return_value = True
     mock_aircon.get_mode.return_value = aircon.Mode.Cool
+    mock_aircon.get_supported_modes = Mock(return_value=None)
+    mock_aircon.get_sixthsense_mode.return_value = False
     mock_aircon.get_fanspeed.return_value = aircon.FanSpeed.Auto
     mock_aircon.get_current_temp.return_value = 15
     mock_aircon.get_temp.return_value = 20

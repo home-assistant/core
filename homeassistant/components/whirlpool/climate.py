@@ -19,9 +19,11 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WhirlpoolConfigEntry
+from .const import DOMAIN
 from .entity import WhirlpoolEntity
 
 PARALLEL_UPDATES = 1
@@ -67,7 +69,6 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
 
     _attr_name = None
     _attr_fan_modes = [*FAN_MODE_TO_AIRCON_FANSPEED.keys()]
-    _attr_hvac_modes = [HVACMode.OFF, *HVAC_MODE_TO_AIRCON_MODE.keys()]
     _attr_max_temp = SUPPORTED_MAX_TEMP
     _attr_min_temp = SUPPORTED_MIN_TEMP
     _attr_supported_features = (
@@ -81,6 +82,24 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     _attr_target_temperature_step = SUPPORTED_TARGET_TEMPERATURE_STEP
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
+    def __init__(self, appliance: Aircon) -> None:
+        """Initialize the air conditioner with its available HVAC modes."""
+        super().__init__(appliance)
+        self._attr_hvac_modes = [HVACMode.OFF, *HVAC_MODE_TO_AIRCON_MODE]
+        # Older SDK versions can select 6th Sense but cannot verify model support.
+        if hasattr(appliance, "get_supported_modes") and AirconMode.SixthSense in (
+            appliance.get_supported_modes() or set()
+        ):
+            self._attr_hvac_modes.append(HVACMode.AUTO)
+
+    @property
+    def _sixth_sense_selected(self) -> bool:
+        """Return whether 6th Sense is selected, independent of power state."""
+        return (
+            HVACMode.AUTO in self.hvac_modes
+            and self._appliance.get_sixthsense_mode() is True
+        )
+
     @property
     @override
     def native_current_temperature(self) -> float | None:
@@ -91,6 +110,8 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     @override
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
+        if self._sixth_sense_selected:
+            return None
         return self._appliance.get_temp()
 
     @override
@@ -98,6 +119,12 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
         """Set the target temperature and optional HVAC mode."""
         if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
+        if hvac_mode == HVACMode.AUTO or (
+            hvac_mode in (None, HVACMode.OFF) and self._sixth_sense_selected
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sixth_sense_temperature"
+            )
         await self._async_set_mode_and_temperature(
             hvac_mode, kwargs[ClimateServiceArgument.TEMPERATURE]
         )
@@ -111,11 +138,15 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     @property
     @override
     def hvac_mode(self) -> HVACMode | None:
-        """Return current operation ie. heat, cool, fan."""
+        """Return the selected HVAC mode."""
         if (power_on := self._appliance.get_power_on()) is None:
             return None
         if not power_on:
             return HVACMode.OFF
+
+        # In 6th Sense, get_mode reports the cycle chosen by the appliance.
+        if self._sixth_sense_selected:
+            return HVACMode.AUTO
 
         if (mode := self._appliance.get_mode()) is None:
             return None
@@ -133,7 +164,11 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
         if hvac_mode == HVACMode.OFF:
             await self.async_turn_off()
         elif hvac_mode is not None:
-            mode = HVAC_MODE_TO_AIRCON_MODE[hvac_mode]
+            mode = (
+                AirconMode.SixthSense
+                if hvac_mode == HVACMode.AUTO
+                else HVAC_MODE_TO_AIRCON_MODE[hvac_mode]
+            )
             AirConEntity._check_service_request(await self._appliance.set_mode(mode))
 
         if temperature is not None:

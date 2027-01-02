@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
-import whirlpool
+import whirlpool.aircon
 from whirlpool.types import CommandResult, CommandStatus
 
 from homeassistant.components.climate import (
@@ -17,6 +17,7 @@ from homeassistant.components.climate import (
     FAN_OFF,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -251,15 +252,20 @@ async def test_service_calls(
     getattr(mock_instance, expected_call).assert_called_once_with(*expected_args)
 
 
+@pytest.mark.parametrize("sixth_sense", [False, True])
 async def test_set_temperature_with_hvac_mode(
     hass: HomeAssistant,
     multiple_climate_entities: tuple[str, str],
     request: pytest.FixtureRequest,
+    sixth_sense: bool,
 ) -> None:
-    """Test setting the HVAC mode and temperature in one action."""
-    await init_integration(hass)
+    """Test setting mode and temperature in one action, including leaving Auto."""
     entity_id, mock_fixture = multiple_climate_entities
     mock_instance = request.getfixturevalue(mock_fixture)
+    if sixth_sense:
+        mock_instance.get_supported_modes.return_value = set(whirlpool.aircon.Mode)
+        mock_instance.get_sixthsense_mode.return_value = True
+    await init_integration(hass)
     mock_instance.set_mode.return_value = CommandResult(CommandStatus.OK)
     mock_instance.set_temp.return_value = CommandResult(CommandStatus.OK)
 
@@ -429,6 +435,11 @@ async def test_service_hvac_mode_turn_on(
     [
         (
             ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO},
+            ServiceValidationError,
+        ),
+        (
+            ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.DRY},
             ServiceValidationError,
         ),
@@ -465,3 +476,118 @@ async def test_service_unsupported(
             {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize("has_mode_discovery", [False, True])
+async def test_sixth_sense_state(
+    hass: HomeAssistant,
+    mock_aircon1_api: MagicMock,
+    mock_aircon2_api: MagicMock,
+    has_mode_discovery: bool,
+) -> None:
+    """Only models offering 6th Sense report Auto, regardless of the active cycle."""
+    mock_aircon1_api.get_supported_modes.return_value = set(whirlpool.aircon.Mode)
+    mock_aircon1_api.get_sixthsense_mode.return_value = True
+    if has_mode_discovery:
+        mock_aircon2_api.get_supported_modes.return_value = {whirlpool.aircon.Mode.Cool}
+    else:
+        del mock_aircon2_api.get_supported_modes
+    await init_integration(hass)
+    entity_id = "climate.aircon_said1"
+    first = hass.states.get(entity_id)
+    second = hass.states.get("climate.aircon_said2")
+    assert first is not None and second is not None
+    assert (
+        HVACMode.AUTO in first.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+    assert (
+        HVACMode.AUTO
+        not in second.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
+    assert first.state == HVACMode.AUTO
+    assert first.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+
+    mock_aircon1_api.get_mode.return_value = whirlpool.aircon.Mode.Heat
+    assert (
+        await update_ac_state(hass, entity_id, mock_aircon1_api)
+    ).state == HVACMode.AUTO
+
+    mock_aircon1_api.get_power_on.return_value = None
+    state = await update_ac_state(hass, entity_id, mock_aircon1_api)
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    mock_aircon1_api.get_power_on.return_value = False
+    state = await update_ac_state(hass, entity_id, mock_aircon1_api)
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+
+    mock_aircon1_api.get_power_on.return_value = True
+    mock_aircon1_api.get_sixthsense_mode.return_value = False
+    state = await update_ac_state(hass, entity_id, mock_aircon1_api)
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+
+
+async def test_set_sixth_sense(
+    hass: HomeAssistant, mock_aircon1_api: MagicMock
+) -> None:
+    """Select 6th Sense before turning on, without sending a manual setpoint."""
+    mock_aircon1_api.get_supported_modes.return_value = set(whirlpool.aircon.Mode)
+    mock_aircon1_api.get_power_on.return_value = False
+    mock_aircon1_api.set_mode.return_value = CommandResult(CommandStatus.OK)
+    mock_aircon1_api.set_power_on.return_value = CommandResult(CommandStatus.OK)
+    await init_integration(hass)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.aircon_said1",
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+    mock_aircon1_api.assert_has_calls(
+        [
+            call.set_mode(whirlpool.aircon.Mode.SixthSense),
+            call.get_power_on(),
+            call.set_power_on(True),
+        ]
+    )
+    mock_aircon1_api.set_temp.assert_not_awaited()
+
+
+@pytest.mark.parametrize("power_on", [True, False, None])
+@pytest.mark.parametrize(
+    ("sixth_sense", "mode_data"),
+    [
+        pytest.param(
+            False, {ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO}, id="select_auto"
+        ),
+        pytest.param(True, {}, id="already_auto"),
+        pytest.param(True, {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF}, id="off"),
+    ],
+)
+async def test_sixth_sense_rejects_temperature(
+    hass: HomeAssistant,
+    mock_aircon1_api: MagicMock,
+    power_on: bool | None,
+    sixth_sense: bool,
+    mode_data: dict[str, HVACMode],
+) -> None:
+    """Reject manual targets before changing mode, temperature or power."""
+    mock_aircon1_api.get_supported_modes.return_value = set(whirlpool.aircon.Mode)
+    mock_aircon1_api.get_power_on.return_value = power_on
+    mock_aircon1_api.get_sixthsense_mode.return_value = sixth_sense
+    await init_integration(hass)
+    data: dict[str, str | int] = {
+        TargetKey.ENTITY_ID: "climate.aircon_said1",
+        ClimateServiceArgument.TEMPERATURE: 23,
+        **mode_data,
+    }
+    with pytest.raises(ServiceValidationError, match="6th Sense"):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, data, blocking=True
+        )
+    mock_aircon1_api.set_mode.assert_not_awaited()
+    mock_aircon1_api.set_temp.assert_not_awaited()
+    mock_aircon1_api.set_power_on.assert_not_awaited()
