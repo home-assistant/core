@@ -112,6 +112,7 @@ from homeassistant.components.teslemetry.helpers import async_get_ble_parent
 from homeassistant.components.teslemetry.models import TeslemetryData
 from homeassistant.components.teslemetry.oauth import TeslemetryImplementation
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
@@ -350,6 +351,37 @@ async def test_failing_energy_site_retried(
     assert hass.states.get(LIVE_STATUS_ENTITY_ID).state == "5.06"
     assert caplog.text.count(unavailable) == 1
     assert caplog.text.count(available) == 1
+
+    mock_site_info.reset_mock()
+    await _tick(hass, freezer, ENERGY_SITE_RETRY_INTERVAL, wait_background_tasks=True)
+    mock_site_info.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(LoginRequired(), id="api"),
+        pytest.param(
+            OAuth2TokenRequestReauthError(
+                request_info=MagicMock(), status=400, domain=DOMAIN
+            ),
+            id="token_refresh",
+        ),
+    ],
+)
+async def test_failing_energy_site_retry_stops_for_reauth(
+    hass: HomeAssistant,
+    mock_site_info: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test a failing energy site is not read again while the user must sign in."""
+    mock_site_info.side_effect = BadGateway
+    entry = await setup_platform(hass)
+
+    mock_site_info.side_effect = error
+    await _tick(hass, freezer, ENERGY_SITE_RETRY_INTERVAL, wait_background_tasks=True)
+    assert list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
 
     mock_site_info.reset_mock()
     await _tick(hass, freezer, ENERGY_SITE_RETRY_INTERVAL, wait_background_tasks=True)

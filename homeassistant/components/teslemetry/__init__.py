@@ -1630,13 +1630,19 @@ def _retry_skipped_sites(
             ):
                 hass.config_entries.async_schedule_reload(entry.entry_id)
                 return
+            if isinstance(
+                site.info_coordinator.last_exception,
+                (ConfigEntryAuthFailed, OAuth2TokenRequestReauthError),
+            ):
+                # Completing the reauthentication reloads the entry.
+                cancel_retry()
+                return
 
     if energysites:
-        entry.async_on_unload(
-            async_track_time_interval(
-                hass, _async_retry, ENERGY_SITE_RETRY_INTERVAL, cancel_on_shutdown=True
-            )
+        cancel_retry = async_track_time_interval(
+            hass, _async_retry, ENERGY_SITE_RETRY_INTERVAL, cancel_on_shutdown=True
         )
+        entry.async_on_unload(cancel_retry)
 
 
 def _skipped_site_devices(
