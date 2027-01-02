@@ -75,6 +75,14 @@
     }
   },
   "issues": {
+    "deprecated_version_sensor": {
+      "description": "The sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7.0. Use the firmware update entity on the same device instead.\n\nUpdate any dashboards or templates that use it, then disable `{entity_id}`.",
+      "title": "Google Wifi version sensor is deprecated"
+    },
+    "deprecated_version_sensor_used": {
+      "description": "The sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7.0. Use the firmware update entity on the same device instead.\n\nIt is still used in the following automations or scripts:\n{items}\n\nUpdate them and any dashboards or templates that use it, then disable `{entity_id}`.",
+      "title": "[%key:component::google_wifi::issues::deprecated_version_sensor::title%]"
+    },
     "deprecated_yaml_import_issue_invalid_host": {
       "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe host in your YAML is not a valid address, so the configuration could not be imported. Correct the host and restart Home Assistant, or remove the {domain} sensor YAML and add the integration from the UI.",
       "title": "The {integration_title} YAML configuration import failed"

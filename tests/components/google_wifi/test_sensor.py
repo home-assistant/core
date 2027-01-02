@@ -16,15 +16,19 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.google_wifi import const
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
     CONF_HOST,
+    EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    Platform,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -42,7 +46,8 @@ from .const import (
     UPDATED_RESPONSE,
 )
 
-SENSOR_COUNT = 6
+SENSOR_COUNT = 4
+ENTITY_COUNT = 5
 
 
 async def setup_sensor_platform(
@@ -76,14 +81,13 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.google_wifi_uptime")
     assert state is not None
     assert state.state == "1.0"
-    assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+    assert len(hass.states.async_all(Platform.SENSOR)) == SENSOR_COUNT
     assert {
-        entity.entity_id: entity.name for entity in hass.states.async_all("sensor")
+        entity.entity_id: entity.name
+        for entity in hass.states.async_all(Platform.SENSOR)
     } == {
-        "sensor.google_wifi_current_version": "Google Wifi Current version",
         "sensor.google_wifi_last_restart": "Google Wifi Last restart",
         "sensor.google_wifi_local_ip": "Google Wifi Local IP",
-        "sensor.google_wifi_new_version": "Google Wifi New version",
         "sensor.google_wifi_status": "Google Wifi Status",
         "sensor.google_wifi_uptime": "Google Wifi Uptime",
     }
@@ -101,8 +105,9 @@ async def test_all_entities(
     """Test the sensors created for a config entry are linked to its device."""
     mock_config_entry.add_to_hass(hass)
 
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    with patch("homeassistant.components.google_wifi._PLATFORMS", [Platform.SENSOR]):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
@@ -172,7 +177,7 @@ async def test_setup_get(hass: HomeAssistant) -> None:
         name="Test Wifi",
     )
 
-    assert hass.states.get("sensor.test_wifi_current_version") is not None
+    assert hass.states.get("sensor.test_wifi_local_ip") is not None
 
 
 async def test_unreachable_yaml_import_recovers(
@@ -211,7 +216,7 @@ async def test_unreachable_yaml_import_recovers(
     assert entity.unique_id == f"{entry.entry_id}_uptime"
     assert (
         len(er.async_entries_for_config_entry(entity_registry, entry.entry_id))
-        == SENSOR_COUNT
+        == ENTITY_COUNT
     )
 
 
@@ -229,7 +234,8 @@ async def test_unload_reload_keeps_entity_ids(
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     }
     assert "sensor.google_wifi_uptime" in original_ids
-    assert len(original_ids) == SENSOR_COUNT
+    assert "update.google_wifi_firmware" in original_ids
+    assert len(original_ids) == ENTITY_COUNT
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -357,8 +363,6 @@ async def test_sensor_updates_after_failure_and_recovery(
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.sw_version == "newVersion"
-    assert hass.states.get("sensor.test_wifi_current_version").state == "newVersion"
-    assert hass.states.get("sensor.test_wifi_new_version").state == "1.2.3.4"
     assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
     assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
     assert hass.states.get("sensor.test_wifi_status").state == "Offline"
@@ -643,3 +647,409 @@ async def test_yaml_import_failure_creates_issue(
         )
         is None
     )
+
+
+async def _setup_with_deprecated_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    sensors: tuple[tuple[str, str], ...],
+    disabled_by: er.RegistryEntryDisabler | None = None,
+) -> None:
+    """Pre-create deprecated version sensor registry entries and set up the entry."""
+    mock_config_entry.add_to_hass(hass)
+    for key, suggested_object_id in sensors:
+        entity_registry.async_get_or_create(
+            Platform.SENSOR,
+            const.DOMAIN,
+            f"{mock_config_entry.entry_id}_{key}",
+            config_entry=mock_config_entry,
+            suggested_object_id=suggested_object_id,
+            disabled_by=disabled_by,
+        )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensors_not_created(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test deprecated version sensors are not created on a new installation."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for key in (const.ATTR_CURRENT_VERSION, const.ATTR_NEW_VERSION):
+        assert (
+            entity_registry.async_get_entity_id(
+                Platform.SENSOR, const.DOMAIN, f"{mock_config_entry.entry_id}_{key}"
+            )
+            is None
+        )
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize(
+    (
+        "sensor_key",
+        "suggested_object_id",
+        "expected_initial_state",
+        "expected_updated_state",
+    ),
+    [
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            "google_wifi_current_version",
+            "softwareVersion",
+            "newVersion",
+            id="current_version_default_id",
+        ),
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            "custom_wifi_current_version",
+            "softwareVersion",
+            "newVersion",
+            id="current_version_custom_id",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            "google_wifi_new_version",
+            "Latest",
+            "1.2.3.4",
+            id="new_version_default_id",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            "custom_wifi_new_version",
+            "Latest",
+            "1.2.3.4",
+            id="new_version_custom_id",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensor_issue(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    sensor_key: str,
+    suggested_object_id: str,
+    expected_initial_state: str,
+    expected_updated_state: str,
+) -> None:
+    """Test existing enabled version sensors keep working and create an issue."""
+    entity_id = f"sensor.{suggested_object_id}"
+    issue_id = f"deprecated_{sensor_key}_sensor_{mock_config_entry.entry_id}"
+    await _setup_with_deprecated_sensors(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        ((sensor_key, suggested_object_id),),
+    )
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == expected_initial_state
+
+    issue = issue_registry.async_get_issue(const.DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_key == "deprecated_version_sensor"
+    assert issue.translation_placeholders == {"entity_id": entity_id}
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
+    await fire_polling_update(hass, 31)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == expected_updated_state
+
+
+@pytest.mark.parametrize(
+    ("sensor_key", "suggested_object_id"),
+    [
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            "google_wifi_current_version",
+            id="current_version",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            "google_wifi_new_version",
+            id="new_version",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(None, id="enabled"),
+        pytest.param(er.RegistryEntryDisabler.USER, id="disabled_by_user"),
+        pytest.param(
+            er.RegistryEntryDisabler.INTEGRATION, id="disabled_by_integration"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensor_issue_used(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    sensor_key: str,
+    suggested_object_id: str,
+    disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test the issue lists automations and scripts using the deprecated sensor."""
+    entity_id = f"sensor.{suggested_object_id}"
+    issue_id = f"deprecated_{sensor_key}_sensor_{mock_config_entry.entry_id}"
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: {
+                "alias": "test_automation",
+                "triggers": {"trigger": "state", "entity_id": entity_id},
+                "actions": {"action": "notify.notify", "data": {}},
+            }
+        },
+    )
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                "test_script": {
+                    "sequence": {
+                        "condition": "state",
+                        "entity_id": entity_id,
+                        "state": "softwareVersion",
+                    }
+                }
+            }
+        },
+    )
+
+    await _setup_with_deprecated_sensors(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        ((sensor_key, suggested_object_id),),
+        disabled_by=disabled_by,
+    )
+
+    assert entity_registry.async_get(entity_id) is not None
+    issue = issue_registry.async_get_issue(const.DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_key == "deprecated_version_sensor_used"
+    assert issue.translation_placeholders == {
+        "entity_id": entity_id,
+        "items": "- `automation.test_automation`\n- `script.test_script`",
+    }
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+
+
+@pytest.mark.parametrize(
+    ("sensor_key", "suggested_object_id"),
+    [
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            "google_wifi_current_version",
+            id="current_version",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            "google_wifi_new_version",
+            id="new_version",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(er.RegistryEntryDisabler.USER, id="disabled_by_user"),
+        pytest.param(
+            er.RegistryEntryDisabler.INTEGRATION, id="disabled_by_integration"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensor_disabled_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    sensor_key: str,
+    suggested_object_id: str,
+    disabled_by: er.RegistryEntryDisabler,
+) -> None:
+    """Test an unused disabled version sensor is removed with no issue."""
+    entity_id = f"sensor.{suggested_object_id}"
+    await _setup_with_deprecated_sensors(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        ((sensor_key, suggested_object_id),),
+        disabled_by=disabled_by,
+    )
+
+    assert entity_registry.async_get(entity_id) is None
+    assert not issue_registry.issues
+
+
+@pytest.mark.parametrize(
+    ("disabled_key", "remaining_key"),
+    [
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            const.ATTR_NEW_VERSION,
+            id="disable_current_version",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            const.ATTR_CURRENT_VERSION,
+            id="disable_new_version",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensor_issue_lifecycle(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    disabled_key: str,
+    remaining_key: str,
+) -> None:
+    """Test issues survive reload and disabling one sensor removes only its issue."""
+    disabled_entity_id = f"sensor.google_wifi_{disabled_key}"
+    remaining_entity_id = f"sensor.google_wifi_{remaining_key}"
+    disabled_issue_id = f"deprecated_{disabled_key}_sensor_{mock_config_entry.entry_id}"
+    remaining_issue_id = (
+        f"deprecated_{remaining_key}_sensor_{mock_config_entry.entry_id}"
+    )
+
+    await _setup_with_deprecated_sensors(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        (
+            (const.ATTR_CURRENT_VERSION, "google_wifi_current_version"),
+            (const.ATTR_NEW_VERSION, "google_wifi_new_version"),
+        ),
+    )
+    assert issue_registry.async_get_issue(const.DOMAIN, disabled_issue_id) is not None
+    assert issue_registry.async_get_issue(const.DOMAIN, remaining_issue_id) is not None
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(const.DOMAIN, disabled_issue_id) is not None
+    assert issue_registry.async_get_issue(const.DOMAIN, remaining_issue_id) is not None
+
+    entity_registry.async_update_entity(
+        disabled_entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(disabled_entity_id) is None
+    assert issue_registry.async_get_issue(const.DOMAIN, disabled_issue_id) is None
+    assert entity_registry.async_get(remaining_entity_id) is not None
+    assert issue_registry.async_get_issue(const.DOMAIN, remaining_issue_id) is not None
+
+
+@pytest.mark.parametrize(
+    ("sensor_key", "suggested_object_id"),
+    [
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            "google_wifi_current_version",
+            id="current_version",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            "google_wifi_new_version",
+            id="new_version",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensor_issue_removed_with_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    sensor_key: str,
+    suggested_object_id: str,
+) -> None:
+    """Test the issue is removed when the version sensor is deleted from the registry."""
+    entity_id = f"sensor.{suggested_object_id}"
+    issue_id = f"deprecated_{sensor_key}_sensor_{mock_config_entry.entry_id}"
+    await _setup_with_deprecated_sensors(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        ((sensor_key, suggested_object_id),),
+    )
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is not None
+
+    entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(const.DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    ("sensor_key", "suggested_object_id"),
+    [
+        pytest.param(
+            const.ATTR_CURRENT_VERSION,
+            "google_wifi_current_version",
+            id="current_version",
+        ),
+        pytest.param(
+            const.ATTR_NEW_VERSION,
+            "google_wifi_new_version",
+            id="new_version",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_deprecated_version_sensor_issue_after_startup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    sensor_key: str,
+    suggested_object_id: str,
+) -> None:
+    """Test the issue is created once Home Assistant has started."""
+    entity_id = f"sensor.{suggested_object_id}"
+    issue_id = f"deprecated_{sensor_key}_sensor_{mock_config_entry.entry_id}"
+    hass.set_state(CoreState.starting)
+    await _setup_with_deprecated_sensors(
+        hass,
+        entity_registry,
+        mock_config_entry,
+        ((sensor_key, suggested_object_id),),
+    )
+    assert hass.states.get(entity_id) is not None
+    assert not issue_registry.issues
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(const.DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_key == "deprecated_version_sensor"
