@@ -74,6 +74,9 @@
       "food_dispensed_today": {
         "default": "mdi:counter"
       },
+      "hopper_last_dispensed": {
+        "default": "mdi:filter-plus-outline"
+      },
       "hopper_status": {
         "default": "mdi:filter",
         "state": {
