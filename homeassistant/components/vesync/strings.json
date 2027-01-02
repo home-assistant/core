@@ -90,6 +90,12 @@
       "send_cook_basket": {
         "name": "Basket {basket} send to fryer"
       },
+      "send_match": {
+        "name": "Send with basket match"
+      },
+      "send_sync": {
+        "name": "Send with basket sync"
+      },
       "stop_cooking": {
         "name": "Stop cooking"
       },
@@ -404,7 +410,7 @@
       "message": "The VeSync integration entry is not loaded"
     },
     "fryer_basket_busy": {
-      "message": "A cook can only be sent while the basket is idle or has finished. Stop the current cook or put the basket back in first."
+      "message": "A cook can only be sent to a basket that is idle or has finished. Stop the current cook or put the basket back in first."
     },
     "fryer_status_unknown": {
       "message": "The air fryer did not report the basket status. Try again later."

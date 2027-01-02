@@ -1,5 +1,6 @@
 """Support for VeSync buttons."""
 
+from abc import abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final, override
@@ -7,7 +8,13 @@ from typing import Any, Final, override
 from pyvesync.base_devices.fryer_base import VeSyncFryer
 from pyvesync.base_devices.purifier_base import VeSyncPurifier
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
-from pyvesync.const import AirFryerCookStatus, AirFryerFeatures, PurifierFeatures
+from pyvesync.const import (
+    AirFryerCookStatus,
+    AirFryerFeatures,
+    AirFryerPresetRecipe,
+    AirFryerSyncType,
+    PurifierFeatures,
+)
 from pyvesync.device_container import DeviceContainer
 from pyvesync.utils.errors import VeSyncError
 
@@ -128,6 +135,16 @@ async def async_setup_entry(
                         VeSyncFryerSendCookButtonEntity(dev, coordinator, chamber)
                         for chamber in chambers
                     )
+                    if AirFryerFeatures.CHAMBER_MODES in dev.features:
+                        entities.extend(
+                            VeSyncFryerSendBothButtonEntity(
+                                dev, coordinator, key, sync_type
+                            )
+                            for key, sync_type in (
+                                ("send_sync", AirFryerSyncType.SYNC),
+                                ("send_match", AirFryerSyncType.MATCH),
+                            )
+                        )
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -190,8 +207,83 @@ class VeSyncFryerButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
         await self.coordinator.async_request_refresh()
 
 
-class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
-    """Send the selected cook to one basket; it starts on the fryer."""
+class VeSyncFryerSendButtonEntity(ButtonEntity, VeSyncBaseEntity[VeSyncFryer]):
+    """Base class for a button that sends the selected cook; it starts on the fryer."""
+
+    _chambers: tuple[int, ...]
+
+    @abstractmethod
+    def _send(self, recipes: list[AirFryerPresetRecipe]) -> Awaitable[bool]:
+        """Return the command that sends the recipes of the baskets."""
+
+    @override
+    async def async_press(self) -> None:
+        """Send the cooking mode, temperature and time to the baskets."""
+        # No poll in between, so the status checked is the one just reported
+        async with self.coordinator.update_lock:
+            await self._async_send_cook()
+        await self.coordinator.async_request_refresh()
+
+    async def _async_send_cook(self) -> None:
+        """Send the cook if the baskets are free."""
+        recipes = [
+            self.coordinator.fryer_recipe(self.device, chamber)
+            for chamber in self._chambers
+        ]
+        # The last poll can be up to a minute old; check the baskets as they are now
+        try:
+            cook_statuses = await self._async_reported_statuses()
+        finally:
+            # The other entities of the fryer show the state that was just read,
+            # or the last one again if the update failed
+            self.coordinator.async_update_device_listeners(self.device)
+        if recipes[0].temp_unit != self.device.temp_unit.code:
+            # The fryer changed its unit, so the shown settings started over
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="fryer_unit_changed"
+            )
+        if None in cook_statuses:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="fryer_status_unknown"
+            )
+        if not FRYER_IDLE_STATUSES.issuperset(cook_statuses):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="fryer_basket_busy"
+            )
+        await self._async_send_command(self._send(recipes))
+
+    async def _async_reported_statuses(self) -> list[AirFryerCookStatus | None]:
+        """Update the fryer and return the status each basket reported, if any."""
+        states = [
+            self.device.state_chamber_2 if chamber == 2 else self.device.state_chamber_1
+            for chamber in self._chambers
+        ]
+        # pyvesync keeps the last status if the fryer doesn't report a valid one,
+        # so clear it for the update and put it back if no new one came in
+        last = [(state.cook_status, state.last_timestamp) for state in states]
+        self.coordinator.checked_fryer = self.device
+        for state in states:
+            state.cook_status = None
+        try:
+            await self.device.update()
+        except VeSyncError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_response_error"
+            ) from err
+        finally:
+            cook_statuses = [state.cook_status for state in states]
+            for state, (cook_status, last_timestamp) in zip(states, last, strict=True):
+                if state.cook_status is None:
+                    state.cook_status = cook_status
+                    state.last_timestamp = last_timestamp
+            self.coordinator.checked_fryer = None
+        return cook_statuses
+
+
+class VeSyncFryerSendCookButtonEntity(
+    VeSyncFryerSendButtonEntity, VeSyncFryerBasketEntity
+):
+    """Send the selected cook to one basket."""
 
     def __init__(
         self,
@@ -201,65 +293,39 @@ class VeSyncFryerSendCookButtonEntity(ButtonEntity, VeSyncFryerBasketEntity):
     ) -> None:
         """Initialize the button."""
         super().__init__(device, coordinator, "send_cook", "send_cook", chamber)
+        self._chambers = (chamber,)
 
     @override
-    async def async_press(self) -> None:
-        """Send the cooking mode, temperature and time to the basket."""
-        # No poll in between, so the status checked is the one just reported
-        async with self.coordinator.update_lock:
-            await self._async_send_cook()
-        await self.coordinator.async_request_refresh()
-
-    async def _async_send_cook(self) -> None:
-        """Send the cook if the basket is free."""
-        recipe = self.coordinator.fryer_recipe(self.device, self._chamber)
-        # The last poll can be up to a minute old; check the basket as it is now
-        try:
-            cook_status = await self._async_reported_status()
-        finally:
-            # The other entities of the fryer show the state that was just read,
-            # or the last one again if the update failed
-            self.coordinator.async_update_device_listeners(self.device)
-        if recipe.temp_unit != self.device.temp_unit.code:
-            # The fryer changed its unit, so the shown settings started over
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="fryer_unit_changed"
-            )
-        if cook_status is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="fryer_status_unknown"
-            )
-        if cook_status not in FRYER_IDLE_STATUSES:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="fryer_basket_busy"
-            )
+    def _send(self, recipes: list[AirFryerPresetRecipe]) -> Awaitable[bool]:
         # ready_start: the fryer shows the cook and waits for its start button
-        await self._async_send_command(
-            self.device.set_mode_from_recipe(
-                recipe, chamber=self._chamber, ready_start=True
-            )
+        return self.device.set_mode_from_recipe(
+            recipes[0], chamber=self._chamber, ready_start=True
         )
 
-    async def _async_reported_status(self) -> AirFryerCookStatus | None:
-        """Update the fryer and return the basket status it reported, if any."""
-        state = self.device.get_chamber_state(self._chamber)
-        if state is None:
-            return None
-        # pyvesync keeps the last status if the fryer doesn't report a valid one,
-        # so clear it for the update and put it back if no new one came in
-        last_status, last_timestamp = state.cook_status, state.last_timestamp
-        self.coordinator.checked_fryer = self.device
-        state.cook_status = None
-        try:
-            await self.device.update()
-        except VeSyncError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="api_response_error"
-            ) from err
-        finally:
-            cook_status = state.cook_status
-            if cook_status is None:
-                state.cook_status = last_status
-                state.last_timestamp = last_timestamp
-            self.coordinator.checked_fryer = None
-        return cook_status
+
+class VeSyncFryerSendBothButtonEntity(VeSyncFryerSendButtonEntity):
+    """Send a cook to both baskets: in sync, or basket 1's settings for both."""
+
+    _chambers = (1, 2)
+
+    def __init__(
+        self,
+        device: VeSyncFryer,
+        coordinator: VeSyncDataCoordinator,
+        key: str,
+        sync_type: AirFryerSyncType,
+    ) -> None:
+        """Initialize the button."""
+        super().__init__(device, coordinator)
+        self._sync_type = sync_type
+        self._attr_unique_id = f"{super().unique_id}-{key}"
+        self._attr_translation_key = key
+
+    @override
+    def _send(self, recipes: list[AirFryerPresetRecipe]) -> Awaitable[bool]:
+        # Sync takes a recipe per basket; Match takes one and uses it for both
+        if self._sync_type == AirFryerSyncType.MATCH:
+            recipes = recipes[:1]
+        return self.device.set_chamber_modes(
+            *recipes, sync_type=self._sync_type, ready_start=True
+        )
