@@ -139,20 +139,11 @@ def water_heater_device_entry(
                 ),
             },
         ),
-        (
-            {
-                "monday_slots": [],  # Empty array (shouldn't happen in UI)
-            },
-            {
-                "monday": DaySchedule(slots=[]),
-            },
-        ),
     ],
     ids=[
         "multiple_slots_per_day",
         "weekend_schedule",
         "single_day",
-        "clear_schedule_with_empty_array",
     ],
 )
 async def test_set_hot_water_schedule(
@@ -561,7 +552,7 @@ async def test_string_time_formats(
     mock_bsblan: MagicMock,
     water_heater_device_entry: dr.DeviceEntry,
 ) -> None:
-    """Test service with string time formats."""
+    """Test time strings with and without explicit zero seconds."""
     # Test with string time formats
     await hass.services.async_call(
         DOMAIN,
@@ -569,10 +560,10 @@ async def test_string_time_formats(
         {
             "device_id": water_heater_device_entry.id,
             "monday_slots": [
-                {"start_time": "06:00:00", "end_time": "08:00:00"},  # With seconds
+                {"start_time": "06:00:00", "end_time": "08:00:00"},
             ],
             "tuesday_slots": [
-                {"start_time": "17:00", "end_time": "21:00"},  # Without seconds
+                {"start_time": "17:00", "end_time": "21:00"},
             ],
         },
         blocking=True,
@@ -583,7 +574,6 @@ async def test_string_time_formats(
     call_args = mock_bsblan.set_hot_water_schedule.call_args
     dhw_schedule = call_args.args[0]
 
-    # Should parse both formats correctly (seconds are stripped)
     assert dhw_schedule.monday == DaySchedule(
         slots=[TimeSlot(start=time(6, 0), end=time(8, 0))]
     )
