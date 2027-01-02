@@ -35,6 +35,7 @@ class BTHomePassiveBluetoothProcessorCoordinator(
         update_method: Callable[[BluetoothServiceInfoBleak], SensorUpdate],
         device_data: BTHomeBluetoothDeviceData,
         discovered_event_classes: set[str],
+        has_binary_sensors: bool,
         entry: BTHomeConfigEntry,
         last_processed: dict[str, tuple[dict[str, bytes], float]],
         connectable: bool = False,
@@ -42,6 +43,7 @@ class BTHomePassiveBluetoothProcessorCoordinator(
         """Initialize the BTHome Bluetooth Passive Update Processor Coordinator."""
         super().__init__(hass, logger, address, mode, update_method, connectable)
         self.discovered_event_classes = discovered_event_classes
+        self.has_binary_sensors = has_binary_sensors
         # Service data and time last processed per address, kept across reloads
         self.last_processed = last_processed
         self.device_data = device_data
@@ -57,6 +59,12 @@ class BTHomePassiveBluetoothProcessorCoordinator(
         """Return True if the device is a sleepy device."""
         return self.entry.data.get(CONF_SLEEPY_DEVICE, self.device_data.sleepy_device)  # type: ignore[no-any-return]
 
+    @property
+    def event_driven(self) -> bool:
+        """Return True if a new packet matters whichever scanner heard it."""
+        # A door sensor that also sends periodic packets isn't flagged as sleepy
+        return self.sleepy_device or self.has_binary_sensors
+
     @callback
     @override
     def async_start(self) -> CALLBACK_TYPE:
@@ -69,7 +77,7 @@ class BTHomePassiveBluetoothProcessorCoordinator(
 
     @callback
     def async_set_event_driven(self, event_driven: bool) -> None:
-        """Take new packets of a sleepy device from any Bluetooth scanner."""
+        """Take new packets of the device from any Bluetooth scanner."""
         if event_driven and self._cancel_event_driven is None:
             self._cancel_event_driven = async_register_event_driven(
                 self.hass, self.address
