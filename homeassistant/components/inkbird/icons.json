@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "number": {
+      "co2_calibration": {
+        "default": "mdi:molecule-co2"
+      }
+    },
+    "select": {
+      "sampling_interval": {
+        "default": "mdi:timer-refresh-outline"
+      }
+    }
+  }
+}
