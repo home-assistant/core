@@ -624,6 +624,8 @@ class IcloudAccount:
             self._schedule_next_fetch()
             return
 
+        self.requires_verification_code = False
+
         if locate:
             # Since pyicloud 2.3.0 device reads are cache-only and the library
             # requests an active locate from Apple only at service creation, so
@@ -802,6 +804,7 @@ class IcloudAccount:
 
     def _require_reauth(self):
         """Require the user to log in again."""
+        dispatcher_send(self.hass, self.signal_device_update)
         self.hass.add_job(self._config_entry.async_start_reauth, self.hass)
 
     def _determine_interval(self) -> int:
@@ -1105,6 +1108,11 @@ class IcloudAccount:
         if not result:
             raise ValueError(f"No device with name {name}")
         return result
+
+    @property
+    def available(self) -> bool:
+        """Return False while the user has to log in to iCloud again."""
+        return self.api is not None and not self.requires_verification_code
 
     @property
     def username(self) -> str:

@@ -30,6 +30,12 @@ class IcloudDeviceEntity(Entity):
             name=device.name,
         )
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return False while the user has to log in to iCloud again."""
+        return super().available and self._account.available
+
     @callback
     def _async_device_updated(self) -> None:
         """Write state when the device is updated."""

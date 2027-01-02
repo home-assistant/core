@@ -75,6 +75,12 @@ class IcloudTrackerEntity(TrackerEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return False while the user has to log in to iCloud again."""
+        return super().available and self._account.available
+
+    @property
+    @override
     def location_accuracy(self) -> float:
         """Return the location accuracy of the device."""
         if self._location is None:

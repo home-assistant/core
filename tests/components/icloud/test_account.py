@@ -40,6 +40,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_USERNAME,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
 )
@@ -1061,7 +1062,7 @@ async def test_polling_resumes_after_2fa_challenge(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.iphone_battery").state == "80"
+    assert hass.states.get("sensor.iphone_battery").state == STATE_UNAVAILABLE
 
     # The user enters the code; polling has to pick up again on its own.
     service.requires_2fa = False
@@ -2714,6 +2715,7 @@ async def test_a_challenge_under_an_active_flow_keeps_the_session(
     assert account.api is service
     assert account.requires_verification_code
     assert account.fetch_interval == account.max_interval
+    assert not account.available
 
 
 @pytest.mark.parametrize(
