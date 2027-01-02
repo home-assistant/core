@@ -3100,7 +3100,7 @@ rokuecp==0.19.5
 romy==0.0.10
 
 # homeassistant.components.roomba
-roombapy-cloud==0.2.0b1
+roombapy-cloud==0.3.0
 
 # homeassistant.components.roomba
 roombapy==2.0.3

@@ -20,9 +20,10 @@ from homeassistant.config_entries import (
     SOURCE_ZEROCONF,
     ConfigFlowResult,
 )
-from homeassistant.const import CONF_EMAIL, CONF_HOST, CONF_PASSWORD
+from homeassistant.const import CONF_COUNTRY, CONF_EMAIL, CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -141,27 +142,22 @@ def _mocked_failed_discovery(*_):
     return roomba_discovery
 
 
-def _mocked_cloud_client(
-    robots: list[SimpleNamespace],
-) -> MagicMock:
-    cloud_client = MagicMock()
-    cloud_client.__aenter__ = AsyncMock(return_value=cloud_client)
-    cloud_client.__aexit__ = AsyncMock(return_value=None)
-    cloud_client.robots = AsyncMock(return_value=robots)
-    return cloud_client
-
-
 async def _choose_link_method(
-    hass: HomeAssistant, result: ConfigFlowResult, method: str
+    hass: HomeAssistant,
+    result: ConfigFlowResult,
+    method: str,
+    *,
+    step_id: str = "link_method",
 ) -> ConfigFlowResult:
     """Choose one of the password retrieval methods."""
     assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "link_method"
+    assert result["step_id"] == step_id
     assert result["menu_options"] == ["link", "link_cloud", "link_manual"]
-    assert result["description_placeholders"] == {"name": "robot_name"}
+    assert result["description_placeholders"] is not None
+    assert result["description_placeholders"]["name"] == "robot_name"
     refreshed = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert refreshed["type"] is FlowResultType.MENU
-    assert refreshed["step_id"] == "link_method"
+    assert refreshed["step_id"] == step_id
     return await hass.config_entries.flow.async_configure(
         refreshed["flow_id"], {"next_step_id": method}
     )
@@ -609,7 +605,13 @@ async def test_form_user_discovery_no_devices_found_and_password_fetch_fails(
         )
         await hass.async_block_till_done()
 
-    result4 = await _choose_link_method(hass, result4, "link_manual")
+    assert result4["description_placeholders"] == {
+        "name": "robot_name",
+        "auth_help_url": config_flow.AUTH_HELP_URL_VALUE,
+    }
+    result4 = await _choose_link_method(
+        hass, result4, "link_manual", step_id="link_failed"
+    )
     assert result4["step_id"] == "link_manual"
 
     with (
@@ -687,7 +689,9 @@ async def test_form_user_no_devices_password_fetch_fails_cannot_connect(
         )
         await hass.async_block_till_done()
 
-    result4 = await _choose_link_method(hass, result4, "link_manual")
+    result4 = await _choose_link_method(
+        hass, result4, "link_manual", step_id="link_failed"
+    )
     assert result4["step_id"] == "link_manual"
 
     with (
@@ -1190,7 +1194,9 @@ async def test_form_user_missing_name_falls_back_to_default_name(
         )
         await hass.async_block_till_done()
 
-    result4 = await _choose_link_method(hass, result4, "link_manual")
+    result4 = await _choose_link_method(
+        hass, result4, "link_manual", step_id="link_failed"
+    )
     assert result4["step_id"] == "link_manual"
 
     with (
@@ -1220,40 +1226,43 @@ async def test_form_user_missing_name_falls_back_to_default_name(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_form_user_cloud_password(hass: HomeAssistant) -> None:
-    """Test retrieving the local password from the iRobot cloud account."""
-    mocked_roomba = _create_mocked_roomba(
-        connected=True,
-        master_state={"state": {"reported": {"name": "myroomba"}}},
-    )
-    cloud_client = _mocked_cloud_client(
-        [SimpleNamespace(robot_id="BLID", local_password="cloud-password")]
-    )
+@pytest.mark.parametrize(
+    ("home_country", "country_input", "expected_country"),
+    [
+        pytest.param(None, {}, "US", id="default"),
+        pytest.param("GB", {}, "GB", id="home_country"),
+        pytest.param("US", {CONF_COUNTRY: "GB"}, "GB", id="override"),
+    ],
+)
+@pytest.mark.usefixtures("mock_roomba")
+async def test_form_user_cloud_password(
+    hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
+    mock_setup_entry: AsyncMock,
+    home_country: str | None,
+    country_input: dict[str, str],
+    expected_country: str,
+) -> None:
+    """Test the default and override country during cloud-assisted setup."""
+    hass.config.country = home_country
+    mock_cloud_client.return_value.robots.return_value = [
+        SimpleNamespace(robot_id="BLID", local_password="cloud-password")
+    ]
     result = await _start_cloud_setup(hass)
     assert result["description_placeholders"] == {"name": "robot_name"}
 
-    with (
-        patch(
-            "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-            return_value=cloud_client,
-        ) as mock_cloud_client,
-        patch(
-            "homeassistant.components.roomba.RoombaClient",
-            return_value=mocked_roomba,
-        ),
-        patch(
-            "homeassistant.components.roomba.async_setup_entry",
-            return_value=None,
-        ) as mock_setup_entry,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EMAIL: "user@example.com",
+            CONF_PASSWORD: "account-password",
+            **country_input,
+        },
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "myroomba"
+    assert result["title"] == "Test Roomba"
     assert result["result"].unique_id == "BLID"
     assert result["data"] == {
         CONF_BLID: "BLID",
@@ -1264,7 +1273,8 @@ async def test_form_user_cloud_password(hass: HomeAssistant) -> None:
     mock_cloud_client.assert_called_once_with(
         "user@example.com",
         "account-password",
-        country_code="US",
+        country_code=expected_country,
+        http=get_async_client(hass),
     )
 
 
@@ -1283,29 +1293,27 @@ async def test_form_user_cloud_password(hass: HomeAssistant) -> None:
         ),
     ],
 )
+@pytest.mark.usefixtures("mock_setup_entry", "mock_roomba")
 async def test_form_user_cloud_password_errors(
     hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
     error: Exception,
     expected_error: str,
 ) -> None:
-    """Test cloud password retrieval errors and recovery."""
-    mocked_roomba = _create_mocked_roomba(
-        connected=True,
-        master_state={"state": {"reported": {"name": "myroomba"}}},
-    )
-    cloud_client = _mocked_cloud_client([])
+    """Test cloud setup errors and recovery, preserving the chosen country."""
+    cloud_client = mock_cloud_client.return_value
     cloud_client.robots.side_effect = error
     result = await _start_cloud_setup(hass)
 
-    with patch(
-        "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-        return_value=cloud_client,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EMAIL: "user@example.com",
+            CONF_PASSWORD: "account-password",
+            CONF_COUNTRY: "GB",
+        },
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "link_cloud"
@@ -1315,52 +1323,39 @@ async def test_form_user_cloud_password_errors(
     cloud_client.robots.return_value = [
         SimpleNamespace(robot_id="BLID", local_password="cloud-password")
     ]
-    with (
-        patch(
-            "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-            return_value=cloud_client,
-        ),
-        patch(
-            "homeassistant.components.roomba.RoombaClient",
-            return_value=mocked_roomba,
-        ),
-        patch(
-            "homeassistant.components.roomba.async_setup_entry",
-            return_value=None,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_PASSWORD] == "cloud-password"
+    mock_cloud_client.assert_called_with(
+        "user@example.com",
+        "account-password",
+        country_code="GB",
+        http=get_async_client(hass),
+    )
 
 
+@pytest.mark.usefixtures("mock_setup_entry", "mock_roomba")
 async def test_form_user_cloud_password_device_not_found(
     hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
 ) -> None:
     """Test cloud account without the discovered robot."""
-    mocked_roomba = _create_mocked_roomba(
-        connected=True,
-        master_state={"state": {"reported": {"name": "myroomba"}}},
-    )
-    cloud_client = _mocked_cloud_client(
-        [SimpleNamespace(robot_id="OTHER", local_password="cloud-password")]
-    )
+    cloud_client = mock_cloud_client.return_value
+    cloud_client.robots.return_value = [
+        SimpleNamespace(robot_id="OTHER", local_password="cloud-password")
+    ]
     result = await _start_cloud_setup(hass)
 
-    with patch(
-        "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-        return_value=cloud_client,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "link_cloud"
@@ -1369,88 +1364,45 @@ async def test_form_user_cloud_password_device_not_found(
     cloud_client.robots.return_value = [
         SimpleNamespace(robot_id="BLID", local_password="cloud-password")
     ]
-    with (
-        patch(
-            "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-            return_value=cloud_client,
-        ),
-        patch(
-            "homeassistant.components.roomba.RoombaClient",
-            return_value=mocked_roomba,
-        ),
-        patch(
-            "homeassistant.components.roomba.async_setup_entry",
-            return_value=None,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_PASSWORD] == "cloud-password"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_form_user_cloud_password_local_connect_fails(
     hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
+    mock_roomba: AsyncMock,
 ) -> None:
-    """Test cloud password followed by a local connection failure."""
-    mocked_roomba = _create_mocked_roomba(
-        connect=RoombaConnectionError,
-        connected=True,
-        master_state={"state": {"reported": {"name": "myroomba"}}},
-    )
-    cloud_client = _mocked_cloud_client(
-        [SimpleNamespace(robot_id="BLID", local_password="cloud-password")]
-    )
+    """Test cloud setup followed by a local connection failure."""
+    mock_roomba.connect.side_effect = RoombaConnectionError
+    mock_cloud_client.return_value.robots.return_value = [
+        SimpleNamespace(robot_id="BLID", local_password="cloud-password")
+    ]
     result = await _start_cloud_setup(hass)
 
-    with (
-        patch(
-            "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-            return_value=cloud_client,
-        ),
-        patch(
-            "homeassistant.components.roomba.RoombaClient",
-            return_value=mocked_roomba,
-        ),
-        patch(
-            "homeassistant.components.roomba.async_setup_entry",
-            return_value=None,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "link_cloud"
     assert result["errors"] == {"base": "cannot_connect"}
 
-    mocked_roomba.connect.side_effect = None
-    with (
-        patch(
-            "homeassistant.components.roomba.config_flow.RoombaCloudClient",
-            return_value=cloud_client,
-        ),
-        patch(
-            "homeassistant.components.roomba.RoombaClient",
-            return_value=mocked_roomba,
-        ),
-        patch(
-            "homeassistant.components.roomba.async_setup_entry",
-            return_value=None,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
-        )
-        await hass.async_block_till_done()
+    mock_roomba.connect.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_PASSWORD] == "cloud-password"
