@@ -1,5 +1,6 @@
 """Config flow for the sma integration."""
 
+import asyncio
 from collections.abc import Mapping
 import dataclasses
 import logging
@@ -10,12 +11,13 @@ import probatio
 from pysma import (
     SmaAuthenticationException,
     SmaConnectionException,
+    SmaException,
     SmaReadException,
     SMAWebConnect,
 )
 from yarl import URL
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_HOST,
     CONF_MAC,
@@ -35,9 +37,12 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
+from . import SMAConfigEntry
 from .const import CONF_GROUP, DOMAIN, GROUPS
 
 _LOGGER = logging.getLogger(__name__)
+
+HOST_RECHECK_DELAY = 120
 
 # Example hostnames: sma3015638141, sma3015598606-2856
 HOSTNAME_SERIAL = re.compile(r"^sma-?(\d+)(?:-|$)", re.IGNORECASE)
@@ -281,12 +286,39 @@ class SmaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if not (match := HOSTNAME_SERIAL.match(discovery_info.hostname)):
             return self.async_abort(reason="not_supported")
-        await self.async_set_unique_id(match.group(1))
-        self._abort_if_unique_id_configured(
-            updates={CONF_HOST: self._data[CONF_HOST], CONF_MAC: self._data[CONF_MAC]}
-        )
+        entry = await self.async_set_unique_id(match.group(1))
+        updates = {CONF_MAC: self._data[CONF_MAC]}
+        if (
+            entry is not None
+            and entry.source != SOURCE_IGNORE
+            and await self._async_moved_to(entry, discovery_info.ip)
+        ):
+            updates[CONF_HOST] = discovery_info.ip
+        self._abort_if_unique_id_configured(updates=updates)
 
         return await self.async_step_discovery_confirm()
+
+    async def _async_moved_to(self, entry: SMAConfigEntry, host: str) -> bool:
+        """Return if the device no longer answers on its host but does on host."""
+        if entry.data[CONF_HOST] == host or await self._async_answers_on(
+            entry, entry.data[CONF_HOST]
+        ):
+            return False
+        # A rebooting inverter is silent on its host and takes a temporary DHCP lease
+        await asyncio.sleep(HOST_RECHECK_DELAY)
+        return not await self._async_answers_on(
+            entry, entry.data[CONF_HOST]
+        ) and await self._async_answers_on(entry, host)
+
+    async def _async_answers_on(self, entry: SMAConfigEntry, host: str) -> bool:
+        """Return if the device of the entry answers on host."""
+        try:
+            device_info = await validate_input(
+                self.hass, user_input=dict(entry.data), data={CONF_HOST: host}
+            )
+        except SmaException:
+            return False
+        return str(device_info["serial"]) == entry.unique_id
 
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
