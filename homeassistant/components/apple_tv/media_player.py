@@ -30,6 +30,7 @@ from yarl import URL
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
     BrowseMedia,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
@@ -40,13 +41,15 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import AppleTvConfigEntry, AppleTVManager
 from .browse_media import build_app_list
-from .const import DOMAIN
+from .const import DATA_MANAGERS, DOMAIN, SIGNAL_GROUP_CHANGED
 from .entity import AppleTVEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,7 +61,7 @@ SUPPORT_BASE = MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_
 
 # This is the "optimistic" view of supported features and will be returned until the
 # actual set of supported feature have been determined (will always be all or a subset
-# of these).
+# of these). Grouping is added only when the device reports it.
 SUPPORT_APPLE_TV = (
     SUPPORT_BASE
     | MediaPlayerEntityFeature.BROWSE_MEDIA
@@ -97,6 +100,8 @@ SUPPORT_FEATURE_MAPPING = {
     | MediaPlayerEntityFeature.SELECT_SOURCE,
     FeatureName.LaunchApp: MediaPlayerEntityFeature.BROWSE_MEDIA
     | MediaPlayerEntityFeature.SELECT_SOURCE,
+    FeatureName.AddOutputDevices: MediaPlayerEntityFeature.GROUPING,
+    FeatureName.RemoveOutputDevices: MediaPlayerEntityFeature.GROUPING,
 }
 
 
@@ -137,6 +142,15 @@ def _catch_command_errors[_T: AppleTvMediaPlayer, **_P](
     return wrapper
 
 
+def _grouping_unavailable(entity_id: str) -> ServiceValidationError:
+    """Return the error for a player that can't be grouped now."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="grouping_unavailable",
+        translation_placeholders={"entity_id": entity_id},
+    )
+
+
 class AppleTvMediaPlayer(
     AppleTVEntity, MediaPlayerEntity, PowerListener, AudioListener, PushListener
 ):
@@ -151,6 +165,32 @@ class AppleTvMediaPlayer(
         self._playing: Playing | None = None
         self._playing_last_updated: datetime | None = None
         self._app_list: dict[str, str] = {}
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Handle when an entity is about to be added to Home Assistant."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_GROUP_CHANGED}_{self.unique_id}",
+                self._async_update_group_members,
+            )
+        )
+        self.manager.async_update_group()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Let the other players drop this player from their group members."""
+        await super().async_will_remove_from_hass()
+        self.manager.async_update_group()
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Let the other players rebuild their group members."""
+        super().async_entity_id_changed(old_entity_id)
+        self.manager.async_update_group()
 
     @callback
     @override
@@ -208,7 +248,9 @@ class AppleTvMediaPlayer(
     @override
     def async_device_disconnected(self) -> None:
         """Handle when connection was lost to device."""
-        self._attr_supported_features = SUPPORT_APPLE_TV
+        self._attr_supported_features = SUPPORT_APPLE_TV | (
+            self._attr_supported_features & MediaPlayerEntityFeature.GROUPING
+        )
 
     @property
     @override
@@ -294,6 +336,7 @@ class AppleTvMediaPlayer(
 
         This is a callback function from pyatv.interface.AudioListener.
         """
+        self.manager.async_update_group()
 
     @property
     @override
@@ -344,6 +387,28 @@ class AppleTvMediaPlayer(
         if self._playing:
             return self._playing.content_identifier
         return None
+
+    @callback
+    def _async_update_group_members(self) -> None:
+        """Update the group members from the group of the manager."""
+        if self.atv is not self.manager.atv:
+            # Closed by the manager, this entity is told about it later
+            return
+        entity_registry = er.async_get(self.hass)
+        entity_ids = [
+            entity_id
+            for manager in self.manager.group
+            if (unique_id := manager.config_entry.unique_id)
+            and (
+                entity_id := entity_registry.async_get_entity_id(
+                    MEDIA_PLAYER_DOMAIN, DOMAIN, unique_id
+                )
+            )
+            and (entry := entity_registry.async_get(entity_id))
+            and not entry.disabled
+        ]
+        self._attr_group_members = entity_ids or None
+        self.async_write_ha_state()
 
     @property
     @override
@@ -698,3 +763,61 @@ class AppleTvMediaPlayer(
         if self.atv:
             if app_id := self._app_list.get(source):
                 await self.atv.apps.launch_app(app_id)
+
+    def _member_output_device_id(self, entity_id: str) -> str:
+        """Return the output device ID of a player that should join the group."""
+        entity_entry = er.async_get(self.hass).async_get(entity_id)
+        if (
+            entity_entry is None
+            or entity_entry.platform != DOMAIN
+            or entity_entry.domain != MEDIA_PLAYER_DOMAIN
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_grouping_entity",
+                translation_placeholders={"entity_id": entity_id},
+            )
+        manager = self.hass.data[DATA_MANAGERS].get(entity_entry.unique_id)
+        if (
+            entity_entry.disabled
+            or manager is None
+            or (output_device_id := manager.output_device_id) is None
+        ):
+            raise _grouping_unavailable(entity_id)
+        return output_device_id
+
+    @override
+    @_catch_command_errors
+    async def async_join_players(self, group_members: list[str]) -> None:
+        """Add other players to the group of this player."""
+        if (atv := self.manager.grouping_atv) is None:
+            raise _grouping_unavailable(self.entity_id)
+        member_ids = [
+            self._member_output_device_id(entity_id)
+            for entity_id in group_members
+            if entity_id != self.entity_id
+        ]
+        grouped = {device.identifier for device in atv.audio.output_devices}
+        # pyatv waits for a device update, which an unchanged group never sends
+        if new_ids := [
+            device_id for device_id in member_ids if device_id not in grouped
+        ]:
+            await atv.audio.add_output_devices(*new_ids)  # type: ignore[arg-type]
+
+    @override
+    @_catch_command_errors
+    async def async_unjoin_player(self) -> None:
+        """Remove this player from its group, or end the group it leads."""
+        if (atv := self.manager.grouping_atv) is None:
+            raise _grouping_unavailable(self.entity_id)
+        output_device_id = self.manager.output_device_id
+        if others := [
+            device.identifier
+            for device in atv.audio.output_devices
+            if device.identifier != output_device_id
+        ]:
+            await atv.audio.remove_output_devices(*others)  # type: ignore[arg-type]
+        elif (leader := self.manager.async_find_leader()) and (
+            leader_atv := leader.grouping_atv
+        ):
+            await leader_atv.audio.remove_output_devices(output_device_id)  # type: ignore[arg-type]

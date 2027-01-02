@@ -7,7 +7,7 @@ from typing import Any, cast, override
 
 from pyatv import connect, exceptions, scan
 from pyatv.conf import AppleTV
-from pyatv.const import DeviceModel, Protocol
+from pyatv.const import DeviceModel, FeatureName, FeatureState, Protocol
 from pyatv.convert import model_str
 from pyatv.interface import AppleTV as AppleTVInterface, DeviceListener
 
@@ -30,9 +30,11 @@ from .const import (
     CONF_CREDENTIALS,
     CONF_IDENTIFIERS,
     CONF_START_OFF,
+    DATA_MANAGERS,
     DOMAIN,
     SIGNAL_CONNECTED,
     SIGNAL_DISCONNECTED,
+    SIGNAL_GROUP_CHANGED,
 )
 from .services import async_setup_services
 
@@ -74,6 +76,7 @@ type AppleTvConfigEntry = ConfigEntry[AppleTVManager]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Apple TV component."""
+    hass.data[DATA_MANAGERS] = {}
     async_setup_services(hass)
     return True
 
@@ -100,6 +103,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: AppleTvConfigEntry) -> N
             raise ConfigEntryNotReady(f"{address}: {ex}") from ex
 
     entry.runtime_data = manager
+
+    assert entry.unique_id is not None
+    unique_id = entry.unique_id
+    managers = hass.data[DATA_MANAGERS]
+    managers[unique_id] = manager
+
+    @callback
+    def remove_manager() -> None:
+        """Remove the manager from the shared data."""
+        del managers[unique_id]
+
+    entry.async_on_unload(remove_manager)
 
     async def on_hass_stop(event: Event) -> None:
         """Stop push updates when hass stops."""
@@ -137,6 +152,7 @@ class AppleTVManager(DeviceListener):
         self.config_entry = config_entry
         self.hass = hass
         self.is_on = not config_entry.options.get(CONF_START_OFF, False)
+        self.group: list[AppleTVManager] = []
 
     async def init(self) -> None:
         """Initialize power management."""
@@ -168,6 +184,7 @@ class AppleTVManager(DeviceListener):
         self._start_connect_loop()
         # Entities must see reconnection before handling the lost transport.
         self._dispatch_send(SIGNAL_DISCONNECTED)
+        self.async_update_group()
 
     async def connect(self) -> None:
         """Connect to device."""
@@ -182,6 +199,7 @@ class AppleTVManager(DeviceListener):
             if self.atv:
                 self.atv.close()
                 self.atv = None
+                self.async_update_group()
             if self._task:
                 self._task.cancel()
                 self._task = None
@@ -334,6 +352,7 @@ class AppleTVManager(DeviceListener):
         self.atv.listener = self
 
         self._dispatch_send(SIGNAL_CONNECTED, self.atv)
+        self.async_update_group()
         self._address_updated(str(conf.address))
 
         self._async_setup_device_registry()
@@ -381,6 +400,82 @@ class AppleTVManager(DeviceListener):
     def is_connecting(self) -> bool:
         """Return true if connection is in progress."""
         return self._task is not None
+
+    @property
+    def grouping_atv(self) -> AppleTVInterface | None:
+        """Return the connection, if this device can be grouped."""
+        if (
+            (atv := self.atv)
+            and atv.features.in_state(FeatureState.Available, FeatureName.OutputDevices)
+            and atv.device_info.output_device_id
+        ):
+            return atv
+        return None
+
+    @property
+    def output_device_id(self) -> str | None:
+        """Return the output device ID, if this device can be grouped."""
+        atv = self.grouping_atv
+        return atv.device_info.output_device_id if atv else None
+
+    @callback
+    def async_find_leader(self) -> AppleTVManager | None:
+        """Return the other device that has this device in its group."""
+        for manager in self.hass.data[DATA_MANAGERS].values():
+            if (
+                manager is not self
+                and (atv := manager.grouping_atv)
+                and any(
+                    device.identifier == self.output_device_id
+                    for device in atv.audio.output_devices
+                )
+            ):
+                return manager
+        return None
+
+    @callback
+    def _async_find_group(self) -> list[AppleTVManager]:
+        """Return the devices in the group of this device, leader first."""
+        if (atv := self.grouping_atv) is None:
+            return []
+        leader = self
+        # A member lists no output devices or only itself, its leader has the group
+        if all(
+            device.identifier == self.output_device_id
+            for device in atv.audio.output_devices
+        ) and (other := self.async_find_leader()):
+            leader = other
+        leader_atv = leader.grouping_atv
+        assert leader_atv is not None
+        managers = {
+            manager.output_device_id: manager
+            for manager in self.hass.data[DATA_MANAGERS].values()
+        }
+        return [
+            leader,
+            *(
+                manager
+                for device in leader_atv.audio.output_devices
+                if (manager := managers.get(device.identifier))
+                and manager is not leader
+            ),
+        ]
+
+    @callback
+    def async_refresh_group(self) -> None:
+        """Find the group of this device again and tell its media player."""
+        self.group = self._async_find_group()
+        self._dispatch_send(SIGNAL_GROUP_CHANGED)
+
+    @callback
+    def async_update_group(self) -> None:
+        """Refresh the group of this device and of its old and new members."""
+        old_group = self.group
+        self.async_refresh_group()
+        # pyatv reports a changed group only on the leader
+        for manager in dict.fromkeys((*old_group, *self.group)):
+            if manager is not self:
+                manager.async_refresh_group()
 
     def _address_updated(self, address: str) -> None:
         """Update cached address in config entry."""
