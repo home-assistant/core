@@ -85,6 +85,7 @@ from .const import (
     DEFAULT_VIDEO_PROFILE_NAMES,
     SERV_MOTION_SENSOR,
     VIDEO_CODEC_COPY,
+    VIDEO_CODEC_H264_VAAPI,
     VIDEO_CODEC_LIBX264,
 )
 from .doorbell import HomeDoorbellAccessory
@@ -186,6 +187,43 @@ def _extract_video_filters(input_args: list[str]) -> tuple[list[str], list[str]]
     return source_args, filters
 
 
+def _video_profile(config: dict[str, Any], index: int) -> str:
+    """Return the encoder name for the selected H.264 profile."""
+    profile: str = config[CONF_VIDEO_PROFILE_NAMES][index]
+    if config[CONF_VIDEO_CODEC] == VIDEO_CODEC_H264_VAAPI and profile == "baseline":
+        return "constrained_baseline"
+    return profile
+
+
+def _video_filters(
+    video_codec: str,
+    input_args: list[str],
+    filters: list[str],
+    scale: str,
+    padding: str | None = None,
+) -> str:
+    """Build the output filter chain and its required input device options."""
+    if video_codec == VIDEO_CODEC_H264_VAAPI and not filters and padding is None:
+        # Keep decoded frames on the GPU through scaling and encoding.
+        input_args[:0] = ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]
+        filters.append(f"scale_vaapi={scale}:format=nv12")
+    else:
+        filters.append(f"scale={scale}")
+        if padding:
+            filters.append(padding)
+        if video_codec == VIDEO_CODEC_H264_VAAPI:
+            # Run source filters and recording padding before uploading the frames.
+            input_args[:0] = [
+                "-init_hw_device",
+                "vaapi=homekit",
+                "-filter_hw_device",
+                "homekit",
+            ]
+            filters.extend(("format=nv12", "hwupload"))
+    pixel_format = "vaapi" if video_codec == VIDEO_CODEC_H264_VAAPI else "yuv420p"
+    return f"-pix_fmt {pixel_format} -vf {shlex.quote(','.join(filters))}"
+
+
 def _stream_video_args(
     config: dict[str, Any],
     stream_config: dict[str, Any],
@@ -196,9 +234,9 @@ def _stream_video_args(
     video_codec = config[CONF_VIDEO_CODEC]
     if video_codec == VIDEO_CODEC_COPY:
         return shlex.join(input_args), ""
-    profile = config[CONF_VIDEO_PROFILE_NAMES][
-        int.from_bytes(stream_config["v_profile_id"], byteorder="big")
-    ]
+    profile = _video_profile(
+        config, int.from_bytes(stream_config["v_profile_id"], byteorder="big")
+    )
     encoder_args = ""
     if video_codec == VIDEO_CODEC_LIBX264:
         level = H264_LEVELS[int.from_bytes(stream_config["v_level"], byteorder="big")]
@@ -208,15 +246,17 @@ def _stream_video_args(
     width = stream_config["width"]
     height = stream_config["height"]
     # Downscale to the negotiated dimensions without upscaling smaller streams.
-    filters.append(
-        f"scale=min({width}\\,iw):min({height}\\,ih):"
-        "force_original_aspect_ratio=decrease:force_divisible_by=2"
+    filter_args = _video_filters(
+        video_codec,
+        input_args,
+        filters,
+        f"min({width}\\,iw):min({height}\\,ih):"
+        "force_original_aspect_ratio=decrease:force_divisible_by=2",
     )
     fps = stream_config["fps"]
     max_bitrate = stream_config["v_max_bitrate"]
     video_options = (
-        f"-profile:v {profile} {encoder_args}-pix_fmt yuv420p "
-        f"-vf {shlex.quote(','.join(filters))} "
+        f"-profile:v {profile} {encoder_args}{filter_args} "
         f"-r {fps} -b:v {max_bitrate}k -bufsize {max_bitrate * 2}k "
         f"-maxrate {max_bitrate}k -bf 0 -g {fps * STREAM_KEYFRAME_SECONDS} "
     )
@@ -249,16 +289,18 @@ def recording_ffmpeg_args(
             )
         input_args, filters = _extract_video_filters(input_args)
         # The hub expects exactly the selected size, other aspect ratios are padded.
-        filters.append(
-            f"scale={attributes.width}:{attributes.height}:"
-            "force_original_aspect_ratio=decrease:force_divisible_by=2,"
-            f"pad={attributes.width}:{attributes.height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        filter_args = _video_filters(
+            video_codec,
+            input_args,
+            filters,
+            f"{attributes.width}:{attributes.height}:"
+            "force_original_aspect_ratio=decrease:force_divisible_by=2",
+            f"pad={attributes.width}:{attributes.height}:(ow-iw)/2:(oh-ih)/2,setsar=1",
         )
         video_args = (
             f"-map {config[CONF_VIDEO_MAP]} -c:v {video_codec} "
-            f"-profile:v {config[CONF_VIDEO_PROFILE_NAMES][int(video.profile)]} "
-            f"{encoder_args}-pix_fmt yuv420p "
-            f"-vf {shlex.quote(','.join(filters))} "
+            f"-profile:v {_video_profile(config, int(video.profile))} "
+            f"{encoder_args}{filter_args} "
             f"-r {fps} -b:v {video.bitrate_kbps}k -maxrate {video.bitrate_kbps}k "
             f"-bufsize {video.bitrate_kbps * 2}k -bf 0 "
             f"-g {math.ceil(fps * iframe_seconds)} "
