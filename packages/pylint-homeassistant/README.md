@@ -192,6 +192,7 @@ Every check has a code following the
 | `W7470` | [`home-assistant-tests-direct-flow-handler`](#w7470-home-assistant-tests-direct-flow-handler) | Tests should not create an integration's flow handler themselves |
 | `W7471` | [`home-assistant-coordinator-entity-redundant-coordinator`](#w7471-home-assistant-coordinator-entity-redundant-coordinator) | `CoordinatorEntity` stores its coordinator again instead of using `self.coordinator` |
 | `W7473` | [`home-assistant-store-missing-owner`](#w7473-home-assistant-store-missing-owner) | `Store` should get an `owner` |
+| `W7474` | [`home-assistant-allowlist-direct-check`](#w7474-home-assistant-allowlist-direct-check) | Use the URL download helper instead of checking the URL allowlist |
 
 ## `home_assistant_logger` checker
 
@@ -594,6 +595,37 @@ Store(hass, STORAGE_VERSION, DOMAIN, owner=DOMAIN)
 ```
 
 A subclass that defines `__init__` should pass the owner to `super().__init__`.
+
+
+## `home_assistant_allowlist_direct_check` checker
+
+Checks that integrations use the URL download helper instead of checking
+`allowlist_external_urls` themselves.
+
+### `W7474`: `home-assistant-allowlist-direct-check`
+
+`hass.config.is_allowed_external_url` only checks the URL it gets. The server
+can redirect the download to a URL which is not on the allowlist, for example
+in the local network. The helper checks the URL and every redirect:
+
+```python
+# Bad
+if not hass.config.is_allowed_external_url(url):
+    raise ServiceValidationError(...)
+async with session.get(url) as response:
+    content = await response.read()
+
+# Good
+result = await async_download_url(hass, url)
+content = result.content
+```
+
+The checker reports the allowlist check only when it is the whole condition of
+an `if` statement, and the statement guards a download of the same URL with
+`requests.get` or a session from `async_get_clientsession` or
+`async_create_clientsession`. A check without such a download is allowed, for
+example before a library gets the URL. A download in another function, or with
+`**kwargs`, `allow_redirects` or `max_redirects`, is not found.
 
 
 ## `home_assistant_log_and_raise` checker

@@ -98,6 +98,8 @@ async def _async_extract_color_from_url(
     hass: HomeAssistant, url: str
 ) -> tuple[int, int, int]:
     """Handle call for URL based image."""
+    # Moves to the URL download helper
+    # pylint: disable-next=home-assistant-allowlist-direct-check
     if not hass.config.is_allowed_external_url(url):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
