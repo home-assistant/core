@@ -2633,7 +2633,7 @@ pyprobeplus==2.1.0
 pyprof2calltree==1.4.5
 
 # homeassistant.components.prosegur
-pyprosegur==0.0.14
+pyprosegur==0.0.15
 
 # homeassistant.components.prusalink
 pyprusalink==3.0.0
