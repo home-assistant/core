@@ -16,6 +16,7 @@ from pyinsteon.device_types.ipdb import (
 from pyinsteon.managers.saved_devices_manager import dict_to_aldb_record
 from pyinsteon.topics import DEVICE_LIST_CHANGED
 from pyinsteon.utils import subscribe_topic
+from pyinsteon.x10_address import X10Address
 
 
 class MockSwitchLinc(SwitchedLightingControl_SwitchLinc02):
@@ -44,7 +45,19 @@ class MockDevices:
 
     def __getitem__(self, address):
         """Return a a device from the device address."""
-        return self._devices.get(Address(address))
+        try:
+            address = Address(address)
+        except ValueError:
+            address = X10Address(address)
+        return self._devices.get(address)
+
+    def pop(self, address):
+        """Remove a device from the device list."""
+        try:
+            address = Address(address)
+        except ValueError:
+            address = X10Address(address)
+        self._devices.pop(address)
 
     def __iter__(self):
         """Return an iterator of device addresses."""
