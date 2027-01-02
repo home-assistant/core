@@ -11,7 +11,7 @@ from homeassistant.util import slugify
 from .const import CONF_DNSMASQ, DOMAIN, MODE_AP
 from .router import AsusWrtRouter, get_device_identifier
 
-PLATFORMS = [Platform.DEVICE_TRACKER, Platform.SENSOR]
+PLATFORMS = [Platform.BUTTON, Platform.DEVICE_TRACKER, Platform.SENSOR]
 
 type AsusWrtConfigEntry = ConfigEntry[AsusWrtRouter]
 
