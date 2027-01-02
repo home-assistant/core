@@ -10,6 +10,7 @@ from aiohttp import ClientError
 from myuplink import Device, DevicePoint, MyUplinkAPI, System
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -48,6 +49,9 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
             update_interval=timedelta(seconds=60),
         )
         self.api = api
+        # Platform of the entity that replaces a deprecated sensor, by unique ID,
+        # as chosen when the entities were created
+        self.deprecated_sensor_replacements: dict[str, Platform] = {}
         # Systems whose smart home mode can't be read, to log only the changes.
         self._smart_home_mode_failing: set[str] = set()
 
