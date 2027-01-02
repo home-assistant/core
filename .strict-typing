@@ -553,6 +553,7 @@ homeassistant.components.remote_calendar.*
 homeassistant.components.renault.*
 homeassistant.components.reolink.*
 homeassistant.components.repairs.*
+homeassistant.components.repetier.*
 homeassistant.components.rest.*
 homeassistant.components.rest_command.*
 homeassistant.components.rfxtrx.*

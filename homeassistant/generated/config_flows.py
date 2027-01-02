@@ -721,6 +721,7 @@ FLOWS = {
         "renault",
         "renson",
         "reolink",
+        "repetier",
         "rfxtrx",
         "rhasspy",
         "ridwell",

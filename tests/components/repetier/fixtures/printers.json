@@ -1,0 +1,112 @@
+{
+  "printers": [
+    {
+      "slug": "prusa_mk4",
+      "name": "Prusa MK4",
+      "active": true,
+      "online": 1,
+      "paused": false,
+      "pauseState": 0,
+      "job": "benchy.gcode",
+      "jobid": 42,
+      "done": 45.67,
+      "start": 1700000000.0,
+      "printTime": 3600.0,
+      "printedTimeComp": 1644.0,
+      "layer": 52,
+      "ofLayer": 120,
+      "linesSend": 45000,
+      "totalLines": 100000,
+      "activeExtruder": 0,
+      "firmware": "Marlin",
+      "firmwareURL": "https://marlinfw.org/",
+      "speedMultiply": 100,
+      "flowMultiply": 98,
+      "hasXHome": true,
+      "hasYHome": true,
+      "hasZHome": true,
+      "x": 125.5,
+      "y": 80.25,
+      "z": 10.4,
+      "extruder": [
+        {
+          "error": 0,
+          "output": 65.5,
+          "tempRead": 210.2,
+          "tempSet": 210.0
+        }
+      ],
+      "heatedBeds": [
+        {
+          "error": 0,
+          "output": 42.0,
+          "tempRead": 60.1,
+          "tempSet": 60.0
+        }
+      ],
+      "heatedChambers": [
+        {
+          "error": 0,
+          "output": 15.0,
+          "tempRead": 35.4,
+          "tempSet": 40.0
+        }
+      ],
+      "webcams": [
+        {
+          "staticUrl": "http://127.0.0.1:8084/?action=snapshot",
+          "dynamicUrl": "http://127.0.0.1:8084/?action=stream",
+          "reloadInterval": 3,
+          "method": 3
+        }
+      ]
+    },
+    {
+      "slug": "voron_v0",
+      "name": "Voron V0",
+      "active": true,
+      "online": 1,
+      "paused": false,
+      "pauseState": 0,
+      "job": "none",
+      "jobid": null,
+      "done": null,
+      "start": null,
+      "printTime": null,
+      "printedTimeComp": null,
+      "layer": 0,
+      "ofLayer": null,
+      "linesSend": null,
+      "totalLines": null,
+      "activeExtruder": 0,
+      "firmware": "Klipper",
+      "firmwareURL": "https://www.klipper3d.org/",
+      "speedMultiply": 100,
+      "flowMultiply": 100,
+      "hasXHome": false,
+      "hasYHome": false,
+      "hasZHome": false,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0,
+      "extruder": [
+        {
+          "error": 0,
+          "output": 0.0,
+          "tempRead": 23.4,
+          "tempSet": 0.0
+        }
+      ],
+      "heatedBeds": [
+        {
+          "error": 0,
+          "output": 0.0,
+          "tempRead": 22.8,
+          "tempSet": 0.0
+        }
+      ],
+      "heatedChambers": [],
+      "webcams": []
+    }
+  ]
+}
