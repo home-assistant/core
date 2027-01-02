@@ -353,9 +353,13 @@ class PhilipsTVLightEntity(PhilipsJsEntity, LightEntity):
                 effect.style = "manual"
 
         # A TV in standby suspends shortly after it is switched off unless it is
-        # asked to stay awake, which makes the ambilight go dark or flicker.
+        # asked to stay awake, which makes the ambilight go dark or flicker. The
+        # power state is read again first, as the TV may have been switched on
+        # since the last poll.
         if self._tv.powerstate == "Standby":
-            await self._tv.setPowerState("StandbyKeep")
+            await self._tv.getPowerState()
+            if self._tv.powerstate == "Standby":
+                await self._tv.setPowerState("StandbyKeep")
 
         if brightness is None:
             brightness = 255
