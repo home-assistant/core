@@ -7,6 +7,7 @@ import pytest
 from homeassistant.components import media_source
 from homeassistant.components.media_player import BrowseError
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .helpers import config_entry_from_uri
@@ -15,7 +16,9 @@ COLLECTIONS = "media-source://collection_image"
 LOCAL = "media-source://media_source/local"
 
 
-async def test_browse_collection(hass: HomeAssistant, tmp_path: Path) -> None:
+async def test_browse_collection(
+    hass: HomeAssistant, tmp_path: Path, entity_registry: er.EntityRegistry
+) -> None:
     """Browse a collection and open a photo through its original source."""
     hass.config.media_dirs["local"] = str(tmp_path)
     for name in ("summer", "spring"):
@@ -39,8 +42,16 @@ async def test_browse_collection(hass: HomeAssistant, tmp_path: Path) -> None:
     assert collection.can_expand
     assert not collection.can_play
 
+    entity_registry.async_update_entity("image.random_image", name="Holidays")
+    await hass.async_block_till_done()
+    collections = await media_source.async_browse_media(hass, COLLECTIONS)
+    [renamed] = collections.children
+    assert renamed.title == "Holidays"
+    assert renamed.media_content_id == collection.media_content_id
+
     current_image = hass.states.get("image.random_image")
     album = await media_source.async_browse_media(hass, collection.media_content_id)
+    assert album.title == "Holidays"
     assert [photo.media_content_id for photo in album.children] == [
         f"{LOCAL}/summer/photo.png",
         f"{LOCAL}/spring/photo.png",

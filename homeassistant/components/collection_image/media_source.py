@@ -2,6 +2,7 @@
 
 from typing import override
 
+from homeassistant.components.image import DOMAIN as IMAGE_DOMAIN
 from homeassistant.components.media_player import BrowseError, MediaClass
 from homeassistant.components.media_source import (
     BrowseMediaSource,
@@ -12,6 +13,7 @@ from homeassistant.components.media_source import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .media import async_collection_images
@@ -22,13 +24,16 @@ async def async_get_media_source(hass: HomeAssistant) -> MediaSource:
     return CollectionMediaSource(DOMAIN)
 
 
-def _collection_folder(entry: ConfigEntry) -> BrowseMediaSource:
+def _collection_folder(hass: HomeAssistant, entry: ConfigEntry) -> BrowseMediaSource:
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(IMAGE_DOMAIN, DOMAIN, entry.entry_id)
+    entity = registry.async_get(entity_id) if entity_id else None
     return BrowseMediaSource(
         domain=DOMAIN,
         identifier=entry.entry_id,
         media_class=MediaClass.DIRECTORY,
         media_content_type="",
-        title=entry.title,
+        title=entity.name if entity and entity.name else entry.title,
         can_expand=True,
         can_play=False,
         children_media_class=MediaClass.IMAGE,
@@ -54,12 +59,12 @@ class CollectionMediaSource(MediaSource):
                 can_expand=True,
                 can_play=False,
                 children_media_class=MediaClass.DIRECTORY,
-                children=[_collection_folder(entry) for entry in entries],
+                children=[_collection_folder(item.hass, entry) for entry in entries],
             )
 
         for entry in entries:
             if entry.entry_id == item.identifier:
-                folder = _collection_folder(entry)
+                folder = _collection_folder(item.hass, entry)
                 folder.children = [
                     child
                     for _, child in await async_collection_images(item.hass, entry)
