@@ -65,6 +65,9 @@
       "ambient_temperature_minimum": {
         "name": "Ambient minimum temperature"
       },
+      "ambient_temperature_target": {
+        "name": "Ambient target temperature"
+      },
       "temperature_maximum": {
         "name": "Maximum temperature"
       },
