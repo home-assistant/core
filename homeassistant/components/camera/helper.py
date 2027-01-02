@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DATA_COMPONENT, DOMAIN, CameraEntityFeature
@@ -55,7 +55,7 @@ async def async_get_stream_image(
 
 
 async def async_stream_endpoint_url(
-    hass: HomeAssistant, camera: Camera, fmt: str
+    hass: HomeAssistant, camera: Camera, fmt: str, context: Context | None = None
 ) -> str:
     """Start the camera stream and return its endpoint URL."""
     stream = await camera.async_create_stream()
@@ -68,4 +68,5 @@ async def async_stream_endpoint_url(
 
     stream.add_provider(fmt)
     await stream.start()
+    camera.async_track_view(context or Context())
     return stream.endpoint_url(fmt)
