@@ -61,6 +61,7 @@ from homeassistant.components.homekit.const import (
     CONF_STREAM_SOURCE,
     CONF_SUPPORT_AUDIO,
     CONF_VIDEO_CODEC,
+    CONF_VIDEO_MAP,
     CONF_VIDEO_PROFILE_NAMES,
     SERV_DOORBELL,
     SERV_MOTION_SENSOR,
@@ -68,6 +69,8 @@ from homeassistant.components.homekit.const import (
     VIDEO_CODEC_COPY,
     VIDEO_CODEC_H264_OMX,
     VIDEO_CODEC_H264_V4L2M2M,
+    VIDEO_CODEC_H264_VAAPI,
+    VIDEO_CODEC_LIBX264,
 )
 from homeassistant.components.homekit.type_cameras import (
     CONFIG_DEFAULTS,
@@ -76,6 +79,7 @@ from homeassistant.components.homekit.type_cameras import (
     recording_ffmpeg_args,
 )
 from homeassistant.components.homekit.type_switches import Switch
+from homeassistant.components.homekit.util import CAMERA_SCHEMA
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -940,10 +944,130 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
     )
 
 
-async def test_camera_stream_source_filters_before_scaling(
-    hass: HomeAssistant, run_driver: HomeDriver
+LIVE_SCALE = "min(1280\\,iw):min(720\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2"
+FILTERED_SOURCE = "-i rtsp://cam -vf \"drawtext=text='Front'\" -filter:v hflip"
+
+
+@pytest.mark.parametrize(
+    (
+        "codec",
+        "source",
+        "video_map",
+        "expected_input",
+        "expected_filters",
+        "pixel_format",
+    ),
+    [
+        pytest.param(
+            VIDEO_CODEC_LIBX264,
+            FILTERED_SOURCE,
+            "0:v:0",
+            "-i rtsp://cam",
+            f"hflip,drawtext=text='Front',scale={LIVE_SCALE}",
+            "yuv420p",
+            id="software_source_filters",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "rtsp://cam",
+            "0:v:0",
+            "-hwaccel vaapi -hwaccel_output_format vaapi -i rtsp://cam",
+            f"scale_vaapi={LIVE_SCALE}:format=nv12",
+            "vaapi",
+            id="vaapi_hardware_scaling",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            FILTERED_SOURCE,
+            "0:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit -i rtsp://cam",
+            f"hflip,drawtext=text='Front',scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_software_source_filters",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-i rtsp://mic -i rtsp://cam",
+            "1:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-i rtsp://mic -i rtsp://cam",
+            f"scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_video_from_second_input",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-f lavfi -i testsrc2=size=320x240",
+            "0:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-f lavfi -i testsrc2=size=320x240",
+            f"scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_lavfi_source",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-f rawvideo -pixel_format nv12 -video_size 320x240 -i pipe:0",
+            "0:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-f rawvideo -pixel_format nv12 -video_size 320x240 -i pipe:0",
+            f"scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_rawvideo_source",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-init_hw_device vaapi=custom -filter_hw_device custom "
+            "-i rtsp://cam -vf hflip",
+            "0:v:0",
+            "-init_hw_device vaapi=custom -filter_hw_device custom -i rtsp://cam",
+            f"hflip,scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_preserves_source_filter_device",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-hwaccel none -i rtsp://cam",
+            "0:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-hwaccel none -i rtsp://cam",
+            f"scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_explicit_software_decode",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-hwaccel none -i rtsp://mic -hwaccel none -i rtsp://cam",
+            "1:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-hwaccel none -i rtsp://mic -hwaccel none -i rtsp://cam",
+            f"scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_repeated_software_decode",
+        ),
+        pytest.param(
+            VIDEO_CODEC_H264_VAAPI,
+            "-hwaccel:v none -i rtsp://cam",
+            "0:v:0",
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-hwaccel:v none -i rtsp://cam",
+            f"scale={LIVE_SCALE},format=nv12,hwupload",
+            "vaapi",
+            id="vaapi_stream_qualified_software_decode",
+        ),
+    ],
+)
+async def test_camera_stream_video_filters(
+    hass: HomeAssistant,
+    run_driver: HomeDriver,
+    codec: str,
+    source: str,
+    video_map: str,
+    expected_input: str,
+    expected_filters: str,
+    pixel_format: str,
 ) -> None:
-    """Test configured source filters run before live stream scaling."""
+    """Test live stream filters and encoder-specific input and output formats."""
     await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
     entity_id = "camera.front"
     hass.states.async_set(entity_id, "idle")
@@ -953,9 +1077,13 @@ async def test_camera_stream_source_filters_before_scaling(
         "Camera",
         entity_id,
         2,
-        {
-            CONF_STREAM_SOURCE: "-i rtsp://cam -vf \"drawtext=text='Front'\" -filter:v hflip"
-        },
+        CAMERA_SCHEMA(
+            {
+                CONF_STREAM_SOURCE: source,
+                CONF_VIDEO_CODEC: codec,
+                CONF_VIDEO_MAP: video_map,
+            }
+        ),
     )
     acc.run()
     await _async_setup_endpoints(hass, acc)
@@ -968,13 +1096,12 @@ async def test_camera_stream_source_filters_before_scaling(
         await _async_stop_all_streams(hass, acc)
 
     open_kwargs = working_ffmpeg.open.await_args.kwargs
-    assert open_kwargs["input_source"] == "-i rtsp://cam"
+    assert open_kwargs["input_source"] == expected_input
     args = shlex.split(open_kwargs["output"])
-    assert args[args.index("-vf") + 1] == (
-        "hflip,drawtext=text='Front',"
-        "scale=min(1280\\,iw):min(720\\,ih):"
-        "force_original_aspect_ratio=decrease:force_divisible_by=2"
-    )
+    assert args[args.index("-map") + 1] == video_map
+    assert args[args.index("-c:v") + 1] == codec
+    assert args[args.index("-vf") + 1] == expected_filters
+    assert args[args.index("-pix_fmt") + 1] == pixel_format
 
 
 @pytest.mark.parametrize(
@@ -994,6 +1121,51 @@ async def test_camera_stream_source_filters_before_scaling(
             {CONF_VIDEO_PROFILE_NAMES: ["baseline"]},
             "Cannot build the stream: list index out of range",
             id="unknown_profile",
+        ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_STREAM_SOURCE: "-hwaccel vaapi -hwaccel_output_format vaapi "
+                "-i rtsp://cam -vf hflip",
+            },
+            "Cannot build the stream: h264_vaapi manages hardware decoding",
+            id="vaapi_incompatible_explicit_decode",
+        ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_STREAM_SOURCE: "-hwaccel none -i rtsp://mic "
+                "-hwaccel:v vaapi -i rtsp://cam",
+            },
+            "Cannot build the stream: h264_vaapi manages hardware decoding",
+            id="vaapi_mixed_decode_options",
+        ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_STREAM_SOURCE: "-hwaccel none -hwaccel_device:v /dev/dri/renderD128 "
+                "-i rtsp://cam",
+            },
+            "Cannot build the stream: h264_vaapi manages hardware decoding",
+            id="vaapi_explicit_decode_device",
+        ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_STREAM_SOURCE: "-hwaccel none -hwaccel_output_format:v vaapi "
+                "-i rtsp://cam",
+            },
+            "Cannot build the stream: h264_vaapi manages hardware decoding",
+            id="vaapi_explicit_decode_output_format",
+        ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_STREAM_SOURCE: "-init_hw_device vaapi=custom -i rtsp://cam",
+            },
+            "Cannot build the stream: h264_vaapi requires -filter_hw_device "
+            "when stream_source provides -init_hw_device",
+            id="vaapi_init_device_without_filter_device",
         ),
     ],
 )
@@ -1765,6 +1937,43 @@ RECORDING_CONTAINER = (
             f"{RECORDING_HARDWARE_TRANSCODE} -map 1:a:0 {RECORDING_AUDIO} "
             f"{RECORDING_CONTAINER}",
             id="hardware_encoder_without_level",
+        ),
+        pytest.param(
+            {
+                CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI,
+                CONF_VIDEO_PROFILE_NAMES: ["baseline", "main", "baseline"],
+            },
+            "rtsp://cam",
+            False,
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit -i rtsp://cam"
+            + RECORDING_SILENT_INPUT,
+            "-map 0:v:0 -c:v h264_vaapi -profile:v constrained_baseline "
+            f"-pix_fmt vaapi -vf '{RECORDING_FILTER},format=nv12,hwupload' "
+            f"{RECORDING_RATE} -map 1:a:0 {RECORDING_AUDIO} {RECORDING_CONTAINER}",
+            id="vaapi_upload_after_padding",
+        ),
+        pytest.param(
+            {CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI},
+            "-init_hw_device vaapi=custom -filter_hw_device custom -i rtsp://cam",
+            False,
+            "-init_hw_device vaapi=custom -filter_hw_device custom -i rtsp://cam"
+            + RECORDING_SILENT_INPUT,
+            "-map 0:v:0 -c:v h264_vaapi -profile:v high "
+            f"-pix_fmt vaapi -vf '{RECORDING_FILTER},format=nv12,hwupload' "
+            f"{RECORDING_RATE} -map 1:a:0 {RECORDING_AUDIO} {RECORDING_CONTAINER}",
+            id="vaapi_recording_preserves_filter_device",
+        ),
+        pytest.param(
+            {CONF_VIDEO_CODEC: VIDEO_CODEC_H264_VAAPI, CONF_VIDEO_MAP: "1:v:0"},
+            "-hwaccel none -i rtsp://mic -hwaccel:v none -i rtsp://cam",
+            False,
+            "-init_hw_device vaapi=homekit -filter_hw_device homekit "
+            "-hwaccel none -i rtsp://mic -hwaccel:v none -i rtsp://cam"
+            + RECORDING_SILENT_INPUT,
+            "-map 1:v:0 -c:v h264_vaapi -profile:v high "
+            f"-pix_fmt vaapi -vf '{RECORDING_FILTER},format=nv12,hwupload' "
+            f"{RECORDING_RATE} -map 2:a:0 {RECORDING_AUDIO} {RECORDING_CONTAINER}",
+            id="vaapi_recording_repeated_software_decode",
         ),
         pytest.param(
             {CONF_SUPPORT_AUDIO: True},
