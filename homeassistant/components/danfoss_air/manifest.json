@@ -8,5 +8,5 @@
   "iot_class": "local_polling",
   "loggers": ["pydanfossair"],
   "quality_scale": "legacy",
-  "requirements": ["pydanfossair==1.0.0"]
+  "requirements": ["pydanfossair==1.1.0"]
 }

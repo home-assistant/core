@@ -2161,17 +2161,26 @@ async def test_multilevel_switch_cover_moving_state_none_result(
     assert state.state == CoverState.CLOSED
 
 
+@pytest.mark.parametrize(
+    "cc_version_data",
+    [
+        pytest.param({"ccVersion": 3}, id="v3"),
+        pytest.param({}, id="unknown version"),
+    ],
+)
 async def test_multilevel_switch_cover_v3_no_moving_state_supervised(
     hass: HomeAssistant,
     client: MagicMock,
     chain_actuator_zws12_state: dict[str, Any],
     integration: MockConfigEntry,
+    cc_version_data: dict[str, int],
 ) -> None:
-    """Test v3 ML Switch cover never sets OPENING/CLOSING with SV."""
+    """Test v3 or unknown version ML Switch never sets OPENING/CLOSING with SV."""
     node_state = copy.deepcopy(chain_actuator_zws12_state)
     for value in node_state["values"]:
         if value["commandClass"] == CommandClass.SWITCH_MULTILEVEL:
-            value["ccVersion"] = 3
+            del value["ccVersion"]
+            value.update(cc_version_data)
     client.driver.controller.receive_event(
         Event(
             type="node added",

@@ -237,6 +237,10 @@ def mock_zigpy_connect(
             "bellows.zigbee.application.ControllerApplication",
             return_value=zigpy_app_controller,
         ),
+        patch(
+            "zigpy_ziggurat.zigbee.application.ControllerApplication.new",
+            return_value=zigpy_app_controller,
+        ),
     ):
         yield zigpy_app_controller
 

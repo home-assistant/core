@@ -239,7 +239,7 @@
       "message": "{repository} is archived."
     },
     "repository_busy": {
-      "message": "{repository} is being installed, try again once that is done."
+      "message": "{repository} is being installed or uninstalled, try again once that is done."
     },
     "repository_exists": {
       "message": "{repository} is already in the Marketplace."
@@ -394,51 +394,6 @@
     "removed_without_reason": {
       "description": "`{name}` was removed from the catalog. It stays installed, but no longer gets updates.\n\nUninstall it from its [page in the Marketplace](/marketplace/repository/{repository_id}).",
       "title": "[%key:component::marketplace::issues::removed::title%]"
-    },
-    "restart_required": {
-      "fix_flow": {
-        "create_entry": {
-          "default": "Home Assistant is restarting to finish installing {name}."
-        },
-        "step": {
-          "confirm_restart": {
-            "description": "Restart Home Assistant to finish installing {name}.",
-            "submit": "[%key:common::action::restart%]",
-            "title": "[%key:component::marketplace::issues::restart_required::title%]"
-          }
-        }
-      },
-      "title": "Restart required for {name}"
-    },
-    "restart_required_uninstall": {
-      "fix_flow": {
-        "create_entry": {
-          "default": "Home Assistant is restarting to finish uninstalling {name}."
-        },
-        "step": {
-          "confirm_restart": {
-            "description": "Restart Home Assistant to finish uninstalling {name}. It is not fully removed until then.",
-            "submit": "[%key:common::action::restart%]",
-            "title": "[%key:component::marketplace::issues::restart_required::title%]"
-          }
-        }
-      },
-      "title": "[%key:component::marketplace::issues::restart_required::title%]"
-    },
-    "restart_required_update": {
-      "fix_flow": {
-        "create_entry": {
-          "default": "Home Assistant is restarting to finish updating {name}."
-        },
-        "step": {
-          "confirm_restart": {
-            "description": "Restart Home Assistant to finish updating {name}.",
-            "submit": "[%key:common::action::restart%]",
-            "title": "[%key:component::marketplace::issues::restart_required::title%]"
-          }
-        }
-      },
-      "title": "[%key:component::marketplace::issues::restart_required::title%]"
     }
   },
   "options": {

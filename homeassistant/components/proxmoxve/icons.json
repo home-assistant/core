@@ -116,6 +116,12 @@
       "node_memory_percentage": {
         "default": "mdi:memory"
       },
+      "node_network_in": {
+        "default": "mdi:download-network"
+      },
+      "node_network_out": {
+        "default": "mdi:upload-network"
+      },
       "node_status": {
         "default": "mdi:server"
       },

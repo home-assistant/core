@@ -62,6 +62,7 @@ from .device_registry import (
     EVENT_DEVICE_REGISTRY_UPDATED,
     EventDeviceRegistryUpdatedData,
 )
+from .entity_values import DATA_CUSTOMIZE
 from .frame import ReportBehavior, report_usage
 from .json import (
     JSON_DUMP,
@@ -522,6 +523,9 @@ class RegistryEntry:
 
         if self.unit_of_measurement is not None:
             attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] = self.unit_of_measurement
+
+        if (customize := hass.data.get(DATA_CUSTOMIZE)) is not None:
+            attrs |= customize.get(self.entity_id)
 
         hass.states.async_set(self.entity_id, STATE_UNAVAILABLE, attrs)
 

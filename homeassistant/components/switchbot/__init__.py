@@ -49,7 +49,7 @@ PLATFORMS_BY_TYPE = {
     SupportedModels.LIGHT_STRIP.value: [Platform.SENSOR, Platform.LIGHT],
     SupportedModels.CEILING_LIGHT.value: [Platform.SENSOR, Platform.LIGHT],
     SupportedModels.CEILING_LIGHT_PRO.value: [Platform.SENSOR, Platform.LIGHT],
-    SupportedModels.BOT.value: [Platform.SWITCH, Platform.SENSOR],
+    SupportedModels.BOT.value: [Platform.BUTTON, Platform.SWITCH, Platform.SENSOR],
     SupportedModels.PLUG_MINI_US.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.PLUG_MINI_JP.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.CURTAIN.value: [
@@ -64,7 +64,11 @@ PLATFORMS_BY_TYPE = {
     ],
     SupportedModels.METER.value: [Platform.SENSOR],
     SupportedModels.METER_PLUS.value: [Platform.SENSOR],
-    SupportedModels.METER_PRO.value: [Platform.BUTTON, Platform.SENSOR],
+    SupportedModels.METER_PRO.value: [
+        Platform.BUTTON,
+        Platform.SENSOR,
+        Platform.SELECT,
+    ],
     SupportedModels.INDOOR_OUTDOOR_THERMO_HYGROMETER.value: [Platform.SENSOR],
     SupportedModels.METER_PRO_CO2.value: [
         Platform.BUTTON,
@@ -179,6 +183,7 @@ PLATFORMS_BY_TYPE = {
     SupportedModels.RGBICWW_STRIP_LIGHT.value: [Platform.LIGHT, Platform.SENSOR],
     SupportedModels.PERMANENT_OUTDOOR_LIGHT.value: [Platform.LIGHT, Platform.SENSOR],
     SupportedModels.PLUG_MINI_EU.value: [Platform.SWITCH, Platform.SENSOR],
+    SupportedModels.OUTDOOR_PLUG_EU.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.PLUG_MINI_IT.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.RELAY_SWITCH_2PM.value: [Platform.SWITCH, Platform.SENSOR],
     SupportedModels.GARAGE_DOOR_OPENER.value: [Platform.COVER, Platform.SENSOR],
@@ -192,6 +197,16 @@ PLATFORMS_BY_TYPE = {
         Platform.SENSOR,
     ],
     SupportedModels.ART_FRAME.value: [
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+        Platform.BUTTON,
+    ],
+    SupportedModels.ART_FRAME_2.value: [
+        Platform.SENSOR,
+        Platform.BINARY_SENSOR,
+        Platform.BUTTON,
+    ],
+    SupportedModels.E_INK_PHOTO_MAGNET.value: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
@@ -218,6 +233,11 @@ PLATFORMS_BY_TYPE = {
         Platform.SENSOR,
     ],
     SupportedModels.LOCK_PRO_WIFI.value: [
+        Platform.BINARY_SENSOR,
+        Platform.LOCK,
+        Platform.SENSOR,
+    ],
+    SupportedModels.LOCK_NANO.value: [
         Platform.BINARY_SENSOR,
         Platform.LOCK,
         Platform.SENSOR,
@@ -285,6 +305,7 @@ CLASS_BY_DEVICE = {
         switchbot.SwitchbotPermanentOutdoorLight
     ),
     SupportedModels.PLUG_MINI_EU.value: switchbot.SwitchbotRelaySwitch,
+    SupportedModels.OUTDOOR_PLUG_EU.value: switchbot.SwitchbotOutdoorPlug,
     SupportedModels.PLUG_MINI_IT.value: switchbot.SwitchbotRelaySwitch,
     SupportedModels.RELAY_SWITCH_2PM.value: switchbot.SwitchbotRelaySwitch2PM,
     SupportedModels.GARAGE_DOOR_OPENER.value: switchbot.SwitchbotGarageDoorOpener,
@@ -292,6 +313,8 @@ CLASS_BY_DEVICE = {
         switchbot.SwitchbotSmartThermostatRadiator
     ),
     SupportedModels.ART_FRAME.value: switchbot.SwitchbotArtFrame,
+    SupportedModels.ART_FRAME_2.value: switchbot.SwitchbotArtFrame2,
+    SupportedModels.E_INK_PHOTO_MAGNET.value: switchbot.SwitchbotEInkPhotoMagnet,
     SupportedModels.KEYPAD_VISION.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.KEYPAD_VISION_PRO.value: switchbot.SwitchbotKeypadVision,
     SupportedModels.METER_PRO.value: switchbot.SwitchbotMeterPro,
@@ -299,6 +322,7 @@ CLASS_BY_DEVICE = {
     SupportedModels.LOCK_VISION_PRO.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_VISION.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_PRO_WIFI.value: switchbot.SwitchbotLock,
+    SupportedModels.LOCK_NANO.value: switchbot.SwitchbotLock,
     SupportedModels.LOCK_ULTRA_MAX.value: switchbot.SwitchbotLockUltra,
     SupportedModels.CANDLE_WARMER_LAMP.value: switchbot.SwitchbotCandleWarmerLamp,
     SupportedModels.RGBIC_NEON_ROPE_LIGHT.value: switchbot.SwitchbotRgbicNeonLight,

@@ -888,12 +888,20 @@ def _url_host(url: str) -> str:
 
 
 async def async_fetch_image(
-    logger: logging.Logger, hass: HomeAssistant, url: str
+    logger: logging.Logger,
+    hass: HomeAssistant,
+    url: str,
+    *,
+    session: aiohttp.ClientSession | None = None,
+    allow_redirects: bool = True,
 ) -> tuple[bytes | None, str | None]:
-    """Retrieve an image."""
-    websession = async_get_clientsession(hass)
+    """Retrieve an image without caching it."""
+    if session is None:
+        session = async_get_clientsession(hass)
     try:
-        async with websession.get(url, timeout=_FETCH_TIMEOUT) as response:
+        async with session.get(
+            url, timeout=_FETCH_TIMEOUT, allow_redirects=allow_redirects
+        ) as response:
             if response.status != HTTPStatus.OK:
                 reason = f"HTTP {response.status}"
             else:

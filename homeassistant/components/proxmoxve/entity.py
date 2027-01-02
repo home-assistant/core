@@ -1,6 +1,6 @@
 """Proxmox parent entity class."""
 
-from typing import override
+from typing import Any, override
 
 from aioproxmox.model.pve import ContainerResource, NodeStorageResource, QemuResource
 
@@ -32,9 +32,10 @@ class ProxmoxNodeEntity(ProxmoxCoordinatorEntity):
         coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         node_data: ProxmoxNodeData,
+        context: Any = None,
     ) -> None:
         """Initialize the Proxmox node entity."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, context)
         self._node_data = node_data
         self.device_id = node_data.node.id
         self.device_name = node_data.node.node

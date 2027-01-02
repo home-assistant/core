@@ -30,6 +30,7 @@ class AirVisualProMeasurementDescription(SensorEntityDescription):
     value_fn: Callable[
         [dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]], float | int
     ]
+    exists_fn: Callable[[dict[str, Any]], bool] = lambda measurements: True
 
 
 SENSOR_DESCRIPTIONS = (
@@ -82,6 +83,7 @@ SENSOR_DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda settings, status, measurements, history: measurements["pm0_1"],
+        exists_fn=lambda measurements: "pm0_1" in measurements,
     ),
     AirVisualProMeasurementDescription(
         key="particulate_matter_1_0",
@@ -89,6 +91,7 @@ SENSOR_DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda settings, status, measurements, history: measurements["pm1_0"],
+        exists_fn=lambda measurements: "pm1_0" in measurements,
     ),
     AirVisualProMeasurementDescription(
         key="particulate_matter_2_5",
@@ -130,9 +133,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up AirVisual sensors based on a config entry."""
+    coordinator = entry.runtime_data.coordinator
     async_add_entities(
-        AirVisualProSensor(entry.runtime_data.coordinator, description)
+        AirVisualProSensor(coordinator, description)
         for description in SENSOR_DESCRIPTIONS
+        if description.exists_fn(coordinator.data["measurements"])
     )
 
 

@@ -20,17 +20,21 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    def __init__(self) -> None:
-        """Initialize the Dynalite flow."""
-        self.host = None
-
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Step when user initializes a integration."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return await self._try_create(user_input)
+            host = user_input[CONF_HOST]
+            self._async_abort_entries_match({CONF_HOST: host})
+            if await _async_can_connect(host, user_input[CONF_PORT]):
+                # A reconfigure flow can have taken the host while connecting
+                self._async_abort_entries_match({CONF_HOST: host})
+                LOGGER.debug("Creating entry for the bridge - %s", user_input)
+                return self.async_create_entry(title=host, data=user_input)
+            errors["base"] = "cannot_connect"
 
         schema = probatio.Schema(
             {
@@ -38,23 +42,11 @@ class DynaliteFlowHandler(ConfigFlow, domain=DOMAIN):
                 probatio.Required(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
             }
         )
-        return self.async_show_form(step_id="user", data_schema=schema)
-
-    async def _try_create(self, info: dict[str, Any]) -> ConfigFlowResult:
-        """Try to connect and if successful, create entry."""
-        host = info[CONF_HOST]
-        configured_hosts = [
-            entry.data[CONF_HOST] for entry in self._async_current_entries()
-        ]
-        if host in configured_hosts:
-            return self.async_abort(reason="already_configured")
-        if not await _async_can_connect(host, info.get(CONF_PORT, DEFAULT_PORT)):
-            LOGGER.error("Unable to connect to the gateway - info=%s", info)
-            return self.async_abort(reason="cannot_connect")
-        # A reconfigure flow can have taken the host while this one was connecting
-        self._async_abort_entries_match({CONF_HOST: host})
-        LOGGER.debug("Creating entry for the bridge - %s", info)
-        return self.async_create_entry(title=info[CONF_HOST], data=info)
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None

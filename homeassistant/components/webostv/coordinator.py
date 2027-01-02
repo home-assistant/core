@@ -1,6 +1,6 @@
 """Coordinator for the LG webOS TV integration."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import cast, override
 
 from aiowebostv import (
@@ -8,6 +8,7 @@ from aiowebostv import (
     WebOsTvConnectionError,
     WebOsTvPairError,
     WebOsTvState,
+    WebOsTvWakeError,
 )
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -17,9 +18,17 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_MAC,
 )
-from homeassistant.core import CoreState, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    CoreState,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.trigger import PluggableAction
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -27,6 +36,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .const import CONF_WAKE_ON_LAN, DOMAIN, LOGGER
+from .triggers.turn_on import async_get_turn_on_trigger
 
 SCAN_INTERVAL = timedelta(seconds=10)
 
@@ -55,6 +65,121 @@ class WebOsTvDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
         self.client = client
         self.turn_on = PluggableAction(self._async_turn_on_changed)
+        self._cancel_wake_check: CALLBACK_TYPE | None = None
+        self._turn_on_registered = False
+
+    @callback
+    def async_register_turn_on(self, device_id: str) -> CALLBACK_TYPE:
+        """Monitor wake support while the media player is enabled."""
+        unregister = self.turn_on.async_register(
+            self.hass, async_get_turn_on_trigger(device_id)
+        )
+        self._turn_on_registered = True
+        remove_listener = self.async_add_listener(self._async_update_wake_issues)
+        remove_state_listener = self.config_entry.async_on_state_change(
+            self._async_update_wake_issues
+        )
+
+        @callback
+        def on_started(_hass: HomeAssistant) -> None:
+            self._async_update_wake_issues()
+
+        remove_start_listener = async_at_started(self.hass, on_started)
+
+        @callback
+        def remove() -> None:
+            self._turn_on_registered = False
+            remove_start_listener()
+            remove_state_listener()
+            remove_listener()
+            unregister()
+            self.async_cancel_wake_check()
+            if self.config_entry.state is ConfigEntryState.LOADED:
+                entry_id = self.config_entry.entry_id
+                ir.async_delete_issue(self.hass, DOMAIN, f"missing_mac_{entry_id}")
+                ir.async_delete_issue(self.hass, DOMAIN, f"wake_timeout_{entry_id}")
+
+        return remove
+
+    async def async_wake(self, context: Context | None) -> None:
+        """Run the turn-on automation or wake the TV with Wake-on-LAN."""
+        if self.turn_on:
+            await self.turn_on.async_run(self.hass, context)
+            return
+        if not (macs := self.mac_addresses):
+            return
+
+        try:
+            if broadcast_address := self.broadcast_address:
+                await self.client.turn_on(macs, broadcast_address=broadcast_address)
+            else:
+                await self.client.turn_on(macs)
+        except WebOsTvWakeError as error:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="wake_failed",
+            ) from error
+
+        if (
+            self._turn_on_registered
+            and self._cancel_wake_check is None
+            and not self.turn_on
+            and not (self.client.is_connected() and self.client.tv_state.is_on)
+        ):
+            self._cancel_wake_check = async_call_later(
+                self.hass, 30, self._async_check_wake
+            )
+
+    @callback
+    def async_cancel_wake_check(self) -> None:
+        """Cancel a pending wake check."""
+        if self._cancel_wake_check:
+            self._cancel_wake_check()
+            self._cancel_wake_check = None
+
+    @callback
+    def _async_create_wake_issue(self, key: str) -> None:
+        """Report a problem turning on this TV."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"{key}_{self.config_entry.entry_id}",
+            config_entry_id=self.config_entry.entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=key,
+            translation_placeholders={"device": self.config_entry.title},
+        )
+
+    @callback
+    def _async_update_wake_issues(self) -> None:
+        """Evaluate wake support after the turn-on trigger has been registered."""
+        if (
+            self.config_entry.state is not ConfigEntryState.LOADED
+            or self.hass.state is not CoreState.running
+        ):
+            return
+
+        entry_id = self.config_entry.entry_id
+        connected = self.client.is_connected()
+        if self.turn_on or self.mac_addresses:
+            ir.async_delete_issue(self.hass, DOMAIN, f"missing_mac_{entry_id}")
+        elif connected:
+            self._async_create_wake_issue("missing_mac")
+
+        if self.turn_on or (connected and self.client.tv_state.is_on):
+            self.async_cancel_wake_check()
+            ir.async_delete_issue(self.hass, DOMAIN, f"wake_timeout_{entry_id}")
+
+    async def _async_check_wake(self, _now: datetime) -> None:
+        """Check whether the TV woke up after sending the magic packet."""
+        wake_check = self._cancel_wake_check
+        await self.async_refresh()
+        if self._cancel_wake_check is not wake_check:
+            return
+
+        self._cancel_wake_check = None
+        self._async_create_wake_issue("wake_timeout")
 
     @property
     def mac_addresses(self) -> list[str]:

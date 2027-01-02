@@ -18,6 +18,7 @@ from telegram import (
 )
 from telegram.constants import ChatType
 
+from homeassistant.components.telegram_bot.bot import GuardedBot
 from homeassistant.components.telegram_bot.const import (
     ATTR_PARSER,
     CONF_API_ENDPOINT,
@@ -114,7 +115,7 @@ def mock_external_calls() -> Generator[None]:
         chat=Chat(id=123456, type=ChatType.PRIVATE),
     )
 
-    class BotMock(Bot):
+    class BotMock(GuardedBot):
         """Mock bot class."""
 
         __slots__ = ()
@@ -136,7 +137,9 @@ def mock_external_calls() -> Generator[None]:
         ]
 
     with (
+        # Tests patch methods on bot.Bot, so it must be the mock class too.
         patch("homeassistant.components.telegram_bot.bot.Bot", BotMock),
+        patch("homeassistant.components.telegram_bot.bot.GuardedBot", BotMock),
         patch.object(BotMock, "get_chat", return_value=test_chat),
         patch.object(BotMock, "get_me", return_value=test_user),
         patch.object(BotMock, "bot", test_user),
@@ -151,8 +154,9 @@ def mock_external_calls() -> Generator[None]:
         patch.object(BotMock, "send_animation", return_value=message),
         patch.object(BotMock, "send_location", return_value=message),
         patch.object(BotMock, "send_poll", return_value=message),
+        # Patched on Bot, so that the GuardedBot override stays in use.
         patch.object(
-            BotMock,
+            Bot,
             "get_updates",
             return_value=(
                 Update(

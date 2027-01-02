@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from ..const import DOMAIN
 from ..coordinator import GrowattConfigEntry, GrowattCoordinator
 from .inverter import INVERTER_SENSOR_TYPES
+from .max import MAX_SENSOR_TYPES
 from .mix import MIX_SENSOR_TYPES
 from .sensor_entity_description import GrowattSensorEntityDescription
 from .sph import SPH_SENSOR_TYPES
@@ -34,6 +35,8 @@ def _create_sensors_for_device(
         sensor_descriptions = INVERTER_SENSOR_TYPES
     elif coordinator.device_type in ("tlx", "min"):
         sensor_descriptions = TLX_SENSOR_TYPES
+    elif coordinator.device_type == "max":
+        sensor_descriptions = MAX_SENSOR_TYPES
     elif coordinator.device_type == "storage":
         sensor_descriptions = STORAGE_SENSOR_TYPES
     elif coordinator.device_type == "mix":

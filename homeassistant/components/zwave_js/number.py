@@ -1,6 +1,7 @@
 """Support for Z-Wave controls using the number platform."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
@@ -36,15 +37,34 @@ from .const import (
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
 from .models import (
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
 
 PARALLEL_UPDATES = 0
+
+
+def _reserved_values(value: Value) -> dict[str, Any] | None:
+    """Return the metadata states as the reserved values state attribute."""
+    if not value.metadata.states:
+        return None
+    return {ATTR_RESERVED_VALUES: {int(k): v for k, v in value.metadata.states.items()}}
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZWaveNumberEntityDescription(NumberEntityDescription, ZWaveEntityDescription):
+    """Describe a Z-Wave number entity."""
+
+    attributes_fn: Callable[[Value], dict[str, Any] | None] = lambda value: None
 
 
 async def async_setup_entry(
@@ -56,7 +76,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_number(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_number(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave number entity."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -74,11 +94,13 @@ async def async_setup_entry(
 class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
     """Representation of a Z-Wave number entity."""
 
+    entity_description: ZWaveNumberEntityDescription
+
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -87,9 +109,6 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
             self._target_value = self.info.primary_value
         else:
             self._target_value = self.get_zwave_value(TARGET_VALUE_PROPERTY)
-
-        # Entity class attributes
-        self._attr_name = self.generate_name(include_value_name=True)
 
     @property
     @override
@@ -126,53 +145,11 @@ class ZwaveNumberEntity(ZWaveBaseEntity, NumberEntity):
             raise HomeAssistantError("Missing target value on device.")
         await self._async_set_value(target_value, value)
 
-
-class ZWaveValveControlNumberEntity(ZwaveNumberEntity):
-    """Representation of a Z-Wave thermostat valve control number."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveValveControlNumberEntity entity."""
-        super().__init__(config_entry, driver, info)
-
-        # Entity class attributes
-        self._attr_name = self.generate_name(alternate_value_name="Valve control")
-
-
-class ZWaveConfigParameterNumberEntity(ZwaveNumberEntity):
-    """Representation of a Z-Wave config parameter number."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveConfigParameterNumber entity."""
-        super().__init__(config_entry, driver, info)
-
-        property_key_name = self.info.primary_value.property_key_name
-        # Entity class attributes
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[property_key_name] if property_key_name else None,
-        )
-
     @property
     @override
     def extra_state_attributes(self) -> Mapping[str, Any] | None:
         """Return extra state attributes for entity."""
-        if not self.info.primary_value.metadata.states:
-            return None
-        return {
-            ATTR_RESERVED_VALUES: {
-                int(k): v for k, v in self.info.primary_value.metadata.states.items()
-            }
-        }
+        return self.entity_description.attributes_fn(self.info.primary_value)
 
 
 class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
@@ -182,7 +159,7 @@ class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveVolumeNumberEntity entity."""
         super().__init__(config_entry, driver, info)
@@ -194,7 +171,6 @@ class ZwaveVolumeNumberEntity(ZWaveBaseEntity, NumberEntity):
         self._attr_native_min_value = 0
         self._attr_native_max_value = 1
         self._attr_native_step = 0.01
-        self._attr_name = self.generate_name(include_value_name=True)
 
     @property
     @override
@@ -227,17 +203,6 @@ def _is_value_allowed(value: int, allowed: list[AllowedValue]) -> bool:
 
 class ZWaveWakeUpIntervalNumberEntity(ZWaveBaseEntity, NumberEntity):
     """Representation of a Z-Wave Wake Up interval number entity."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveWakeUpIntervalNumberEntity entity."""
-        super().__init__(config_entry, driver, info)
-        # Use the translated name, the value metadata doesn't always have a label
-        del self._attr_name
 
     @property
     @override
@@ -300,9 +265,9 @@ def _is_numeric_config_parameter(value: Value) -> bool:
     )
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Indicator CC (exclude property keys 3-5)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.INDICATOR},
@@ -311,15 +276,16 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             readable=True,
             writeable=True,
         ),
-        entity_description=NumberEntityDescription(
+        entity_description=ZWaveNumberEntityDescription(
             key="indicator",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZwaveNumberEntity,
     ),
     # Sound Switch CC default volume
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SOUND_SWITCH},
@@ -327,11 +293,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             type={ValueType.NUMBER},
         ),
         required_values=[SIREN_TONE_SCHEMA],
-        entity_description=NumberEntityDescription(key="default_volume"),
+        entity_description=ZWaveNumberEntityDescription(
+            key="default_volume", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
         entity_class=ZwaveVolumeNumberEntity,
     ),
     # Wake Up CC interval
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.WAKE_UP},
@@ -350,27 +318,31 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveWakeUpIntervalNumberEntity,
     ),
     # Configuration CC parameters
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         primary_value=CONFIG_PARAMETER_WRITEABLE_VALUE_SCHEMA,
         primary_value_filter=_is_numeric_config_parameter,
-        entity_description=NumberEntityDescription(
+        entity_description=ZWaveNumberEntityDescription(
             key="config_parameter",
             entity_category=EntityCategory.CONFIG,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.PROPERTY,
+            attributes_fn=_reserved_values,
         ),
-        entity_class=ZWaveConfigParameterNumberEntity,
+        entity_class=ZwaveNumberEntity,
     ),
 ]
 
 # Tried after the schemas of all platforms.
-GENERIC_DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+GENERIC_DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Valve control for thermostats
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.NUMBER,
         device_class_generic={"Thermostat"},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        entity_description=NumberEntityDescription(key="valve_control"),
-        entity_class=ZWaveValveControlNumberEntity,
+        entity_description=ZWaveNumberEntityDescription(
+            key="valve_control", name="Valve control"
+        ),
+        entity_class=ZwaveNumberEntity,
     ),
 ]

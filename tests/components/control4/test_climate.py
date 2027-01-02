@@ -22,7 +22,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import setup_integration
 
-ENTITY_ID = "climate.test_controller_residential_thermostat_v2"
+ENTITY_ID = "climate.studio_residential_thermostat_v2"
 
 
 def _make_climate_data(
@@ -33,6 +33,7 @@ def _make_climate_data(
     cool_setpoint: float = 75.0,
     heat_setpoint: float = 68.0,
     scale: str = "FAHRENHEIT",
+    fan_state: str = "Off",
 ) -> dict[int, dict[str, Any]]:
     """Build mock climate variable data for item ID 123 (Fahrenheit)."""
     return {
@@ -44,6 +45,7 @@ def _make_climate_data(
             "COOL_SETPOINT_F": cool_setpoint,
             "HEAT_SETPOINT_F": heat_setpoint,
             "SCALE": scale,
+            "FAN_STATE": fan_state,
         }
     }
 
@@ -89,7 +91,17 @@ async def test_climate_entities(
             id="off",
         ),
         pytest.param(
-            _make_climate_data(hvac_state="Heat"),
+            _make_climate_data(hvac_state="Off"),
+            HVACAction.IDLE,
+            id="on_but_not_running",
+        ),
+        pytest.param(
+            _make_climate_data(hvac_state="Off", fan_state="On"),
+            HVACAction.FAN,
+            id="only_fan_running",
+        ),
+        pytest.param(
+            _make_climate_data(hvac_state="Heat", fan_state="On"),
             HVACAction.HEATING,
             id="heat",
         ),
@@ -376,40 +388,6 @@ async def test_climate_missing_variables(
     assert state.attributes.get("current_temperature") is None
     assert state.attributes.get("current_humidity") is None
     assert state.attributes["temperature"] == 68.0
-
-
-@pytest.mark.parametrize(
-    "mock_climate_variables",
-    [
-        {
-            123: {
-                "HVAC_STATE": "Off",
-                "HVAC_MODE": "Heat",
-                "TEMPERATURE_F": 72.0,
-                "HUMIDITY": "Undefined",
-                "COOL_SETPOINT_F": 75.0,
-                "HEAT_SETPOINT_F": 68.0,
-                "SCALE": "FAHRENHEIT",
-            }
-        }
-    ],
-)
-@pytest.mark.usefixtures(
-    "mock_c4_account",
-    "mock_c4_director",
-    "mock_climate_update_variables",
-    "init_integration",
-)
-async def test_climate_undefined_humidity(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test climate entity handles 'Undefined' humidity string gracefully."""
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    assert state.state == HVACMode.HEAT
-    assert state.attributes.get("current_temperature") == 72.0
-    assert state.attributes.get("current_humidity") is None
 
 
 @pytest.mark.parametrize(

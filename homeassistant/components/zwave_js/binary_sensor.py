@@ -54,7 +54,12 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 
 from .const import CONFIG_PARAMETER_READABLE_VALUE_SCHEMA, DOMAIN
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import (
+    ZWaveBaseEntity,
+    ZwaveDiscoveryInfo,
+    ZWaveEntityDescription,
+    ZWaveNameSource,
+)
 from .helpers import (
     get_opening_state_notification_value,
     get_unique_id,
@@ -62,8 +67,8 @@ from .helpers import (
 )
 from .models import (
     FirmwareVersionRange,
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
 )
@@ -166,6 +171,15 @@ def _notification_is_on_if_known_state(
 
 
 @dataclass(frozen=True, kw_only=True)
+class ZWaveBinarySensorEntityDescription(
+    BinarySensorEntityDescription, ZWaveEntityDescription
+):
+    """Describe a Z-Wave binary sensor entity."""
+
+    is_on_fn: Callable[[ZwaveValue], bool] = lambda value: bool(value.value)
+
+
+@dataclass(frozen=True, kw_only=True)
 class NotificationZWaveJSEntityDescription(BinarySensorEntityDescription):
     """Represent a Z-Wave JS binary sensor entity description."""
 
@@ -183,13 +197,6 @@ class KnownStateNotificationZWaveJSEntityDescription(
     is_on_fn: Callable[[ZwaveValue, str], bool | None] = (
         _notification_is_on_if_known_state
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class PropertyZWaveJSEntityDescription(BinarySensorEntityDescription):
-    """Represent the entity description for property name sensors."""
-
-    on_states: tuple[str, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -458,7 +465,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_binary_sensor(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_binary_sensor(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Binary Sensor."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -496,14 +503,6 @@ async def async_setup_entry(
             entity = ZWaveLegacyDoorStateBinarySensor(config_entry, driver, info)
             entities.append(entity)
             _async_check_legacy_entity_repair(hass, driver, entity)
-        elif info.entity_class is ZWavePropertyBinarySensor and isinstance(
-            info.entity_description, PropertyZWaveJSEntityDescription
-        ):
-            entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
-        elif info.entity_class is ZWaveConfigParameterBinarySensor:
-            entities.append(
-                ZWaveConfigParameterBinarySensor(config_entry, driver, info)
-            )
 
         async_add_entities(entities)
 
@@ -519,17 +518,7 @@ async def async_setup_entry(
 class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
     """Representation of a Z-Wave binary_sensor."""
 
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveBooleanBinarySensor entity."""
-        super().__init__(config_entry, driver, info)
-
-        if info.entity_description.name is Undefined:
-            self._attr_name = self.generate_name(include_value_name=True)
+    entity_description: ZWaveBinarySensorEntityDescription
 
     @property
     @override
@@ -537,7 +526,7 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         """Return if the sensor is on or off."""
         if self.info.primary_value.value is None:
             return None
-        return bool(self.info.primary_value.value)
+        return self.entity_description.is_on_fn(self.info.primary_value)
 
 
 class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
@@ -549,7 +538,7 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
         state_key: str,
     ) -> None:
         """Initialize a ZWaveNotificationBinarySensor entity."""
@@ -559,10 +548,8 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         # Notification sensors are named after their notification state. A
         # description may set its own name to override that.
         if self.entity_description.name is Undefined:
-            self._attr_name = self.generate_name(
-                alternate_value_name=self.info.primary_value.metadata.states[
-                    self.state_key
-                ]
+            self._attr_name = self._generate_name(
+                self.info.primary_value.metadata.states[self.state_key]
             )
         self._attr_unique_id = f"{self._attr_unique_id}.{self.state_key}"
 
@@ -589,7 +576,7 @@ class ZWaveLegacyDoorStateBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a legacy Door state binary sensor entity."""
         super().__init__(config_entry, driver, info)
@@ -631,7 +618,7 @@ class ZWaveOpeningStateBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize an Opening state binary sensor entity."""
         super().__init__(config_entry, driver, info)
@@ -678,50 +665,6 @@ class ZWaveOpeningStateBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
             return None
 
 
-class ZWavePropertyBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
-    """Representation of a Z-Wave binary_sensor from a property."""
-
-    entity_description: PropertyZWaveJSEntityDescription
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWavePropertyBinarySensor entity."""
-        super().__init__(config_entry, driver, info)
-        self._attr_name = self.generate_name(include_value_name=True)
-
-    @property
-    @override
-    def is_on(self) -> bool | None:
-        """Return if the sensor is on or off."""
-        if self.info.primary_value.value is None:
-            return None
-        return self.info.primary_value.value in self.entity_description.on_states
-
-
-class ZWaveConfigParameterBinarySensor(ZWaveBooleanBinarySensor):
-    """Representation of a Z-Wave config parameter binary sensor."""
-
-    def __init__(
-        self,
-        config_entry: ZwaveJSConfigEntry,
-        driver: Driver,
-        info: NewZwaveDiscoveryInfo,
-    ) -> None:
-        """Initialize a ZWaveConfigParameterBinarySensor entity."""
-        super().__init__(config_entry, driver, info)
-
-        property_key_name = self.info.primary_value.property_key_name
-        # Entity class attributes
-        self._attr_name = self.generate_name(
-            alternate_value_name=self.info.primary_value.property_name,
-            additional_info=[property_key_name] if property_key_name else None,
-        )
-
-
 OPENING_STATE_NOTIFICATION_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.NOTIFICATION},
     property={"Access Control"},
@@ -742,11 +685,11 @@ def _is_read_only_boolean_config_parameter(value: ZwaveValue) -> bool:
     )
 
 
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Zooz ZSE43 Tilt/Shock Sensor. Its vibration sensor is reported
     # through the Home Security "Cover status" notification, so expose
     # that notification as a vibration sensor.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         manufacturer_id={0x027A},
         product_id={0xE003},
@@ -770,7 +713,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -791,7 +734,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -812,7 +755,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -834,7 +777,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveOpeningStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -863,7 +806,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # All schemas below use ZWaveLegacyDoorStateBinarySensor and are
     # disabled by default (entity_registry_enabled_default=False).
     # -------------------------------------------------------------------
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -889,7 +832,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveLegacyDoorStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -914,7 +857,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveLegacyDoorStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -940,7 +883,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveLegacyDoorStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -965,7 +908,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveLegacyDoorStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -988,7 +931,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveLegacyDoorStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1011,7 +954,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveLegacyDoorStateBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1042,7 +985,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # device_class=DOOR, while the other state entities (e.g. "closed") do not.
     # The first schema uses allow_multi=True so it does not consume the value, allowing
     # the second schema to also match and create entities for the remaining states.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1065,7 +1008,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1086,7 +1029,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1109,7 +1052,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1130,7 +1073,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1149,7 +1092,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1187,7 +1130,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveNotificationBinarySensor,
     ),
     # -------------------------------------------------------------------
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         # Hoppe eHandle ConnectSense (0x0313:0x0701:0x0002) - window tilt sensor.
         # The window tilt state is exposed as a binary
         # sensor that is disabled by default
@@ -1202,14 +1145,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             property={"Tilt"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="window_door_is_tilted",
             name="Window/door is tilted",
             device_class=BinarySensorDeviceClass.WINDOW,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         # Fibaro FGMS001 Motion Sensor:
         # On firmware <= 2.8 the device supports Binary Sensor CC v1, which
         # does not give us any information about the type of the sensor.
@@ -1235,98 +1178,104 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             property={"Any"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="motion",
             name=None,
             device_class=BinarySensorDeviceClass.MOTION,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             property={"backup"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_backup",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             property={"disconnected"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_disconnected",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             property={"isLow"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_is_low",
             device_class=BinarySensorDeviceClass.BATTERY,
             entity_category=EntityCategory.DIAGNOSTIC,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             property={"lowFluid"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_low_fluid",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             property={"overheating"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_overheating",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BATTERY},
             property={"rechargeable"},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="battery_rechargeable",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1335,36 +1284,41 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             },
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(key="boolean"),
+        entity_description=ZWaveBinarySensorEntityDescription(
+            key="boolean", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
     # When CC is Sensor Binary and device class generic is Binary Sensor, entity should
     # be enabled by default
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         device_class_generic={"Binary Sensor"},
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_BINARY},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(key="sensor_binary"),
+        entity_description=ZWaveBinarySensorEntityDescription(
+            key="sensor_binary", name_source=ZWaveNameSource.VALUE_LABEL
+        ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
     # Legacy binary sensors are phased out (replaced by notification sensors)
     # Disable by default to not confuse users
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.SENSOR_BINARY},
             type={ValueType.BOOLEAN},
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="sensor_binary_legacy",
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.INDICATOR},
@@ -1372,26 +1326,28 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             readable=True,
             writeable=False,
         ),
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="indicator",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.VALUE_LABEL,
         ),
         entity_class=ZWaveBooleanBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.LOCK, CommandClass.DOOR_LOCK},
             property={DOOR_STATUS_PROPERTY},
             type={ValueType.ANY},
         ),
-        entity_description=PropertyZWaveJSEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key=DOOR_STATUS_PROPERTY,
-            on_states=("open",),
             device_class=BinarySensorDeviceClass.DOOR,
+            name_source=ZWaveNameSource.VALUE_LABEL,
+            is_on_fn=lambda value: value.value == "open",
         ),
-        entity_class=ZWavePropertyBinarySensor,
+        entity_class=ZWaveBooleanBinarySensor,
     ),
     # Notification sensors
     # https://github.com/zwave-js/specs/blob/master/Registries/Notification%20Command%20Class%2C%20list%20of%20assigned%20Notifications.xlsx
@@ -1403,7 +1359,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # Security, System, Emergency and Siren catch-alls and the generic catch-all
     # for notification types without own schemas are not diagnostic.
     # The Access Control schemas are further up in this list.
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1430,7 +1386,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1462,7 +1418,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1490,7 +1446,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1519,7 +1475,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1535,7 +1491,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_description=DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION,
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1562,7 +1518,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1592,7 +1548,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1625,7 +1581,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1649,7 +1605,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1681,7 +1637,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1713,7 +1669,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1746,7 +1702,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1776,7 +1732,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={
@@ -1806,7 +1762,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1826,7 +1782,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1846,7 +1802,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1866,7 +1822,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1886,7 +1842,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1911,7 +1867,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1939,7 +1895,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1964,7 +1920,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -1989,7 +1945,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2017,7 +1973,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2042,7 +1998,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2071,7 +2027,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2095,7 +2051,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2120,7 +2076,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2159,7 +2115,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2183,7 +2139,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2213,7 +2169,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2238,7 +2194,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2266,7 +2222,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2291,7 +2247,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2316,7 +2272,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2345,7 +2301,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2379,7 +2335,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2405,7 +2361,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2432,7 +2388,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2455,7 +2411,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2476,7 +2432,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2497,7 +2453,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
@@ -2531,15 +2487,16 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveNotificationBinarySensor,
     ),
     # Configuration CC parameters
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=CONFIG_PARAMETER_READABLE_VALUE_SCHEMA,
         primary_value_filter=_is_read_only_boolean_config_parameter,
-        entity_description=BinarySensorEntityDescription(
+        entity_description=ZWaveBinarySensorEntityDescription(
             key="config_parameter",
             entity_category=EntityCategory.DIAGNOSTIC,
             entity_registry_enabled_default=False,
+            name_source=ZWaveNameSource.PROPERTY,
         ),
-        entity_class=ZWaveConfigParameterBinarySensor,
+        entity_class=ZWaveBooleanBinarySensor,
     ),
 ]

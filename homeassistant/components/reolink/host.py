@@ -343,8 +343,15 @@ class ReolinkHost:
         try:
             if self._api.supported(None, "bc_webhook"):
                 self.register_webhook(BC)
+        except ReolinkWebhookException as err:
+            _LOGGER.info(
+                "Failed to register Baichuan webhook, using internal reolink_aio webhook server: %s",
+                err,
+            )
+
+        try:
             await self._api.baichuan.subscribe_events(self._webhook_url.get(BC, ""))
-        except ReolinkError, ReolinkWebhookException:
+        except ReolinkError:
             await self._async_check_tcp_push()
         else:
             self._cancel_tcp_push_check = async_call_later(
@@ -808,7 +815,7 @@ class ReolinkHost:
 
         try:
             self._webhook_url[id] = webhook.async_generate_url(
-                self._hass, event_id, prefer_external=False
+                self._hass, event_id, prefer_external=False, allow_ip=True
             )
         except NoURLAvailableError as err:
             self.unregister_webhook(id)

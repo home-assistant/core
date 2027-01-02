@@ -101,3 +101,34 @@ def test_get_swing_on_mode_none_when_no_swing_modes() -> None:
         )
         == "vertical"
     )
+
+
+@pytest.mark.parametrize(
+    ("min_temp", "max_temp", "expected"),
+    [
+        # 78F is 25.56C, which the Home app sends as 25.6
+        (66, 78, (18.9, 25.6)),
+        # 65F is 18.33C, which the Home app sends as 18.3
+        (65, 80, (18.3, 26.7)),
+        # 79F is 26.11C, which the Home app sends as 26.1
+        (66, 79, (18.9, 26.1)),
+        # Limits that are exact in Celsius are kept
+        (50, 86, (10.0, 30.0)),
+    ],
+)
+def test_get_temperature_range_from_state_fahrenheit(
+    min_temp: float, max_temp: float, expected: tuple[float, float]
+) -> None:
+    """Test Fahrenheit limits match the values the Home app uses for them."""
+    state = State(
+        "climate.test",
+        "cool",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: min_temp,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: max_temp,
+        },
+    )
+    assert (
+        get_temperature_range_from_state(state, UnitOfTemperature.FAHRENHEIT, 7.0, 35.0)
+        == expected
+    )

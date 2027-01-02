@@ -528,3 +528,22 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+async def test_thermostat_enum_is_not_a_measurement(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Reject non-numeric data points for thermostat measurements."""
+    for code in ("outtemp", "humtemp"):
+        mock_device.status_range[code].type = "Enum"
+        mock_device.status_range[code].values = '{"range":["low","high"]}'
+        mock_device.status[code] = "low"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.get("sensor.fu_zhi_thermostat_external_temperature") is None
+    assert hass.states.get("sensor.fu_zhi_thermostat_humidity") is None
+    assert "Error adding entity sensor.fu_zhi_thermostat" not in caplog.text

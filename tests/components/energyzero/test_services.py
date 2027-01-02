@@ -104,20 +104,30 @@ async def test_service_price_type_mapping(
         else mock_energyzero.get_electricity_prices
     )
     assert method.await_args.kwargs["price_type"] is expected_price_type
-    assert method.await_args.kwargs["local_tz"] == ZoneInfo(hass.config.time_zone)
+    expected_tz = (
+        "Europe/Amsterdam"
+        if service == EnergyZeroService.GET_GAS_PRICES
+        else hass.config.time_zone
+    )
+    assert method.await_args.kwargs["local_tz"] == ZoneInfo(expected_tz)
 
 
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
-    "service", [EnergyZeroService.GET_GAS_PRICES, EnergyZeroService.GET_ENERGY_PRICES]
+    ("service", "expected_date"),
+    [
+        (EnergyZeroService.GET_GAS_PRICES, date(2023, 1, 1)),
+        (EnergyZeroService.GET_ENERGY_PRICES, date(2023, 1, 2)),
+    ],
 )
 async def test_service_dates_normalized_to_hass_timezone(
     hass: HomeAssistant,
     mock_energyzero: AsyncMock,
     mock_config_entry: MockConfigEntry,
     service: str,
+    expected_date: date,
 ) -> None:
-    """Test service input datetimes are normalized to the HA timezone."""
+    """Test local dates are mapped to the correct market day."""
     await hass.config.async_set_time_zone("Europe/Amsterdam")
 
     await hass.services.async_call(
@@ -138,16 +148,65 @@ async def test_service_dates_normalized_to_hass_timezone(
         if service == EnergyZeroService.GET_GAS_PRICES
         else mock_energyzero.get_electricity_prices
     )
-    assert method.await_args.kwargs["start_date"] == date(2023, 1, 2)
+    assert method.await_args.kwargs["start_date"] == expected_date
     assert method.await_args.kwargs["local_tz"] == ZoneInfo("Europe/Amsterdam")
 
 
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
-    ("service", "expected_prices"),
+    ("start", "end", "day"),
+    [
+        pytest.param(
+            "2026-03-28T05:00:00Z",
+            "2026-03-29T04:00:00Z",
+            date(2026, 3, 28),
+            id="spring",
+        ),
+        pytest.param(
+            "2026-10-24T04:00:00Z",
+            "2026-10-25T05:00:00Z",
+            date(2026, 10, 24),
+            id="autumn",
+        ),
+    ],
+)
+async def test_gas_day_range(
+    hass: HomeAssistant,
+    mock_energyzero: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    start: str,
+    end: str,
+    day: date,
+) -> None:
+    """A range ending at 06:00 in Amsterdam excludes the next gas day."""
+    mock_energyzero.reset_mock()
+    await hass.services.async_call(
+        DOMAIN,
+        EnergyZeroService.GET_GAS_PRICES,
+        {
+            EnergyZeroServiceArgument.CONFIG_ENTRY: mock_config_entry.entry_id,
+            "incl_vat": True,
+            "start": start,
+            "end": end,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    mock_energyzero.get_gas_prices.assert_awaited_once_with(
+        start_date=day,
+        end_date=day,
+        price_type=PriceType.MARKET_WITH_VAT,
+        local_tz=ZoneInfo("Europe/Amsterdam"),
+    )
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("service", "expected_dates", "expected_prices"),
     [
         (
             EnergyZeroService.GET_GAS_PRICES,
+            [date(2026, 4, 10)],
             [
                 {
                     "price": 0.45193447944,
@@ -159,6 +218,7 @@ async def test_service_dates_normalized_to_hass_timezone(
         ),
         (
             EnergyZeroService.GET_ENERGY_PRICES,
+            [date(2026, 4, 10), date(2026, 4, 11)],
             [
                 {
                     "price": 0.12572,
@@ -187,6 +247,7 @@ async def test_service_filters_datetime_range(
     mock_energyzero: AsyncMock,
     mock_config_entry: MockConfigEntry,
     service: str,
+    expected_dates: list[date],
     expected_prices: list[dict[str, str | float]],
 ) -> None:
     """Test services request each day and filter to the datetime range."""
@@ -215,10 +276,9 @@ async def test_service_filters_datetime_range(
         if service == EnergyZeroService.GET_GAS_PRICES
         else mock_energyzero.get_electricity_prices
     )
-    assert [item.kwargs["start_date"] for item in method.await_args_list] == [
-        date(2026, 4, 10),
-        date(2026, 4, 11),
-    ]
+    assert [
+        item.kwargs["start_date"] for item in method.await_args_list
+    ] == expected_dates
     assert all(
         item.kwargs["end_date"] == item.kwargs["start_date"]
         for item in method.await_args_list
@@ -234,12 +294,12 @@ async def test_service_filters_datetime_range(
     [
         (
             EnergyZeroService.GET_GAS_PRICES,
-            1,
+            2,
             {
-                "price": 0.430304930424,
-                "timestamp": "2026-04-11 04:00:00+00:00",
-                "start": "2026-04-11 04:00:00+00:00",
-                "end": "2026-04-12 04:00:00+00:00",
+                "price": 0.45193447944,
+                "timestamp": "2026-04-10 04:00:00+00:00",
+                "start": "2026-04-10 04:00:00+00:00",
+                "end": "2026-04-11 04:00:00+00:00",
             },
             {
                 "price": 0.430304930424,
@@ -304,7 +364,9 @@ async def test_service_equal_start_end_selects_full_local_day(
         if service == EnergyZeroService.GET_GAS_PRICES
         else mock_energyzero.get_electricity_prices
     )
-    assert len(method.await_args_list) == 1
+    assert method.await_count == (
+        2 if service == EnergyZeroService.GET_GAS_PRICES else 1
+    )
     assert method.await_args.kwargs["start_date"] == date(2026, 4, 11)
     assert method.await_args.kwargs["end_date"] == date(2026, 4, 11)
 
@@ -385,11 +447,17 @@ async def test_service_date_and_equal_datetime_selects_full_local_day(
     assert response == {
         "prices": [
             {
+                "price": 0.45193447944,
+                "timestamp": "2026-04-10 04:00:00+00:00",
+                "start": "2026-04-10 04:00:00+00:00",
+                "end": "2026-04-11 04:00:00+00:00",
+            },
+            {
                 "price": 0.430304930424,
                 "timestamp": "2026-04-11 04:00:00+00:00",
                 "start": "2026-04-11 04:00:00+00:00",
                 "end": "2026-04-12 04:00:00+00:00",
-            }
+            },
         ]
     }
     assert mock_energyzero.get_gas_prices.await_args.kwargs["start_date"] == date(
@@ -871,7 +939,7 @@ async def test_gas_action_deduplicates_overlapping_days(
     mock_config_entry.add_to_hass(hass)
     with patch(
         "energyzero.api.rest.RESTClient._request",
-        side_effect=[electricity, gas, electricity, gas, gas],
+        side_effect=[electricity, gas, electricity, gas, gas, gas],
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()

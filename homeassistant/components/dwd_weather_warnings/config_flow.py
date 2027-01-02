@@ -1,5 +1,6 @@
 """Config flow for the dwd_weather_warnings integration."""
 
+from functools import partial
 from typing import Any, override
 
 from dwdwfsapi import DwdWeatherWarningsAPI
@@ -9,7 +10,12 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .const import CONF_REGION_DEVICE_TRACKER, CONF_REGION_IDENTIFIER, DOMAIN
+from .const import (
+    CONF_REGION_DEVICE_TRACKER,
+    CONF_REGION_IDENTIFIER,
+    DEFAULT_TIMEOUT,
+    DOMAIN,
+)
 from .exceptions import CoordinatesNotFoundError, EntityNotFoundError
 from .util import get_position_data
 
@@ -38,7 +44,11 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Validate region identifier using the API
                 identifier = user_input[CONF_REGION_IDENTIFIER]
                 api = await self.hass.async_add_executor_job(
-                    DwdWeatherWarningsAPI, identifier
+                    partial(
+                        DwdWeatherWarningsAPI,
+                        identifier=identifier,
+                        timeout=DEFAULT_TIMEOUT,
+                    )
                 )
 
                 if not api:
@@ -72,7 +82,11 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
                     else:
                         # Validate position using the API
                         if not await self.hass.async_add_executor_job(
-                            DwdWeatherWarningsAPI, position
+                            partial(
+                                DwdWeatherWarningsAPI,
+                                identifier=position,
+                                timeout=DEFAULT_TIMEOUT,
+                            )
                         ):
                             errors["base"] = "invalid_identifier"
 

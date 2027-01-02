@@ -97,7 +97,7 @@ async def test_unreadable_boiler_widget(
     widget_code: str,
     missing: set[str],
 ) -> None:
-    """Test a boiler the library can't read only affects its own entities."""
+    """Test the entities of a boiler are added once the library can read it."""
     config = await async_load_json_object_fixture(hass, "config_gs3.json", DOMAIN)
     for widget in config["widgets"]:
         if widget["code"] == widget_code:
@@ -110,15 +110,54 @@ async def test_unreadable_boiler_widget(
     await async_init_integration(hass, mock_config_entry_bluetooth)
 
     assert mock_config_entry_bluetooth.state is ConfigEntryState.LOADED
-    keys = {
-        entry.unique_id.removeprefix(f"{mock_lamarzocco.serial_number}_")
-        for entry in er.async_entries_for_config_entry(
-            entity_registry, mock_config_entry_bluetooth.entry_id
-        )
-    }
+
+    def entity_keys() -> set[str]:
+        return {
+            entry.unique_id.removeprefix(f"{mock_lamarzocco.serial_number}_")
+            for entry in er.async_entries_for_config_entry(
+                entity_registry, mock_config_entry_bluetooth.entry_id
+            )
+        }
+
+    keys = entity_keys()
     assert not keys & missing
     assert {"main", "smart_standby_time", "water_tank"} <= keys
+
+    mock_lamarzocco.dashboard.config = all_widgets
+    websocket_update = mock_lamarzocco.connect_dashboard_websocket.call_args.kwargs[
+        "update_callback"
+    ]
+    # A second update must not add the entities again
+    for _ in range(2):
+        websocket_update()
+        await hass.async_block_till_done()
+
+    assert entity_keys() == keys | missing
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize("device_fixture", [ModelName.LINEA_MINI])
+async def test_brew_by_weight_added_later(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test brew by weight, which Bluetooth doesn't report, is added with cloud data."""
+    serial_number = mock_lamarzocco.serial_number.lower()
+    entity_ids = {
+        f"number.{serial_number}_brew_by_weight_dose_1",
+        f"number.{serial_number}_brew_by_weight_dose_2",
+        f"select.{serial_number}_brew_by_weight_dose_mode",
+    }
+    doses = mock_lamarzocco.dashboard.config.pop(WidgetType.CM_BREW_BY_WEIGHT_DOSES)
+
+    await async_init_integration(hass, mock_config_entry)
+    assert not entity_ids & set(hass.states.async_entity_ids())
+
+    mock_lamarzocco.dashboard.config[WidgetType.CM_BREW_BY_WEIGHT_DOSES] = doses
+    mock_lamarzocco.connect_dashboard_websocket.call_args.kwargs["update_callback"]()
+    await hass.async_block_till_done()
+    assert entity_ids <= set(hass.states.async_entity_ids())
 
 
 @pytest.mark.parametrize("device_fixture", [ModelName.LINEA_MICRA])

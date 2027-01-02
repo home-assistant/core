@@ -10,9 +10,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zha.application.gateway import Gateway
 from zigpy.application import ControllerApplication
+from zigpy.backups import NetworkBackup
 from zigpy.config import CONF_DEVICE, CONF_DEVICE_PATH
 from zigpy.device import ZigbeeDevice
-from zigpy.exceptions import TransientConnectionError
+from zigpy.exceptions import NetworkSettingsInconsistent, TransientConnectionError
 
 from homeassistant.components.homeassistant_hardware import (
     DOMAIN as HOMEASSISTANT_HARDWARE_DOMAIN,
@@ -21,6 +22,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_is_firmware_update_in_progress,
     async_register_firmware_update_in_progress,
 )
+from homeassistant.components.homeassistant_hardware.util import ApplicationType
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.usb import USBDevice
 from homeassistant.components.zha.config_flow import ZhaConfigFlowHandler
@@ -36,6 +38,12 @@ from homeassistant.components.zha.helpers import (
     get_zha_data,
     get_zha_gateway,
 )
+from homeassistant.components.zha.repairs.network_settings_inconsistent import (
+    ISSUE_INCONSISTENT_NETWORK_SETTINGS,
+)
+from homeassistant.components.zha.repairs.wrong_silabs_firmware import (
+    ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_FINAL_WRITE,
@@ -46,6 +54,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -808,6 +817,95 @@ async def test_setup_retried_when_radio_connected_at_new_path(
 
         assert config_entry.state is ConfigEntryState.LOADED
         assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == new_path
+
+
+@pytest.mark.parametrize(
+    ("startup_errors", "issue_id", "state_after_reconnect", "issue_remains"),
+    [
+        pytest.param(
+            [RuntimeError()],
+            ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+            ConfigEntryState.LOADED,
+            False,
+            id="wrong_firmware",
+        ),
+        # The wrong firmware was replaced, the user has to act on another repair now
+        pytest.param(
+            [
+                RuntimeError(),
+                NetworkSettingsInconsistent(
+                    message="Network settings are inconsistent",
+                    new_state=NetworkBackup(),
+                    old_state=NetworkBackup(),
+                ),
+            ],
+            ISSUE_INCONSISTENT_NETWORK_SETTINGS,
+            ConfigEntryState.SETUP_ERROR,
+            True,
+            id="inconsistent_network_settings",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("force_usb_polling_watcher")
+async def test_setup_after_error_when_radio_connected_again(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_zigpy_connect: ControllerApplication,
+    issue_registry: ir.IssueRegistry,
+    startup_errors: list[Exception],
+    issue_id: str,
+    state_after_reconnect: ConfigEntryState,
+    issue_remains: bool,
+) -> None:
+    """Test unplugging the radio, as the wrong firmware repair asks to, sets ZHA up."""
+    config_entry.add_to_hass(hass)
+
+    radio = USBDevice(
+        device="/dev/ttyUSB0",
+        vid="10C4",
+        pid="EA60",
+        serial_number="3c0ed67c628beb11b1cd64a0f320645d",
+        manufacturer="Nabu Casa",
+        description="Home Assistant Connect ZBT-1",
+    )
+
+    with (
+        patch("homeassistant.components.usb.async_get_usb", return_value=[]),
+        patch_scanned_serial_ports(return_value=[radio]),
+    ):
+        assert await async_setup_component(hass, "usb", {"usb": {}})
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    with (
+        patch.object(mock_zigpy_connect, "startup", side_effect=startup_errors),
+        patch(
+            "homeassistant.components.zha.repairs.wrong_silabs_firmware.probe_silabs_firmware_type",
+            return_value=ApplicationType.GECKO_BOOTLOADER,
+        ),
+    ):
+        for _ in startup_errors:
+            await hass.config_entries.async_reload(config_entry.entry_id)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    assert (DOMAIN, issue_id) in issue_registry.issues
+
+    for ports, expected_state in (
+        ([], ConfigEntryState.SETUP_ERROR),
+        ([radio], state_after_reconnect),
+    ):
+        with patch_scanned_serial_ports(return_value=ports):
+            await async_request_scan(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+            assert config_entry.state is expected_state
+
+            # Let the USB scan debouncer cool off
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert ((DOMAIN, issue_id) in issue_registry.issues) is issue_remains
 
 
 @pytest.mark.usefixtures("mock_zigpy_connect")

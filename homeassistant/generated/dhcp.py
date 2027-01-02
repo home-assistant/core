@@ -324,6 +324,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "780F77*",
     },
     {
+        "domain": "control4",
+        "registered_devices": True,
+    },
+    {
         "domain": "dlink",
         "hostname": "dsp-w215",
     },

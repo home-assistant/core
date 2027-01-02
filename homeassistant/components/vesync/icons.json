@@ -134,6 +134,9 @@
       }
     },
     "sensor": {
+      "active_basket": {
+        "default": "mdi:tray-full"
+      },
       "carbon_filter_life": {
         "default": "mdi:air-filter"
       },

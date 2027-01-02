@@ -47,6 +47,31 @@
         "name": "Output limit"
       }
     },
+    "select": {
+      "ac_mode": {
+        "name": "AC mode",
+        "state": {
+          "input": "Input",
+          "output": "Output"
+        }
+      },
+      "grid_feed_in": {
+        "name": "Grid feed-in",
+        "state": {
+          "allow": "Allowed",
+          "disabled": "[%key:common::state::disabled%]",
+          "forbidden": "Forbidden"
+        }
+      },
+      "off_grid_mode": {
+        "name": "Off-grid mode",
+        "state": {
+          "eco": "Eco",
+          "normal": "[%key:common::state::normal%]",
+          "off": "[%key:common::state::off%]"
+        }
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "name": "Battery charge power"
@@ -97,6 +122,14 @@
       },
       "solar_power_4": {
         "name": "Solar power 4"
+      }
+    },
+    "switch": {
+      "indicator_light": {
+        "name": "Indicator light"
+      },
+      "temporary_settings": {
+        "name": "Temporary settings"
       }
     }
   },

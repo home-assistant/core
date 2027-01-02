@@ -18,7 +18,7 @@ from .const import (
 )
 from .coordinator import MetDataUpdateCoordinator, MetWeatherConfigEntry
 
-PLATFORMS = [Platform.WEATHER]
+PLATFORMS = [Platform.SENSOR, Platform.WEATHER]
 
 
 async def async_setup_entry(

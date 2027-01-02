@@ -87,6 +87,7 @@ def controller_fixture(
     controller.provisioning.settings.return_value = data_provision_settings
     controller.restrictions.current.return_value = data_restrictions_current
     controller.restrictions.universal.return_value = data_restrictions_universal
+    controller.watering.queue.return_value = []
     controller.zones.all.return_value = data_zones
 
     return controller

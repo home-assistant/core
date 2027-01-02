@@ -1,6 +1,8 @@
 """Tests for the Proxmox VE integration initialization."""
 
+import asyncio
 from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 from aioproxmox.endpoints import NodeEndpoint
@@ -16,9 +18,11 @@ from aioproxmox.exceptions import (
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
     ContainerResource,
+    LXCConfig,
     NodeStorageResources,
     NodeTasks,
     OperationalStatus,
+    QemuConfig,
     QemuResource,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -37,7 +41,10 @@ from homeassistant.components.proxmoxve.const import (
     CONF_REALM,
     DOMAIN,
 )
-from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
+from homeassistant.components.proxmoxve.coordinator import (
+    GUEST_MAC_UPDATE_INTERVAL,
+    STATUS_UPDATE_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -52,6 +59,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import (
     AUDIT_PERMISSIONS,
@@ -750,6 +758,7 @@ async def test_new_node_registers_device_before_children(
     pve2_node_mock.lxc_all.return_value = []
     pve2_node_mock.storage.return_value = NodeStorageResources(storages=[])
     pve2_node_mock.tasks.return_value = NodeTasks(tasks=[])
+    pve2_node_mock.qemu.return_value.config = AsyncMock(return_value=QemuConfig())
 
     default_node_mock = mock_proxmox_client._node_mock
     mock_proxmox_client.nodes.side_effect = lambda node: (
@@ -927,3 +936,355 @@ async def test_changed_permissions_reload_once(
             await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Set up, including the first read of the guest configs.
+
+    Entities are not enabled: that would reload the entry, and read the configs
+    again.
+    """
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _reload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Reload, including the first read of the guest configs."""
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, interval: timedelta
+) -> None:
+    """Move the time on, and run what is due."""
+    freezer.tick(interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _set_node_status(
+    mock_proxmox_client: MagicMock, node: str, status: OperationalStatus
+) -> None:
+    """Set the status the cluster reports for a node."""
+    mock_proxmox_client.cluster_resources.resources = [
+        replace(resource, status=status) if resource.id == f"node/{node}" else resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+    ]
+
+
+def _guest_connections(
+    device_registry: dr.DeviceRegistry, entry_id: str, identifier: str
+) -> set[tuple[str, str]]:
+    """Return the connections of a guest device."""
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_{identifier}"), entry_id
+    )
+    assert device is not None
+    return device.connections
+
+
+def _macs(*macs: str) -> set[tuple[str, str]]:
+    """Return the connections for these MACs."""
+    return {(dr.CONNECTION_NETWORK_MAC, mac) for mac in macs}
+
+
+def _qemu_config(vmid: int, *macs: str) -> QemuConfig:
+    """Return a VM config with a NIC per MAC."""
+    return QemuConfig.from_api(
+        {f"net{i}": f"virtio={mac},bridge=vmbr0" for i, mac in enumerate(macs)},
+        vmid,
+    )
+
+
+async def test_guest_macs_as_device_connections(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the MACs of every NIC of a guest are set at setup."""
+    await _setup(hass, mock_config_entry)
+
+    entry_id = mock_config_entry.entry_id
+    assert _guest_connections(device_registry, entry_id, "vm_100") == _macs(
+        "bc:24:11:00:01:00", "bc:24:11:00:01:01"
+    )
+    assert _guest_connections(device_registry, entry_id, "container_200") == _macs(
+        "bc:24:11:00:02:00"
+    )
+    assert _guest_connections(device_registry, entry_id, "vm_101") == set()
+
+
+async def test_guest_macs_read_every_hour(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test changed MACs and new guests are read every hour, not every refresh."""
+    node = mock_proxmox_client._node_mock
+    vms = node.qemu_all.return_value
+    node.qemu_all.return_value = vms[:1]
+    await _setup(hass, mock_config_entry)
+    vm_web_config = mock_proxmox_client._qemu_mocks[100].config
+    vm_web_config.return_value = _qemu_config(100, "BC:24:11:00:01:02")
+    mock_proxmox_client._qemu_mocks[101].config.return_value = _qemu_config(
+        101, "BC:24:11:00:01:03"
+    )
+    node.qemu_all.return_value = vms
+
+    await _tick(hass, freezer, STATUS_UPDATE_INTERVAL)
+    entry_id = mock_config_entry.entry_id
+    assert vm_web_config.await_count == 1
+    assert _guest_connections(device_registry, entry_id, "vm_101") == set()
+
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+    assert _guest_connections(device_registry, entry_id, "vm_100") == _macs(
+        "bc:24:11:00:01:02"
+    )
+    assert _guest_connections(device_registry, entry_id, "vm_101") == _macs(
+        "bc:24:11:00:01:03"
+    )
+
+
+async def test_guest_mac_moved_on_reload(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a reload replaces the MACs, also when one moved to another guest."""
+    await _setup(hass, mock_config_entry)
+
+    # VM 100 comes first, and takes the MAC container 200 still has
+    mock_proxmox_client._qemu_mocks[100].config.return_value = _qemu_config(
+        100, "BC:24:11:00:01:01", "BC:24:11:00:02:00"
+    )
+    mock_proxmox_client._lxc_mocks[200].config.return_value = LXCConfig.from_api(
+        {"net0": "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:02:01"}, 200
+    )
+    await _reload(hass, mock_config_entry)
+
+    entry_id = mock_config_entry.entry_id
+    assert _guest_connections(device_registry, entry_id, "vm_100") == _macs(
+        "bc:24:11:00:01:01", "bc:24:11:00:02:00"
+    )
+    assert _guest_connections(device_registry, entry_id, "container_200") == _macs(
+        "bc:24:11:00:02:01"
+    )
+
+
+async def test_guest_mac_of_several_guests_left_out(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a MAC more than one guest has is a connection of neither."""
+    mock_proxmox_client._qemu_mocks[101].config.return_value = _qemu_config(
+        101, "BC:24:11:00:01:00"
+    )
+
+    await _setup(hass, mock_config_entry)
+
+    entry_id = mock_config_entry.entry_id
+    assert _guest_connections(device_registry, entry_id, "vm_100") == _macs(
+        "bc:24:11:00:01:01"
+    )
+    assert _guest_connections(device_registry, entry_id, "vm_101") == set()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProxmoxAPIError(500, "Internal Server Error", "nodes/pve1/qemu/100/config"),
+        ProxmoxConnectionError("Connection lost"),
+    ],
+)
+async def test_guest_config_read_failing(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test a failing config read keeps the MACs read before, but not a reload's."""
+    await _setup(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    vm_macs = _macs("bc:24:11:00:01:00", "bc:24:11:00:01:01")
+    config = mock_proxmox_client._qemu_mocks[100].config
+    config.side_effect = error
+
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+    assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
+
+    # The MACs before the reload may be stale, so they are cleared
+    await _reload(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("binary_sensor.vm_web_status").state == STATE_ON
+    assert _guest_connections(device_registry, entry_id, "vm_100") == set()
+    assert _guest_connections(device_registry, entry_id, "container_200") == _macs(
+        "bc:24:11:00:02:00"
+    )
+
+    config.side_effect = None
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+    assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
+
+
+async def test_guest_macs_kept_when_node_fails_during_read(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the MACs stay when the node fails while the configs are read."""
+    await _setup(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    vm_macs = _macs("bc:24:11:00:01:00", "bc:24:11:00:01:01")
+
+    async def _fail_node() -> QemuConfig:
+        mock_config_entry.runtime_data.status.failed_nodes.add("pve1")
+        raise ProxmoxConnectionError("pve1 is down")
+
+    mock_proxmox_client._qemu_mocks[100].config.side_effect = _fail_node
+    await _reload(hass, mock_config_entry)
+
+    assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
+
+
+async def test_guest_macs_kept_when_cluster_fails_during_read(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the MACs stay when a status refresh fails while the configs are read."""
+    await _setup(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    vm_macs = _macs("bc:24:11:00:01:00", "bc:24:11:00:01:01")
+    refreshed = asyncio.Event()
+
+    async def _fail_cluster() -> QemuConfig:
+        """Hold the read until the next status refresh has failed."""
+        unsub = mock_config_entry.runtime_data.status.async_add_listener(refreshed.set)
+        mock_proxmox_client.cluster.resources.side_effect = ProxmoxConnectionError(
+            "cluster is down"
+        )
+        async_fire_time_changed(hass, dt_util.utcnow() + STATUS_UPDATE_INTERVAL)
+        async with asyncio.timeout(5):
+            await refreshed.wait()
+        unsub()
+        raise ProxmoxConnectionError("cluster is down")
+
+    mock_proxmox_client._qemu_mocks[100].config.side_effect = _fail_cluster
+    await _reload(hass, mock_config_entry)
+
+    # The coordinator catches a timeout of the wait, so check it did not time out
+    assert refreshed.is_set()
+    assert _guest_connections(device_registry, entry_id, "vm_100") == vm_macs
+
+
+async def test_guest_mac_kept_by_guest_on_offline_node(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a MAC of a guest on an offline node is not taken by another guest."""
+    mock_pve2_node.qemu.return_value.config.return_value = _qemu_config(
+        300, "BC:24:11:00:03:00"
+    )
+    await _setup(hass, mock_config_entry)
+
+    # After a reload with pve2 offline, VM 300 is not read and keeps its MAC
+    _set_node_status(mock_proxmox_client, "pve2", OperationalStatus.OFFLINE)
+    mock_proxmox_client._qemu_mocks[101].config.return_value = _qemu_config(
+        101, "BC:24:11:00:03:00"
+    )
+    await _reload(hass, mock_config_entry)
+
+    entry_id = mock_config_entry.entry_id
+    assert _guest_connections(device_registry, entry_id, "vm_300") == _macs(
+        "bc:24:11:00:03:00"
+    )
+    assert _guest_connections(device_registry, entry_id, "vm_101") == set()
+    assert "DeviceConnectionCollisionError" not in caplog.text
+
+
+async def test_guest_macs_kept_while_node_offline(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a guest keeps its MACs while its node is offline, and after it."""
+    config = mock_pve2_node.qemu.return_value.config
+    config.return_value = _qemu_config(300, "BC:24:11:00:03:00")
+    await _setup(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+
+    # While pve2 is offline, VM 101 reports the MAC of VM 300, and waits for it
+    _set_node_status(mock_proxmox_client, "pve2", OperationalStatus.OFFLINE)
+    mock_proxmox_client._qemu_mocks[101].config.return_value = _qemu_config(
+        101, "BC:24:11:00:03:00"
+    )
+    await _tick(hass, freezer, STATUS_UPDATE_INTERVAL)
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+    assert _guest_connections(device_registry, entry_id, "vm_300") == _macs(
+        "bc:24:11:00:03:00"
+    )
+    assert _guest_connections(device_registry, entry_id, "vm_101") == set()
+
+    # A failed read after pve2 is back keeps the MACs read before
+    _set_node_status(mock_proxmox_client, "pve2", OperationalStatus.ONLINE)
+    mock_proxmox_client._qemu_mocks[101].config.return_value = QemuConfig()
+    config.side_effect = ProxmoxConnectionError("Connection lost")
+    await _tick(hass, freezer, STATUS_UPDATE_INTERVAL)
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+    assert _guest_connections(device_registry, entry_id, "vm_300") == _macs(
+        "bc:24:11:00:03:00"
+    )
+
+
+async def test_deleted_guest_forgotten(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new guest with the vmid of a deleted one doesn't get its MACs."""
+    config = mock_proxmox_client._qemu_mocks[101].config
+    config.return_value = _qemu_config(101, "BC:24:11:00:01:02")
+    await _setup(hass, mock_config_entry)
+
+    node = mock_proxmox_client._node_mock
+    vms = node.qemu_all.return_value
+    resources = mock_proxmox_client.cluster_resources.resources
+    node.qemu_all.return_value = vms[:1]
+    mock_proxmox_client.cluster_resources.resources = [
+        resource for resource in resources if resource.id != "qemu/101"
+    ]
+    await _tick(hass, freezer, STATUS_UPDATE_INTERVAL)
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+
+    # The first read of the new VM 101 fails
+    node.qemu_all.return_value = vms
+    mock_proxmox_client.cluster_resources.resources = resources
+    config.side_effect = ProxmoxConnectionError("Connection lost")
+    await _tick(hass, freezer, STATUS_UPDATE_INTERVAL)
+    await _tick(hass, freezer, GUEST_MAC_UPDATE_INTERVAL)
+
+    assert (
+        _guest_connections(device_registry, mock_config_entry.entry_id, "vm_101")
+        == set()
+    )

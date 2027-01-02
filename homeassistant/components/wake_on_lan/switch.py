@@ -89,6 +89,8 @@ async def async_setup_platform(
 class WolSwitch(SwitchEntity):
     """Representation of a wake on lan switch."""
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         hass: HomeAssistant,

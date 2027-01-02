@@ -1771,7 +1771,8 @@ class EnvoyAcbBatteryPowerEntity(EnvoyACBAggregateEntity, SensorEntity):
     def native_value(self) -> int | str | None:
         """Return the state of the ACB Battery power sensors."""
         acb = self.data.acb_power
-        assert acb is not None
+        if acb is None:
+            return None
         return self.entity_description.value_fn(acb)
 
 
@@ -1782,10 +1783,11 @@ class EnvoyAcbBatteryEnergyEntity(EnvoySystemSensorEntity):
 
     @property
     @override
-    def native_value(self) -> int | str:
+    def native_value(self) -> int | str | None:
         """Return the state of the aggregate energy sensors."""
         acb = self.data.acb_power
-        assert acb is not None
+        if acb is None:
+            return None
         return self.entity_description.value_fn(acb)
 
 

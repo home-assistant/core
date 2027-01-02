@@ -54,6 +54,120 @@
       }
     }
   },
+  "entity": {
+    "button": {
+      "close_next": {
+        "name": "Close next"
+      },
+      "cycle_brightness": {
+        "name": "Cycle brightness"
+      },
+      "cycle_down_light_brightness": {
+        "name": "Cycle down light brightness"
+      },
+      "cycle_up_light_brightness": {
+        "name": "Cycle up light brightness"
+      },
+      "decrease_brightness": {
+        "name": "Decrease brightness"
+      },
+      "decrease_down_light_brightness": {
+        "name": "Decrease down light brightness"
+      },
+      "decrease_flame": {
+        "name": "Decrease flame"
+      },
+      "decrease_position": {
+        "name": "Decrease position"
+      },
+      "decrease_speed": {
+        "name": "Decrease speed"
+      },
+      "decrease_temperature": {
+        "name": "Decrease temperature"
+      },
+      "decrease_up_light_brightness": {
+        "name": "Decrease up light brightness"
+      },
+      "increase_brightness": {
+        "name": "Increase brightness"
+      },
+      "increase_down_light_brightness": {
+        "name": "Increase down light brightness"
+      },
+      "increase_flame": {
+        "name": "Increase flame"
+      },
+      "increase_position": {
+        "name": "Increase position"
+      },
+      "increase_speed": {
+        "name": "Increase speed"
+      },
+      "increase_temperature": {
+        "name": "Increase temperature"
+      },
+      "increase_up_light_brightness": {
+        "name": "Increase up light brightness"
+      },
+      "open_next": {
+        "name": "Open next"
+      },
+      "preset": {
+        "name": "Preset"
+      },
+      "start_decreasing_brightness": {
+        "name": "Start decreasing brightness"
+      },
+      "start_dimmer": {
+        "name": "Start dimmer"
+      },
+      "start_down_light_dimmer": {
+        "name": "Start down light dimmer"
+      },
+      "start_increasing_brightness": {
+        "name": "Start increasing brightness"
+      },
+      "start_up_light_dimmer": {
+        "name": "Start up light dimmer"
+      },
+      "stop_actions": {
+        "name": "Stop actions"
+      },
+      "toggle_direction": {
+        "name": "Toggle direction"
+      },
+      "toggle_down_light": {
+        "name": "Toggle down light"
+      },
+      "toggle_light": {
+        "name": "Toggle light"
+      },
+      "toggle_light_temp": {
+        "name": "Toggle light temperature"
+      },
+      "toggle_open": {
+        "name": "Toggle open"
+      },
+      "toggle_power": {
+        "name": "Toggle power"
+      },
+      "toggle_up_light": {
+        "name": "Toggle up light"
+      }
+    },
+    "light": {
+      "down_light": {
+        "name": "Down light"
+      },
+      "light": {
+        "name": "[%key:component::light::title%]"
+      },
+      "up_light": {
+        "name": "Up light"
+      }
+    }
+  },
   "exceptions": {
     "invalid_token": {
       "message": "The Bond access token is no longer valid"

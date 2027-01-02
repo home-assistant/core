@@ -1,6 +1,5 @@
 """Test entity discovery for device-specific schemas for the Z-Wave JS integration."""
 
-from collections import defaultdict
 import copy
 from datetime import timedelta
 from typing import Any
@@ -28,15 +27,8 @@ from homeassistant.components.number import (
 )
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.components.zwave_js.binary_sensor import (
-    ZWaveNotificationBinarySensor,
-)
-from homeassistant.components.zwave_js.button import ZWaveNotificationIdleButton
 from homeassistant.components.zwave_js.const import DOMAIN
-from homeassistant.components.zwave_js.discovery import (
-    async_discover_single_value,
-    check_value,
-)
+from homeassistant.components.zwave_js.discovery import check_value
 from homeassistant.components.zwave_js.discovery_data_template import (
     DynamicCurrentTempClimateDataTemplate,
 )
@@ -45,7 +37,6 @@ from homeassistant.components.zwave_js.models import (
     FirmwareVersionRange,
     ZWaveValueDiscoverySchema,
 )
-from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -712,52 +703,45 @@ async def test_aeotec_smart_switch_7(
 
 
 @pytest.mark.parametrize(
-    ("value_id", "expected_infos"),
+    ("platform", "unique_id_suffix", "entity_id"),
     [
         pytest.param(
-            "9-113-0-System-Hardware status",
-            [
-                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
-                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
-                (Platform.BUTTON, ZWaveNotificationIdleButton),
-            ],
-            id="binary_sensor_value",
+            Platform.BINARY_SENSOR,
+            "9-113-0-System-Hardware status.3",
+            "binary_sensor.smart_switch_7_system_hardware_failure_with_failure_code",
+            id="binary_sensor_value_binary_sensor",
         ),
         pytest.param(
-            "9-113-0-Power Management-Mains status",
-            [
-                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
-                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
-                (Platform.SENSOR, NewZWaveNotificationSensor),
-            ],
-            id="one_state",
+            Platform.BUTTON,
+            "9-113-0-System-Hardware status.notification_idle",
+            "button.smart_switch_7_idle_system_hardware_status",
+            id="binary_sensor_value_idle_button",
+        ),
+        pytest.param(
+            Platform.BINARY_SENSOR,
+            "9-113-0-Power Management-Mains status.2",
+            None,
+            id="one_state_binary_sensor",
+        ),
+        pytest.param(
+            Platform.BUTTON,
+            "9-113-0-Power Management-Mains status.notification_idle",
+            None,
+            id="one_state_idle_button",
         ),
     ],
 )
-async def test_notification_value_sensor_discovery(
-    device_registry: dr.DeviceRegistry,
+@pytest.mark.usefixtures("aeotec_smart_switch_7_notification_sensors", "integration")
+async def test_notification_value_entities(
     client: MagicMock,
-    aeotec_smart_switch_7_notification_sensors: Node,
-    integration: MockConfigEntry,
-    value_id: str,
-    expected_infos: list[tuple[Platform, type]],
+    entity_registry: er.EntityRegistry,
+    platform: Platform,
+    unique_id_suffix: str,
+    entity_id: str | None,
 ) -> None:
-    """Test a notification value exposed as binary sensors isn't a sensor."""
-    node = aeotec_smart_switch_7_notification_sensors
-    device = device_registry.async_get_device_by_identifier(
-        get_device_id(client.driver, node), integration.entry_id
-    )
-    assert device
-
-    discovery_infos = async_discover_single_value(
-        value=node.values[value_id],
-        device=device,
-        discovered_value_ids=defaultdict(set),
-    )
-
-    assert [
-        (info.platform, info.entity_class) for info in discovery_infos
-    ] == expected_infos
+    """Test which Notification CC values get a binary sensor and an idle button."""
+    unique_id = f"{client.driver.controller.home_id}.{unique_id_suffix}"
+    assert entity_registry.async_get_entity_id(platform, DOMAIN, unique_id) == entity_id
 
 
 @pytest.fixture(name="config_parameter_node")

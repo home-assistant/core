@@ -46,7 +46,6 @@ from homeassistant.components.zwave_js.helpers import (
     get_endpoint_device_id_ext,
     get_unique_id,
 )
-from homeassistant.components.zwave_js.sensor import NewZWaveNumericSensor
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -990,9 +989,12 @@ async def test_on_node_added_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(entity_registry, device.id)
-    # the only entities are the node status sensor, and ping button
-    assert len(entities) == 2
+    entities = er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    # the only entities are the node status sensor, the ping button and the
+    # eight statistics sensors, which are disabled by default
+    assert len(entities) == 10
 
 
 async def test_existing_node_ready(
@@ -1111,9 +1113,12 @@ async def test_existing_node_not_ready(
     # no extended device identifier yet
     assert len(device.identifiers) == 1
 
-    entities = er.async_entries_for_device(entity_registry, device.id)
-    # the only entities are the node status sensor, and ping button
-    assert len(entities) == 2
+    entities = er.async_entries_for_device(
+        entity_registry, device.id, include_disabled_entities=True
+    )
+    # the only entities are the node status sensor, the ping button and the
+    # eight statistics sensors, which are disabled by default
+    assert len(entities) == 10
 
 
 async def test_existing_node_not_replaced_when_not_ready(
@@ -3246,8 +3251,8 @@ async def test_child_device_entity_metadata_rediscovery(
 ) -> None:
     """Test that entities on endpoint child devices are re-created after rediscovery.
 
-    A metadata update that triggers rediscovery must remove the entity and re-add it on
-    the same endpoint child device, rather than leaving it gone until the next reload.
+    A scale change must remove the entity and re-add it on the same endpoint child
+    device, rather than leaving it gone until the next reload.
     """
     node = climate_heatit_z_trm3
 
@@ -3263,45 +3268,63 @@ async def test_child_device_entity_metadata_rediscovery(
     assert sensor_entry.device_id == room_sensor_device.id
     assert hass.states.get(entity_id) is not None
 
-    # Trigger metadata-based rediscovery for the endpoint 2 air temperature sensor.
-    # should_rediscover_on_metadata_update normally returns False; patch it to True so
-    # the rediscovery path is exercised without a real qualifying metadata change.
-    with patch.object(
-        NewZWaveNumericSensor, "should_rediscover_on_metadata_update", return_value=True
-    ):
-        node.receive_event(
-            Event(
-                "metadata updated",
-                {
-                    "source": "node",
-                    "event": "metadata updated",
-                    "nodeId": node.node_id,
-                    "args": {
-                        "commandClassName": "Multilevel Sensor",
-                        "commandClass": 49,
-                        "endpoint": 2,
-                        "property": "Air temperature",
-                        "propertyName": "Air temperature",
-                        "metadata": {
-                            "type": "number",
-                            "readable": True,
-                            "writeable": False,
-                            "label": "Air temperature",
-                            "ccSpecific": {"sensorType": 1, "scale": 0},
-                            "unit": "°C",
-                            "stateful": True,
-                            "secret": False,
-                        },
+    # A scale change triggers rediscovery at the value update that follows it.
+    node.receive_event(
+        Event(
+            "metadata updated",
+            {
+                "source": "node",
+                "event": "metadata updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 2,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "label": "Air temperature",
+                        "ccSpecific": {"sensorType": 1, "scale": 1},
+                        "unit": "°F",
+                        "stateful": True,
+                        "secret": False,
                     },
                 },
-            )
+            },
         )
-        await hass.async_block_till_done()
+    )
+    node.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Multilevel Sensor",
+                    "commandClass": 49,
+                    "endpoint": 2,
+                    "property": "Air temperature",
+                    "propertyName": "Air temperature",
+                    "newValue": 68,
+                    "prevValue": 18.8,
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
 
     # The entity must be re-created on the same child device (not gone until reload).
-    assert hass.states.get(entity_id) is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    # Only a re-created entity uses the new scale: 68 °F is 20 °C.
+    assert state.state == "20.0"
     new_entry = entity_registry.async_get(entity_id)
     assert new_entry is not None
+    assert new_entry.id == sensor_entry.id
     assert new_entry.device_id == room_sensor_device.id
 
 

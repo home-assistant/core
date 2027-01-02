@@ -1905,7 +1905,7 @@ async def test_access_control_lock_state_notification_sensors(
     client,
     lock_august_asl03_state,
 ) -> None:
-    """Test Access Control lock state notification from new schemas."""
+    """Test Access Control lock state notification sensors."""
     node = Node(client, _add_lock_state_notification_states(lock_august_asl03_state))
     client.driver.controller.nodes[node.node_id] = node
 

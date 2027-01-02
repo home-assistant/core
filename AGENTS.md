@@ -33,6 +33,7 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 - When entering a new environment or worktree, run `script/setup` to set up the virtual environment with all development dependencies (pylint, pre-commit hooks, etc.). This is required before committing. `script/setup` installs into the active virtual environment when `VIRTUAL_ENV` is set. In a git worktree, run it as `env -u VIRTUAL_ENV script/setup` so it creates the worktree's own `.venv`; otherwise it installs into the main checkout's environment and points that environment's editable installs at the worktree. If uv reports that no download was found for the required Python version, the environment is running an outdated version of uv; upgrade it with `curl -LsSf https://astral.sh/uv/install.sh | sh` and run `script/setup` again.
 - .vscode/tasks.json contains useful commands used for development.
 - After finishing a code session, run `base=$(git merge-base HEAD dev) && uv run --no-sync prek run --files $(git diff --name-only --diff-filter=d "$base"; git ls-files --others --exclude-standard)` to check the files changed on the branch (committed, uncommitted and untracked) for linting and formatting issues.
+- Before opening a pull request or pushing changes to one, review them with the `ha-review` skill, in a subagent without the context of the session if possible. Show the user the verified findings with a recommendation for each, and let them decide which to address.
 
 ## Python Syntax Notes
 
@@ -43,6 +44,7 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 ## Testing
 
 - Use `uv run --no-sync pytest` to run tests
+- Check that tests cover the lines you changed with `--cov=homeassistant.components.<integration_name> --cov-report=term-missing`. CI requires 100% for changes to `config_flow.py` and the other files listed in `codecov.yml`.
 - After modifying `strings.json` for an integration, regenerate the English translation file before running tests: `python3 -m script.translations develop --integration <integration_name>`. Tests load translations from the generated `translations/en.json`, not directly from `strings.json`.
 - When writing or modifying tests, ensure all test function parameters have type annotations.
 - Prefer concrete types (for example, `HomeAssistant`, `MockConfigEntry`, etc.) over `Any`.

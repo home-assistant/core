@@ -47,8 +47,38 @@
   },
   "entity": {
     "sensor": {
+      "active_firmware_identifier": {
+        "name": "Active firmware identifier"
+      },
+      "active_firmware_identifier_1": {
+        "name": "Active firmware identifier 1"
+      },
+      "active_firmware_signature": {
+        "name": "Active firmware signature"
+      },
+      "active_firmware_signature_1": {
+        "name": "Active firmware signature 1"
+      },
       "actual_threshold_electricity": {
         "name": "Actual threshold electricity"
+      },
+      "average_import_power": {
+        "name": "Average import power"
+      },
+      "average_net_power": {
+        "name": "Average net power"
+      },
+      "average_total_power": {
+        "name": "Average total power"
+      },
+      "average_voltage_l1": {
+        "name": "Average voltage phase L1"
+      },
+      "average_voltage_l2": {
+        "name": "Average voltage phase L2"
+      },
+      "average_voltage_l3": {
+        "name": "Average voltage phase L3"
       },
       "belgium_equipment_identifier": {
         "name": "Electricity meter identifier"
@@ -83,6 +113,48 @@
       "current_electricity_usage": {
         "name": "Power consumption"
       },
+      "current_reactive_exported": {
+        "name": "Current reactive power export"
+      },
+      "current_reactive_imported": {
+        "name": "Current reactive power import"
+      },
+      "demand_register_active_energy_export": {
+        "name": "Demand register active energy export"
+      },
+      "demand_register_active_energy_import": {
+        "name": "Demand register active energy import"
+      },
+      "demand_register_apparent_energy_export": {
+        "name": "Demand register apparent energy export"
+      },
+      "demand_register_apparent_energy_import": {
+        "name": "Demand register apparent energy import"
+      },
+      "demand_register_reactive_energy_export": {
+        "name": "Demand register reactive energy export"
+      },
+      "demand_register_reactive_energy_import": {
+        "name": "Demand register reactive energy import"
+      },
+      "duration_of_last_voltage_sag_l1": {
+        "name": "Duration of last voltage sag phase L1"
+      },
+      "duration_of_last_voltage_sag_l2": {
+        "name": "Duration of last voltage sag phase L2"
+      },
+      "duration_of_last_voltage_sag_l3": {
+        "name": "Duration of last voltage sag phase L3"
+      },
+      "duration_of_last_voltage_swell_l1": {
+        "name": "Duration of last voltage swell phase L1"
+      },
+      "duration_of_last_voltage_swell_l2": {
+        "name": "Duration of last voltage swell phase L2"
+      },
+      "duration_of_last_voltage_swell_l3": {
+        "name": "Duration of last voltage swell phase L3"
+      },
       "electricity_active_tariff": {
         "name": "Active tariff",
         "state": {
@@ -111,8 +183,32 @@
       "electricity_imported_total": {
         "name": "Energy consumption (total)"
       },
+      "electricity_reactive_exported_tariff_1": {
+        "name": "Exported reactive electricity (tariff 1)"
+      },
+      "electricity_reactive_exported_tariff_2": {
+        "name": "Exported reactive electricity (tariff 2)"
+      },
+      "electricity_reactive_exported_tariff_3": {
+        "name": "Exported reactive electricity (tariff 3)"
+      },
+      "electricity_reactive_exported_tariff_4": {
+        "name": "Exported reactive electricity (tariff 4)"
+      },
       "electricity_reactive_exported_total": {
         "name": "Exported reactive electricity (total)"
+      },
+      "electricity_reactive_imported_tariff_1": {
+        "name": "Imported reactive electricity (tariff 1)"
+      },
+      "electricity_reactive_imported_tariff_2": {
+        "name": "Imported reactive electricity (tariff 2)"
+      },
+      "electricity_reactive_imported_tariff_3": {
+        "name": "Imported reactive electricity (tariff 3)"
+      },
+      "electricity_reactive_imported_tariff_4": {
+        "name": "Imported reactive electricity (tariff 4)"
       },
       "electricity_reactive_imported_total": {
         "name": "Imported reactive electricity (total)"
@@ -140,6 +236,18 @@
       },
       "electricity_used_tariff_4": {
         "name": "Energy consumption (tarif 4)"
+      },
+      "eso_lt_frequency": {
+        "name": "Grid frequency"
+      },
+      "eso_lt_instantaneous_active_power": {
+        "name": "Instantaneous active power"
+      },
+      "eso_lt_instantaneous_current": {
+        "name": "Instantaneous current"
+      },
+      "eso_lt_instantaneous_voltage": {
+        "name": "Instantaneous voltage"
       },
       "fuse_threshold_l1": {
         "name": "Fuse threshold on L1"
@@ -171,6 +279,33 @@
       "instantaneous_active_power_l3_positive": {
         "name": "Power consumption phase L3"
       },
+      "instantaneous_apparent_export_power": {
+        "name": "Apparent power export"
+      },
+      "instantaneous_apparent_export_power_l1": {
+        "name": "Apparent power export phase L1"
+      },
+      "instantaneous_apparent_export_power_l2": {
+        "name": "Apparent power export phase L2"
+      },
+      "instantaneous_apparent_export_power_l3": {
+        "name": "Apparent power export phase L3"
+      },
+      "instantaneous_apparent_import_power": {
+        "name": "Apparent power import"
+      },
+      "instantaneous_apparent_import_power_l1": {
+        "name": "Apparent power import phase L1"
+      },
+      "instantaneous_apparent_import_power_l2": {
+        "name": "Apparent power import phase L2"
+      },
+      "instantaneous_apparent_import_power_l3": {
+        "name": "Apparent power import phase L3"
+      },
+      "instantaneous_current_in_neutral": {
+        "name": "Neutral current"
+      },
       "instantaneous_current_l1": {
         "name": "Current phase L1"
       },
@@ -179,6 +314,9 @@
       },
       "instantaneous_current_l3": {
         "name": "Current phase L3"
+      },
+      "instantaneous_current_sum_over_all_phases": {
+        "name": "Current sum over all phases"
       },
       "instantaneous_power_factor_l1": {
         "name": "Instantaneous power factor L1"
@@ -192,6 +330,24 @@
       "instantaneous_power_factor_total": {
         "name": "Instantaneous power factor (total)"
       },
+      "instantaneous_reactive_power_l1_negative": {
+        "name": "Reactive power export phase L1"
+      },
+      "instantaneous_reactive_power_l1_positive": {
+        "name": "Reactive power import phase L1"
+      },
+      "instantaneous_reactive_power_l2_negative": {
+        "name": "Reactive power export phase L2"
+      },
+      "instantaneous_reactive_power_l2_positive": {
+        "name": "Reactive power import phase L2"
+      },
+      "instantaneous_reactive_power_l3_negative": {
+        "name": "Reactive power export phase L3"
+      },
+      "instantaneous_reactive_power_l3_positive": {
+        "name": "Reactive power import phase L3"
+      },
       "instantaneous_voltage_l1": {
         "name": "Voltage phase L1"
       },
@@ -204,6 +360,24 @@
       "long_power_failure_count": {
         "name": "Long power failure count"
       },
+      "magnitude_of_last_voltage_sag_l1": {
+        "name": "Magnitude of last voltage sag phase L1"
+      },
+      "magnitude_of_last_voltage_sag_l2": {
+        "name": "Magnitude of last voltage sag phase L2"
+      },
+      "magnitude_of_last_voltage_sag_l3": {
+        "name": "Magnitude of last voltage sag phase L3"
+      },
+      "magnitude_of_last_voltage_swell_l1": {
+        "name": "Magnitude of last voltage swell phase L1"
+      },
+      "magnitude_of_last_voltage_swell_l2": {
+        "name": "Magnitude of last voltage swell phase L2"
+      },
+      "magnitude_of_last_voltage_swell_l3": {
+        "name": "Magnitude of last voltage swell phase L3"
+      },
       "max_current_per_phase": {
         "name": "Max current per phase"
       },
@@ -212,6 +386,12 @@
       },
       "maximum_demand_current_month": {
         "name": "Maximum demand current month"
+      },
+      "measurement_period": {
+        "name": "Measurement period for instantaneous values"
+      },
+      "minimum_power_factor": {
+        "name": "Minimum power factor"
       },
       "short_power_failure_count": {
         "name": "Short power failure count"

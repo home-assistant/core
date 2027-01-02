@@ -371,6 +371,113 @@
           }),
         ]),
       }),
+      'services': dict({
+        'busy': list([
+          dict({
+            'item': '**REDACTED**',
+            'label': '**REDACTED**',
+            'provider': '**REDACTED**',
+            'since': 1763599500000,
+          }),
+        ]),
+        'errors': list([
+          dict({
+            'message': '**REDACTED**',
+            'provider': '**REDACTED**',
+            'source': '**REDACTED**',
+          }),
+        ]),
+        'items': list([
+          dict({
+            'actions': list([
+              dict({
+                'confirm': None,
+                'disabled': None,
+                'id': '**REDACTED**',
+                'label': '**REDACTED**',
+              }),
+              dict({
+                'confirm': '**REDACTED**',
+                'disabled': '**REDACTED**',
+                'id': '**REDACTED**',
+                'label': '**REDACTED**',
+              }),
+            ]),
+            'busy': True,
+            'health': 'running',
+            'id': '**REDACTED**',
+            'kind': 'timer',
+            'label': '**REDACTED**',
+            'last_run': 1763599500000,
+            'last_success': 1763513100000,
+            'lists': list([
+              dict({
+                'id': '**REDACTED**',
+                'items': list([
+                  dict({
+                    'label': '**REDACTED**',
+                    'value': '**REDACTED**',
+                  }),
+                ]),
+                'label': '**REDACTED**',
+              }),
+            ]),
+            'next_run': 1763685900000,
+            'notes': '**REDACTED**',
+            'progress': 0.4,
+            'provider': '**REDACTED**',
+            'stats': list([
+              dict({
+                'id': '**REDACTED**',
+                'kind': 'size',
+                'label': '**REDACTED**',
+                'unit': 'GB',
+                'value': 7.1,
+              }),
+              dict({
+                'id': '**REDACTED**',
+                'kind': None,
+                'label': '**REDACTED**',
+                'unit': None,
+                'value': '**REDACTED**',
+              }),
+            ]),
+            'summary': '**REDACTED**',
+          }),
+          dict({
+            'actions': list([
+            ]),
+            'busy': False,
+            'health': 'stale',
+            'id': '**REDACTED**',
+            'kind': 'check',
+            'label': '**REDACTED**',
+            'last_run': None,
+            'last_success': None,
+            'lists': list([
+            ]),
+            'next_run': None,
+            'notes': '**REDACTED**',
+            'progress': None,
+            'provider': '**REDACTED**',
+            'stats': list([
+            ]),
+            'summary': '**REDACTED**',
+          }),
+        ]),
+        'providers': list([
+          dict({
+            'error': None,
+            'id': '**REDACTED**',
+            'updated': 1763600000000,
+          }),
+          dict({
+            'error': '**REDACTED**',
+            'id': '**REDACTED**',
+            'updated': 1763590000000,
+          }),
+        ]),
+      }),
       'system': dict({
         'boot_time': 1234,
         'camera_usage': '**REDACTED**',

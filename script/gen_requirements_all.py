@@ -223,7 +223,7 @@ aiofile>=3.10.1
 caio<0.12.3
 
 # auth0-python v5.0 is a major rewrite with breaking changes
-# used by sharkiq==1.5.0
+# used by sharkiq==1.5.1
 # https://github.com/auth0/auth0-python/releases/tag/5.0.0
 auth0-python<5.0
 

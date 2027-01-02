@@ -1,6 +1,6 @@
 """Base class for the La Marzocco entities."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import cast, override
 
@@ -8,12 +8,14 @@ from pylamarzocco.const import FirmwareType, MachineState, WidgetType
 from pylamarzocco.models import MachineStatus
 
 from homeassistant.const import CONF_ADDRESS, CONF_MAC
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import (
     CONNECTION_BLUETOOTH,
     CONNECTION_NETWORK_MAC,
     DeviceInfo,
 )
-from homeassistant.helpers.entity import EntityDescription
+from homeassistant.helpers.entity import Entity, EntityDescription
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -31,6 +33,41 @@ class LaMarzoccoEntityDescription(EntityDescription):
     supported_fn: Callable[[LaMarzoccoUpdateCoordinator], bool] = lambda _: True
     bt_offline_mode: bool = False
     bt_shot_timer: bool = False
+
+
+@callback
+def async_add_supported_entities[_DescriptionT: LaMarzoccoEntityDescription](
+    coordinator: LaMarzoccoUpdateCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    descriptions: Iterable[_DescriptionT],
+    create_entity: Callable[[_DescriptionT], Entity],
+) -> None:
+    """Add the supported entities, also those that are only supported later."""
+    added: set[str] = set()
+
+    @callback
+    def add_new_entities() -> None:
+        new_descriptions = [
+            description
+            for description in descriptions
+            if description.key not in added and description.supported_fn(coordinator)
+        ]
+        if new_descriptions:
+            added.update(description.key for description in new_descriptions)
+            async_add_entities(
+                create_entity(description) for description in new_descriptions
+            )
+
+    add_new_entities()
+    coordinator.config_entry.async_on_unload(
+        coordinator.async_add_listener(add_new_entities)
+    )
+    # The config coordinator doesn't poll in offline mode
+    bluetooth_coordinator = coordinator.config_entry.runtime_data.bluetooth_coordinator
+    if bluetooth_coordinator is not None:
+        coordinator.config_entry.async_on_unload(
+            bluetooth_coordinator.async_add_listener(add_new_entities)
+        )
 
 
 class LaMarzoccoBaseEntity(

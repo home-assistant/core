@@ -26,28 +26,22 @@ def _gateway(*, reachable: bool = True):
 
 
 @pytest.mark.parametrize(
-    ("first_con", "second_con", "exp_type", "exp_result", "exp_reason"),
+    ("setup_result", "expected_state"),
     [
-        (True, True, "create_entry", ConfigEntryState.LOADED, ""),
-        (False, False, "abort", None, "cannot_connect"),
-        (True, False, "create_entry", ConfigEntryState.SETUP_RETRY, ""),
+        (True, ConfigEntryState.LOADED),
+        (False, ConfigEntryState.SETUP_RETRY),
     ],
 )
 async def test_flow(
-    hass: HomeAssistant,
-    first_con,
-    second_con,
-    exp_type,
-    exp_result,
-    exp_reason,
+    hass: HomeAssistant, setup_result: bool, expected_state: ConfigEntryState
 ) -> None:
-    """Run a flow with or without errors and return result."""
+    """Test adding a gateway, also if the entry can't connect after the check."""
     host = "1.2.3.4"
     with (
-        _gateway(reachable=first_con),
+        _gateway(),
         patch(
             "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
-            return_value=second_con,
+            return_value=setup_result,
         ),
     ):
         result = await hass.config_entries.flow.async_init(
@@ -62,11 +56,49 @@ async def test_flow(
             user_input={CONF_HOST: host},
         )
         await hass.async_block_till_done()
-    assert result["type"] == exp_type
-    if exp_result:
-        assert result["result"].state == exp_result
-    if exp_reason:
-        assert result["reason"] == exp_reason
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].state is expected_state
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionRefusedError, TimeoutError, UnicodeError("label empty")]
+)
+async def test_user_flow_cannot_connect(
+    hass: HomeAssistant, error: Exception | type[Exception]
+) -> None:
+    """Test the form is shown again after a failed connection, and can recover."""
+    result = await hass.config_entries.flow.async_init(
+        dynalite.DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with _gateway() as mock_connect:
+        mock_connect.side_effect = error
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "gateway..local", CONF_PORT: 1234}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "cannot_connect"}
+    # The form still has what the user entered
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+    } == {CONF_HOST: "gateway..local", CONF_PORT: 1234}
+
+    with (
+        _gateway(),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "1.2.3.4", CONF_PORT: 1234}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "1.2.3.4"
+    assert result["data"] == {CONF_HOST: "1.2.3.4", CONF_PORT: 1234}
+    assert result["result"].state is ConfigEntryState.LOADED
 
 
 async def test_existing(hass: HomeAssistant) -> None:
@@ -166,7 +198,7 @@ async def test_setup_user(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
-    assert result["errors"] is None
+    assert result["errors"] == {}
 
     with (
         _gateway(),
@@ -219,20 +251,6 @@ async def test_user_flow_invalid_port(hass: HomeAssistant, port: int) -> None:
         await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "1.2.3.4", CONF_PORT: port}
         )
-
-
-async def test_user_flow_malformed_host(hass: HomeAssistant) -> None:
-    """Test a host name that can't be encoded is reported as unreachable."""
-    result = await hass.config_entries.flow.async_init(
-        dynalite.DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    with _gateway() as mock_connect:
-        mock_connect.side_effect = UnicodeError("label empty")
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_HOST: "gateway..local", CONF_PORT: 1234}
-        )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
 
 
 async def test_user_flow_single_connection(hass: HomeAssistant) -> None:

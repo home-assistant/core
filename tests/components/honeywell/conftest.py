@@ -157,6 +157,9 @@ def device_with_outdoor_sensor():
     mock_device.temperature_unit = "C"
     mock_device.outdoor_temperature = OUTDOORTEMP
     mock_device.outdoor_humidity = OUTDOORHUMIDITY
+    mock_device.current_humidity = CURRENTHUMIDITY
+    mock_device.fan_running = False
+    mock_device.equipment_output_status = "off"
     mock_device.has_humidifier = False
     mock_device.has_dehumidifier = False
     mock_device.raw_ui_data = {
@@ -198,6 +201,9 @@ def another_device():
     mock_device.mac_address = "macaddress1"
     mock_device.outdoor_temperature = None
     mock_device.outdoor_humidity = None
+    mock_device.current_humidity = CURRENTHUMIDITY
+    mock_device.fan_running = False
+    mock_device.equipment_output_status = "off"
     mock_device.has_humidifier = False
     mock_device.has_dehumidifier = False
     mock_device.humidifier_upper_limit = 60

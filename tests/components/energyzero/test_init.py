@@ -77,7 +77,7 @@ async def test_coordinator_requests_both_prices_with_vat(
         start_date=today,
         end_date=today,
         price_type=(PriceType.MARKET_WITH_VAT, PriceType.ALL_IN),
-        local_tz=local_tz,
+        local_tz=ZoneInfo("Europe/Amsterdam"),
     )
 
 

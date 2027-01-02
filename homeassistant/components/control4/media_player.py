@@ -30,7 +30,7 @@ from .const import (
     CONTROL4_VOLUME_STATE,
 )
 from .coordinator import Control4DataUpdateCoordinator
-from .entity import Control4Entity
+from .entity import Control4Entity, control4_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -361,9 +361,14 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
 
     @property
     @override
-    def volume_level(self) -> float:
+    def volume_level(self) -> float | None:
         """Get the volume level."""
-        return self.coordinator.data[self._idx][CONTROL4_VOLUME_STATE] / 100
+        # A room with no device reporting its volume level returns a string
+        try:
+            volume = float(self.coordinator.data[self._idx][CONTROL4_VOLUME_STATE])
+        except TypeError, ValueError:
+            return None
+        return volume / 100 if 0 <= volume <= 100 else None
 
     @property
     @override
@@ -379,6 +384,7 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
             await self._create_api_object().set_video_and_audio_source(source.idx)
 
     @override
+    @control4_command
     async def async_select_source(self, source: str) -> None:
         """Select a new source."""
         for avail_source in self._sources.values():
@@ -407,6 +413,7 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
         return first_video_source or next(iter(self._sources.values()))
 
     @override
+    @control4_command
     async def async_turn_on(self) -> None:
         """Turn the room on.
 
@@ -419,12 +426,14 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_turn_off(self) -> None:
         """Turn off the room."""
         await self._create_api_object().set_room_off()
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute the room."""
         if mute:
@@ -434,36 +443,42 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_set_volume_level(self, volume: float) -> None:
         """Set room volume, 0-1 scale."""
         await self._create_api_object().set_volume(int(volume * 100))
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_volume_up(self) -> None:
         """Increase the volume by 1."""
         await self._create_api_object().set_increment_volume()
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_volume_down(self) -> None:
         """Decrease the volume by 1."""
         await self._create_api_object().set_decrement_volume()
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_media_pause(self) -> None:
         """Issue a pause command."""
         await self._create_api_object().set_pause()
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_media_play(self) -> None:
         """Issue a play command."""
         await self._create_api_object().set_play()
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_media_stop(self) -> None:
         """Issue a stop command."""
         await self._create_api_object().set_stop()

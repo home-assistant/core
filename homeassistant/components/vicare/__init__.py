@@ -26,6 +26,7 @@ from homeassistant.components.application_credentials import (
     async_import_client_credential,
 )
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -60,6 +61,7 @@ from .services import async_setup_services
 from .types import ViCareConfigEntry, ViCareData, ViCareDevice
 from .utils import (
     get_circuits,
+    get_compressors,
     get_device_identifier,
     get_device_name,
     get_device_serial,
@@ -265,19 +267,19 @@ async def _async_register_zigbee_gateway_devices(
 
 
 def _has_child_devices(device: ViCareDevice) -> bool:
-    """Return whether the device has rooms or heating circuits."""
+    """Return whether the device has rooms, heating circuits or compressors."""
     if isinstance(device.api, RoomControl):
         return bool(get_rooms(device.api))
-    return bool(get_circuits(device.api))
+    return bool(get_circuits(device.api) or get_compressors(device.api))
 
 
 async def _async_register_parent_devices(
     hass: HomeAssistant, entry: ViCareConfigEntry
 ) -> None:
-    """Register devices before their rooms and heating circuits.
+    """Register devices before their child devices.
 
     A room control may have no entity of its own, and a platform may add a
-    circuit entity before any entity of the device itself.
+    child entity before any entity of the device itself.
     """
     device_registry = dr.async_get(hass)
     for device in entry.runtime_data.devices:
@@ -292,6 +294,74 @@ async def _async_register_parent_devices(
             model=model,
             configuration_url=VIESSMANN_DEVELOPER_PORTAL,
         )
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ViCareConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing a device that ViCare no longer reports."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    try:
+        return not await hass.async_add_executor_job(
+            _is_reported, entry.runtime_data, device_entry.identifiers
+        )
+    except (
+        PyViCareDeviceCommunicationError,
+        PyViCareInternalServerError,
+        PyViCareInvalidDataError,
+        PyViCareRateLimitError,
+        requests.RequestException,
+    ):
+        return False
+
+
+def _is_reported(data: ViCareData, identifiers: set[tuple[str, str]]) -> bool:
+    """Return whether ViCare reports the device, set up or behind an offline gateway."""
+    set_up = {
+        (device.config.getConfig().serial, device.config.getId())
+        for device in data.devices
+    }
+    skipped = {
+        config.getConfig().serial
+        for config in get_supported_devices(data.client.devices)
+        if (config.getConfig().serial, config.getId()) not in set_up
+    }
+    if any(_on_gateway(identifiers, serial) for serial in skipped):
+        return True
+    devices = [
+        device
+        for device in data.devices
+        if _on_gateway(identifiers, device.config.getConfig().serial)
+    ]
+    return bool(identifiers & _current_device_identifiers(devices))
+
+
+def _on_gateway(identifiers: set[tuple[str, str]], gateway_serial: str) -> bool:
+    """Return whether a registry device belongs to the gateway."""
+    return any(
+        identifier.startswith(f"{gateway_serial}_") for _, identifier in identifiers
+    )
+
+
+def _current_device_identifiers(devices: list[ViCareDevice]) -> set[tuple[str, str]]:
+    """Return the registry identifiers of everything ViCare reports."""
+    identifiers: set[tuple[str, str]] = set()
+    for device in devices:
+        identifier = get_device_identifier(device.config, device.serial)
+        identifiers.add((DOMAIN, identifier))
+        identifiers.update(
+            (DOMAIN, f"{identifier}_room_{room.id}") for room in get_rooms(device.api)
+        )
+        identifiers.update(
+            (DOMAIN, f"{identifier}_circuit_{circuit.id}")
+            for circuit in get_circuits(device.api)
+        )
+        identifiers.update(
+            (DOMAIN, f"{identifier}_compressor_{compressor.id}")
+            for compressor in get_compressors(device.api)
+        )
+    return identifiers
 
 
 def _remove_token_file(token_path: str) -> None:

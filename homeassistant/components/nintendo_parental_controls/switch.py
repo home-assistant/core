@@ -13,7 +13,7 @@ from homeassistant.components.switch import (
     SwitchEntity,
     SwitchEntityDescription,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import NintendoParentalControlsConfigEntry, NintendoUpdateCoordinator
@@ -57,11 +57,27 @@ async def async_setup_entry(
     async_add_devices: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the switch platform."""
-    async_add_devices(
-        NintendoParentalControlsSwitchEntity(entry.runtime_data, device, switch)
-        for device in entry.runtime_data.api.devices.values()
-        for switch in SWITCH_DESCRIPTIONS
-    )
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
+
+    @callback
+    def _check_devices() -> None:
+        new_devices = [
+            device
+            for device in coordinator.api.devices.values()
+            if device.device_id not in known_devices
+        ]
+        if not new_devices:
+            return
+        known_devices.update(device.device_id for device in new_devices)
+        async_add_devices(
+            NintendoParentalControlsSwitchEntity(coordinator, device, switch)
+            for device in new_devices
+            for switch in SWITCH_DESCRIPTIONS
+        )
+
+    _check_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_check_devices))
 
 
 class NintendoParentalControlsSwitchEntity(NintendoDevice, SwitchEntity):

@@ -13,7 +13,6 @@ from homeassistant.helpers.typing import ConfigType
 
 from .bridge import DynaliteBridge
 from .const import CONF_AREA, CONF_CHANNEL, DEFAULT_PORT, DOMAIN, LOGGER, PLATFORMS
-from .convert_config import convert_config
 from .panel import async_register_dynalite_frontend
 from .services import async_setup_services
 
@@ -62,7 +61,7 @@ async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -
 async def async_setup_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
     """Set up a bridge from a config entry."""
     LOGGER.debug("Setting up entry %s", entry.data)
-    bridge = DynaliteBridge(hass, convert_config(entry.data))
+    bridge = DynaliteBridge(hass, entry)
 
     if not await bridge.async_setup():
         raise ConfigEntryNotReady(f"Could not set up bridge at {bridge.host}")

@@ -11,7 +11,6 @@ from .const import (
     CONF_MAX_TOKENS,
     CONF_THINKING_BUDGET,
     CONF_THINKING_TYPE,
-    CONF_TOOL_SEARCH,
     CONF_WEB_SEARCH,
     CONF_WEB_SEARCH_CITY,
     CONF_WEB_SEARCH_COUNTRY,
@@ -22,7 +21,6 @@ from .const import (
     DEFAULT,
     FAST_MODE_MODELS,
     MIN_THINKING_BUDGET,
-    TOOL_SEARCH_UNSUPPORTED_MODELS,
 )
 from .coordinator import model_alias
 
@@ -181,9 +179,6 @@ def reconcile_model_options(options: dict[str, Any], model_info: ModelInfo) -> N
         )
     else:
         options.pop(CONF_EFFORT, None)
-
-    if model_info.id.startswith(tuple(TOOL_SEARCH_UNSUPPORTED_MODELS)):
-        options.pop(CONF_TOOL_SEARCH, None)
 
     if not supports_fast_mode(model_info):
         options.pop(CONF_FAST_MODE, None)

@@ -884,7 +884,7 @@ async def test_start_timer_permissions(
         )
         assert _statuses(kitchen) == [TimerStatus.ACTIVE]
     else:
-        with pytest.raises(intent.IntentUnexpectedError) as err:
+        with pytest.raises(intent.IntentHandleError) as err:
             await _handle(
                 hass,
                 intent.INTENT_START_TIMER,
@@ -910,7 +910,7 @@ async def test_timer_unknown_user(
     original_timers = deepcopy(kitchen.timer_list.timers)
     slots = {"minutes": 5} if intent_type == intent.INTENT_START_TIMER else {}
 
-    with pytest.raises(intent.IntentUnexpectedError) as err:
+    with pytest.raises(intent.IntentHandleError) as err:
         await _handle(
             hass,
             intent_type,

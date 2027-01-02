@@ -176,6 +176,7 @@ async def async_get_config_entry_diagnostics(
         "envoy_model_data": envoy_model,
         "envoy_entities_by_device": json_loads(device_entities_cleaned),
         "fixtures": fixture_data,
+        "pyenphase_diagnostics": envoy.diagnostics,
     }
 
     return diagnostic_data

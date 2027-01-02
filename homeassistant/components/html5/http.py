@@ -29,6 +29,7 @@ from .const import (
     ATTR_SUBSCRIPTION,
     ATTR_TAG,
     ATTR_TARGET,
+    DATA_REGISTRATIONS_LOCK,
     DOMAIN,
 )
 from .entity import Registration
@@ -122,26 +123,27 @@ class HTML5PushRegistrationView(HomeAssistantView):
         devname = data.get(ATTR_NAME)
         data.pop(ATTR_NAME, None)
 
-        name = self.find_registration_name(data, devname)
-        previous_registration = self.registrations.get(name)
-
-        self.registrations[name] = data
         hass = request.app[KEY_HASS]
+        async with hass.data[DATA_REGISTRATIONS_LOCK]:
+            name = self.find_registration_name(data, devname)
+            previous_registration = self.registrations.get(name)
 
-        try:
-            await hass.async_add_executor_job(
-                save_json, self.json_path, self.registrations
-            )
-        except HomeAssistantError as err:
-            _LOGGER.error("Error saving registration: %s", err)
-            if previous_registration is not None:
-                self.registrations[name] = previous_registration
-            else:
-                self.registrations.pop(name)
+            self.registrations[name] = data
 
-            return self.json_message(
-                "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR
-            )
+            try:
+                await hass.async_add_executor_job(
+                    save_json, self.json_path, self.registrations
+                )
+            except HomeAssistantError as err:
+                _LOGGER.error("Error saving registration: %s", err)
+                if previous_registration is not None:
+                    self.registrations[name] = previous_registration
+                else:
+                    self.registrations.pop(name)
+
+                return self.json_message(
+                    "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR
+                )
 
         return self.json_message("Push notification subscriber registered.")
 
@@ -166,31 +168,32 @@ class HTML5PushRegistrationView(HomeAssistantView):
             return self.json_message("Invalid JSON", HTTPStatus.BAD_REQUEST)
 
         subscription: dict[str, Any] = data[ATTR_SUBSCRIPTION]
-
-        found = None
-
-        for key, registration in self.registrations.items():
-            if registration["subscription"] == subscription:
-                found = key
-                break
-
-        if not found:
-            # If not found, unregistering was already done. Return 200
-            return self.json_message("Registration not found.")
-
-        reg = self.registrations.pop(found)
         hass = request.app[KEY_HASS]
 
-        try:
-            await hass.async_add_executor_job(
-                save_json, self.json_path, self.registrations
-            )
-        except HomeAssistantError as err:
-            _LOGGER.error("Error saving registration: %s", err)
-            self.registrations[found] = reg
-            return self.json_message(
-                "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR
-            )
+        async with hass.data[DATA_REGISTRATIONS_LOCK]:
+            found = None
+
+            for key, registration in self.registrations.items():
+                if registration["subscription"] == subscription:
+                    found = key
+                    break
+
+            if not found:
+                # If not found, unregistering was already done. Return 200
+                return self.json_message("Registration not found.")
+
+            reg = self.registrations.pop(found)
+
+            try:
+                await hass.async_add_executor_job(
+                    save_json, self.json_path, self.registrations
+                )
+            except HomeAssistantError as err:
+                _LOGGER.error("Error saving registration: %s", err)
+                self.registrations[found] = reg
+                return self.json_message(
+                    "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR
+                )
 
         return self.json_message("Push notification subscriber unregistered.")
 

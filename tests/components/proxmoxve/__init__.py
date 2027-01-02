@@ -26,12 +26,13 @@ MERGED_PERMISSIONS = {
             **AUDITOR_PRIVILEGES,
             "Sys.Modify": 1,
             "Sys.PowerMgmt": 1,
+            "VM.Config.Disk": 1,
             "VM.PowerMgmt": 1,
             "VM.Snapshot": 1,
         }
         for path in ROOT_PROPAGATED_PATHS
     },
-    # PVEAuditor on VM 101 replaces the power and snapshot rights from /
+    # PVEAuditor on VM 101 replaces the power, disk, and snapshot rights from /
     "/vms/101": AUDITOR_PRIVILEGES,
 }
 

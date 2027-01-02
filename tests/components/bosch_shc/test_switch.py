@@ -742,8 +742,7 @@ async def test_smoke_detector_intrusion_alarm(
         {TargetKey.ENTITY_ID: "switch.smoke_detector_intrusion_alarm"},
         blocking=True,
     )
-    device.async_set_intrusion_alarm.assert_awaited_once_with(True)
-    device.async_set_intrusion_alarm.reset_mock()
+    assert device.alarmstate == "INTRUSION_ALARM_ON_REQUESTED"
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -751,7 +750,7 @@ async def test_smoke_detector_intrusion_alarm(
         {TargetKey.ENTITY_ID: "switch.smoke_detector_intrusion_alarm"},
         blocking=True,
     )
-    device.async_set_intrusion_alarm.assert_awaited_once_with(False)
+    assert device.alarmstate == "INTRUSION_ALARM_OFF_REQUESTED"
 
 
 @pytest.mark.parametrize(

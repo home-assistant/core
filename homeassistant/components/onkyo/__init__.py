@@ -80,8 +80,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: OnkyoConfigEntry) -> Non
         manager, sources, sound_modes, channel_muting_coordinator
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
     if error := await manager.start():
         try:
             await error
@@ -91,6 +89,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: OnkyoConfigEntry) -> Non
                 translation_key="cannot_connect",
                 translation_placeholders={"host": host},
             ) from exc
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    manager.set_ready()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OnkyoConfigEntry) -> None:

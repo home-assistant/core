@@ -898,6 +898,11 @@ ZEROCONF = {
             "name": "yeelink-*",
         },
     ],
+    "_mill._tcp.local.": [
+        {
+            "domain": "mill",
+        },
+    ],
     "_musc._tcp.local.": [
         {
             "domain": "bluesound",

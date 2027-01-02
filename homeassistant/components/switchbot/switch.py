@@ -8,23 +8,31 @@ import logging
 from typing import Any, override
 
 import switchbot
+from switchbot import SwitchbotModel
 
 from homeassistant.components.switch import (
     SwitchDeviceClass,
     SwitchEntity,
     SwitchEntityDescription,
 )
-from homeassistant.const import STATE_ON, EntityCategory
+from homeassistant.const import STATE_ON, EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import AIRPURIFIER_BASIC_MODELS, AIRPURIFIER_TABLE_MODELS, DOMAIN
+from .const import (
+    AIRPURIFIER_BASIC_MODELS,
+    AIRPURIFIER_TABLE_MODELS,
+    CONF_BOT_PRESS_BUTTON,
+    DEFAULT_BOT_PRESS_BUTTON,
+    DOMAIN,
+)
 from .coordinator import SwitchbotConfigEntry, SwitchbotDataUpdateCoordinator
 from .entity import (
     SwitchbotConnectionPolledEntity,
     SwitchbotSwitchedEntity,
+    async_remove_entity,
     exception_handler,
 )
 
@@ -116,6 +124,17 @@ async def async_setup_entry(
         async_add_entities(
             SwitchbotGenericSwitch(coordinator, desc)
             for desc in CIRCULATOR_FAN_PRO_SWITCHES
+        )
+    elif coordinator.model is SwitchbotModel.BOT and entry.options.get(
+        CONF_BOT_PRESS_BUTTON, DEFAULT_BOT_PRESS_BUTTON
+    ):
+        # The Bot is exposed as a button by the button platform instead
+        async_remove_entity(hass, Platform.SWITCH, coordinator.base_unique_id)
+        # The reverse direction setting only applies to a Bot in switch mode
+        async_remove_entity(
+            hass,
+            Platform.SWITCH,
+            f"{coordinator.base_unique_id}_reverse_on_off_directions",
         )
     else:
         entities: list[SwitchEntity] = [SwitchBotSwitch(coordinator)]

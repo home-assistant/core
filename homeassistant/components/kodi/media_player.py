@@ -1,7 +1,9 @@
 """Support for interfacing with the XBMC/Kodi JSON-RPC API."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
+from itertools import batched
 import logging
 import math
 import re
@@ -33,6 +35,7 @@ from .browse_media import (
     get_media_info,
     library_payload,
     media_source_content_filter,
+    resolve_season,
 )
 from .connection import KodiConfigEntry, _error_text
 from .const import DOMAIN, EVENT_TURN_OFF, EVENT_TURN_ON
@@ -82,9 +85,10 @@ def _media_id(media_id: str | int) -> int:
 MAP_KODI_MEDIA_TYPES: dict[MediaType | str, str] = {
     MediaType.MOVIE: "movieid",
     MediaType.EPISODE: "episodeid",
-    MediaType.SEASON: "seasonid",
-    MediaType.TVSHOW: "tvshowid",
 }
+VIDEO_PLAYLIST = 1
+# Kodi loads the details of every episode in a request before it answers
+EPISODES_PER_REQUEST = 50
 
 
 async def async_setup_entry(
@@ -101,7 +105,12 @@ async def async_setup_entry(
     async_add_entities([entity], update_before_add=True)
 
 
-def _kodi_error(entity: KodiEntity, func: str, exc: Exception) -> HomeAssistantError:
+def _kodi_error(
+    entity: KodiEntity,
+    func: str,
+    exc: Exception,
+    error: type[HomeAssistantError] = HomeAssistantError,
+) -> HomeAssistantError:
     """Return the translated error of a failed Kodi request."""
     _LOGGER.debug(
         "Running %s on %s failed: %s", func, entity.device_name, _error_text(exc)
@@ -112,7 +121,7 @@ def _kodi_error(entity: KodiEntity, func: str, exc: Exception) -> HomeAssistantE
         translation_key = "kodi_error"
     else:
         translation_key = "communication_error"
-    return HomeAssistantError(
+    return error(
         translation_domain=DOMAIN,
         translation_key=translation_key,
         translation_placeholders={"name": entity.device_name},
@@ -176,6 +185,8 @@ class KodiEntity(MediaPlayerEntity):
         self._media_position = None
         # Asks a running refresh to read Kodi once more
         self._refresh_requested = False
+        # Actions run in parallel, and two of them must not mix on a playlist
+        self._playlist_lock = asyncio.Lock()
 
     @property
     @override
@@ -412,6 +423,7 @@ class KodiEntity(MediaPlayerEntity):
                 "file",
                 "uniqueid",
                 "thumbnail",
+                "art",
                 "artist",
                 "albumartist",
                 "showtitle",
@@ -497,10 +509,16 @@ class KodiEntity(MediaPlayerEntity):
     @override
     def media_image_url(self):
         """Image url of current playing media."""
-        if (thumbnail := self._item.get("thumbnail")) is None:
-            return None
+        if url := self._kodi.thumbnail_url(self._item.get("thumbnail")):
+            return url
 
-        return self._kodi.thumbnail_url(thumbnail)
+        # Kodi sends an empty thumbnail for an item without thumb art, and a web
+        # URL, which pykodi cannot serve, for a live TV programme
+        art = self._item.get("art", {})
+        for art_type in ("poster", "thumb", "season.poster", "tvshow.poster"):
+            if url := self._kodi.thumbnail_url(art.get(art_type)):
+                return url
+        return None
 
     @property
     @override
@@ -671,6 +689,12 @@ class KodiEntity(MediaPlayerEntity):
             )
             media_id = play_item.url
 
+        # Kodi starts nearly everything through a playlist it clears first
+        async with self._playlist_lock:
+            await self._async_play(media_type, media_id)
+
+    async def _async_play(self, media_type: str, media_id: str) -> None:
+        """Start the media on Kodi."""
         media_type_lower = media_type.lower()
 
         if media_type_lower == MediaType.CHANNEL:
@@ -690,19 +714,57 @@ class KodiEntity(MediaPlayerEntity):
             await self.async_clear_playlist()
             await self.async_add_to_playlist(media_type_lower, library_id)
             await self._kodi.play_playlist(0)
-        elif media_type_lower in [
-            MediaType.MOVIE,
-            MediaType.EPISODE,
-            MediaType.SEASON,
-            MediaType.TVSHOW,
-        ]:
+        elif media_type_lower in [MediaType.MOVIE, MediaType.EPISODE]:
             await self._kodi.play_item(
                 {MAP_KODI_MEDIA_TYPES[media_type_lower]: _media_id(media_id)}
             )
+        elif media_type_lower in [MediaType.SEASON, MediaType.TVSHOW]:
+            await self._async_play_episodes(media_type_lower, media_id)
         else:
             media_id = async_process_play_media_url(self.hass, media_id)
 
             await self._kodi.play_file(media_id)
+
+    async def _async_play_episodes(self, media_type: str, media_id: str) -> None:
+        """Play the episodes of a TV show or a season from the video playlist."""
+        season: int | None = None
+        if media_type == MediaType.TVSHOW:
+            tv_show_id = _media_id(media_id)
+        else:
+            if (resolved := await resolve_season(self._kodi, media_id)) is None:
+                raise _validation_error("invalid_season_id", media_id=media_id)
+            tv_show_id, season = resolved
+
+        episodes: list[dict[str, Any]] = []
+        # For a TV show ID of 0 Kodi returns the episodes of every TV show
+        if tv_show_id > 0:
+            # Kodi sorts the specials of a season to where they were aired
+            params: dict[str, Any] = {
+                "tvshowid": tv_show_id,
+                "properties": ["season"],
+                "sort": {"method": "episode"},
+            }
+            if season is not None:
+                params["season"] = season
+            result = await self._kodi.call_method("VideoLibrary.GetEpisodes", **params)
+            episodes = [
+                episode
+                for episode in result.get("episodes", [])
+                # A TV show plays without its specials (season 0)
+                if season is not None or episode["season"] > 0
+            ]
+        if not episodes:
+            raise _validation_error(
+                "no_episodes", name=self.device_name, media_id=media_id
+            )
+
+        await self._kodi.clear_playlist(VIDEO_PLAYLIST)
+        for batch in batched(episodes, EPISODES_PER_REQUEST, strict=False):
+            await self._kodi.add_to_playlist(
+                VIDEO_PLAYLIST,
+                [{"episodeid": episode["episodeid"]} for episode in batch],
+            )
+        await self._kodi.play_playlist(VIDEO_PLAYLIST)
 
     @cmd
     @override
@@ -907,15 +969,26 @@ class KodiEntity(MediaPlayerEntity):
                 self.hass, media_content_id, content_filter=media_source_content_filter
             )
 
+        search_id = media_content_id or ""
         payload = {
             "search_type": media_content_type,
-            "search_id": media_content_id,
+            "search_id": search_id,
         }
 
-        response = await build_item_response(self._kodi, payload, _get_thumbnail_url)
+        try:
+            response = await build_item_response(
+                self._kodi, payload, _get_thumbnail_url
+            )
+        except (TransportError, ProtocolError) as exc:
+            raise _kodi_error(self, "async_browse_media", exc, BrowseError) from exc
         if response is None:
             raise BrowseError(
-                f"Media not found: {media_content_type} / {media_content_id}"
+                translation_domain=DOMAIN,
+                translation_key="media_not_found",
+                translation_placeholders={
+                    "media_content_type": str(media_content_type),
+                    "media_content_id": search_id,
+                },
             )
         return response
 
