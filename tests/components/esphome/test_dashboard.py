@@ -9,9 +9,10 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.esphome import CONF_NOISE_PSK, DOMAIN, dashboard
 from homeassistant.components.hassio import HassioNotReadyError
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.service_info.mcp import MCPServerDiscoveryInfo
 from homeassistant.setup import async_setup_component
 
 from . import VALID_NOISE_PSK
@@ -346,3 +347,49 @@ async def test_dashboard_unsupported_version(
     )
     await mock_refresh.async_refresh()
     assert dash.supports_update is False
+
+
+async def test_dashboard_hands_over_mcp_server(
+    hass: HomeAssistant, mock_dashboard: dict[str, Any]
+) -> None:
+    """Test the MCP server of the dashboard is handed over once."""
+    mock_dashboard["configured"].append(
+        {"name": "test", "current_version": "2026.10.0"}
+    )
+
+    with patch(
+        "homeassistant.components.esphome.coordinator.discovery_flow.async_create_flow"
+    ) as mock_create_flow:
+        await dashboard.async_set_dashboard_info(hass, "test-slug", "test-host", 6052)
+        coordinator = dashboard.async_get_dashboard(hass)
+        assert coordinator is not None
+        # Only a coordinator with a listener refreshes again
+        unsub = coordinator.async_add_listener(lambda: None)
+        await MockDashboardRefresh(hass).async_refresh()
+        unsub()
+
+    mock_create_flow.assert_called_once_with(
+        hass,
+        "mcp",
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data=MCPServerDiscoveryInfo(
+            domain=DOMAIN,
+            name="ESPHome Device Builder",
+            unique_id="test-slug",
+            url="http://test-host:6052/api/mcp",
+        ),
+    )
+
+
+async def test_dashboard_without_mcp_server(
+    hass: HomeAssistant, mock_dashboard: dict[str, Any]
+) -> None:
+    """Test a dashboard that is too old for MCP hands nothing over."""
+    mock_dashboard["configured"].append({"name": "test", "current_version": "2026.9.3"})
+
+    with patch(
+        "homeassistant.components.esphome.coordinator.discovery_flow.async_create_flow"
+    ) as mock_create_flow:
+        await dashboard.async_set_dashboard_info(hass, "test-slug", "test-host", 6052)
+
+    mock_create_flow.assert_not_called()
