@@ -20,6 +20,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 
 from .const import DEFAULT_PORT, DOMAIN
+from .migration import is_random_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,8 +148,14 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                         "invalid_auth" if camera.auth_failed else "cannot_connect"
                     )
                 else:
-                    await self.async_set_unique_id(str(device_id))
-                    self._abort_if_unique_id_mismatch(reason="wrong_device")
+                    # Nothing to compare when pyHik made up both IDs: the stored one
+                    # is random, and is replaced at the next setup.
+                    if (
+                        not is_random_id(reauth_entry.unique_id)
+                        or camera.id_source == "device"
+                    ):
+                        await self.async_set_unique_id(str(device_id))
+                        self._abort_if_unique_id_mismatch(reason="wrong_device")
                     return self.async_update_reload_and_abort(
                         reauth_entry, data_updates=user_input
                     )
