@@ -34,12 +34,15 @@ async def setup_light(
 
 
 @pytest.mark.parametrize(
-    ("powerstate", "set_power_state_calls"),
+    ("powerstate", "powerstate_after_read", "set_power_state_calls"),
     [
-        pytest.param("Standby", [call("StandbyKeep")], id="standby-keeps-tv-awake"),
-        pytest.param("StandbyKeep", [], id="already-kept-awake"),
-        pytest.param("On", [], id="tv-on"),
-        pytest.param(None, [], id="no-powerstate"),
+        pytest.param(
+            "Standby", "Standby", [call("StandbyKeep")], id="standby-keeps-tv-awake"
+        ),
+        pytest.param("Standby", "On", [], id="tv-switched-on-meanwhile"),
+        pytest.param("StandbyKeep", "StandbyKeep", [], id="already-kept-awake"),
+        pytest.param("On", "On", [], id="tv-on"),
+        pytest.param(None, None, [], id="no-powerstate"),
     ],
 )
 async def test_turn_on_keeps_tv_awake(
@@ -47,14 +50,21 @@ async def test_turn_on_keeps_tv_awake(
     mock_tv: PhilipsTV,
     mock_config_entry: MockConfigEntry,
     powerstate: str | None,
+    powerstate_after_read: str | None,
     set_power_state_calls: list[_Call],
 ) -> None:
     """Test turning on asks a TV in standby to stay awake.
 
     A TV in standby suspends shortly after it is switched off, which makes
-    the ambilight go dark or flicker.
+    the ambilight go dark or flicker. The TV may have been switched on since
+    the last poll, so the power state is read again right before the request.
     """
     await setup_light(hass, mock_tv, mock_config_entry, powerstate)
+
+    async def get_power_state() -> None:
+        mock_tv.powerstate = powerstate_after_read
+
+    mock_tv.getPowerState.side_effect = get_power_state
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
