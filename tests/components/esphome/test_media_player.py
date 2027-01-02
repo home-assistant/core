@@ -317,6 +317,45 @@ async def test_media_player_entity_ignores_search_media_flag(
         )
 
 
+async def test_media_player_announcing_state(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test that a device reporting an announcement is shown as playing."""
+    entity_info = [
+        MediaPlayerInfo(
+            object_id="mymedia_player",
+            key=1,
+            name="my media_player",
+            feature_flags=EspMediaPlayerEntityFeature.MEDIA_ANNOUNCE,
+        )
+    ]
+    states = [
+        MediaPlayerEntityState(
+            key=1, volume=50, muted=False, state=MediaPlayerState.IDLE
+        )
+    ]
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        entity_info=entity_info,
+        states=states,
+    )
+    state = hass.states.get("media_player.test_my_media_player")
+    assert state is not None
+    assert state.state == "idle"
+
+    mock_device.set_state(
+        MediaPlayerEntityState(
+            key=1, volume=50, muted=False, state=MediaPlayerState.ANNOUNCING
+        )
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.test_my_media_player")
+    assert state is not None
+    assert state.state == STATE_PLAYING
+
+
 async def test_media_player_entity_ignores_flags_without_command(
     hass: HomeAssistant,
     mock_client: APIClient,
