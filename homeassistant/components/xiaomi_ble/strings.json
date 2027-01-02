@@ -108,7 +108,7 @@
       "button_stop": "Button Stop \"{subtype}\"",
       "button_swing": "Button Swing \"{subtype}\"",
       "button_timer_30_minutes": "Button Timer 30 Minutes \"{subtype}\"",
-      "button_timer_60_minutes": "Button Timer 30 Minutes \"{subtype}\"",
+      "button_timer_60_minutes": "Button Timer 60 Minutes \"{subtype}\"",
       "button_wind_mode": "Button Wind Mode \"{subtype}\"",
       "button_wind_speed": "Button Wind Speed \"{subtype}\"",
       "cube": "{subtype}",

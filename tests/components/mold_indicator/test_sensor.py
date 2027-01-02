@@ -269,6 +269,43 @@ async def test_calculation(hass: HomeAssistant) -> None:
     assert state == "68"
 
 
+async def test_zero_attributes(hass: HomeAssistant) -> None:
+    """Test that a dewpoint and a critical temperature of exactly 0.0 are kept."""
+    # Equal temperatures of 0 and 100 % humidity make both values exactly 0.0
+    for entity_id in ("test.indoortemp", "test.outdoortemp"):
+        hass.states.async_set(
+            entity_id,
+            "0",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        )
+    hass.states.async_set(
+        "test.indoorhumidity",
+        "100",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
+    )
+    assert await async_setup_component(
+        hass,
+        sensor.DOMAIN,
+        {
+            "sensor": {
+                "platform": "mold_indicator",
+                "indoor_temp_sensor": "test.indoortemp",
+                "outdoor_temp_sensor": "test.outdoortemp",
+                "indoor_humidity_sensor": "test.indoorhumidity",
+                "calibration_factor": 2.0,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    await hass.async_start()
+    await hass.async_block_till_done()
+    moldind = hass.states.get("sensor.mold_indicator")
+    assert moldind
+    assert moldind.state == "100"
+    assert moldind.attributes[MoldIndicatorEntityStateAttribute.DEWPOINT] == 0.0
+    assert moldind.attributes[MoldIndicatorEntityStateAttribute.CRITICAL_TEMP] == 0.0
+
+
 async def test_unknown_sensor(hass: HomeAssistant) -> None:
     """Test the sensor_changed function."""
     assert await async_setup_component(

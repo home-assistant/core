@@ -119,6 +119,18 @@
             "name": "Title"
           }
         }
+      },
+      "power": {
+        "name": "[%key:common::entity::button::power::name%]",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "resumed": "Resumed",
+              "shutting_down": "Shutting down",
+              "sleeping": "Sleeping"
+            }
+          }
+        }
       }
     },
     "media_player": {

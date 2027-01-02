@@ -27,12 +27,14 @@ async def test_load_unload_entry(
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
-@pytest.mark.usefixtures("mock_exchangerates")
+@pytest.mark.usefixtures("mock_statistics")
 async def test_setup_retries_when_api_unreachable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_statistics: MagicMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_exchangerates: MagicMock,
 ) -> None:
     """Test setup is retried when blockchain.com cannot be reached."""
-    mock_statistics.side_effect = OSError("boom")
+    mock_exchangerates.side_effect = OSError("boom")
 
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY

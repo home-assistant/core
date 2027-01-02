@@ -197,3 +197,35 @@ async def test_unload_entry(
     await hass.async_block_till_done()
 
     assert hass.config_entries.async_get_entry(unique_id) is None
+
+
+@pytest.mark.usefixtures("mock_zamg_coordinator")
+async def test_entity_names(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test entities are named after the station, which is their device."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=TEST_STATION_NAME,
+        data={CONF_STATION_ID: TEST_STATION_ID},
+        unique_id=TEST_STATION_ID,
+    )
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for domain, unique_id, entity_id, name in (
+        (WEATHER_DOMAIN, TEST_STATION_ID, "weather.graz_flughafen", TEST_STATION_NAME),
+        (
+            SENSOR_DOMAIN,
+            f"{TEST_STATION_ID}_wind_speed",
+            "sensor.graz_flughafen_wind_speed",
+            f"{TEST_STATION_NAME} Wind Speed",
+        ),
+    ):
+        assert entity_registry.async_get_entity_id(domain, DOMAIN, unique_id) == (
+            entity_id
+        )
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.name == name

@@ -9,11 +9,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.acmeda.const import DOMAIN
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
+    CoverEntityFeature,
     CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
-from homeassistant.const import TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -120,3 +121,56 @@ async def test_set_cover_tilt_position(
         )
 
     move_to.assert_awaited_once_with(70)
+
+
+@pytest.mark.usefixtures("mock_hub_run")
+@pytest.mark.parametrize(
+    ("roller_type", "supported_features"),
+    [
+        pytest.param(
+            1,
+            CoverEntityFeature.OPEN
+            | CoverEntityFeature.CLOSE
+            | CoverEntityFeature.STOP
+            | CoverEntityFeature.SET_POSITION,
+            id="position",
+        ),
+        pytest.param(
+            7,
+            CoverEntityFeature.OPEN_TILT
+            | CoverEntityFeature.CLOSE_TILT
+            | CoverEntityFeature.STOP_TILT
+            | CoverEntityFeature.SET_TILT_POSITION,
+            id="tilt",
+        ),
+    ],
+)
+async def test_unknown_position(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    roller_type: int,
+    supported_features: CoverEntityFeature,
+) -> None:
+    """Test a roller without a position is unknown but can still be controlled."""
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    api = mock_config_entry.runtime_data.api
+    with patch.object(aiopulse.Roller, "health_updater", AsyncMock()):
+        roller = aiopulse.Roller(api, 1234567890123)
+    roller.name = "Kitchen"
+    roller.type = roller_type
+    api.rollers[roller.id] = roller
+    api.notify_callback(aiopulse.UpdateType.rollers)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN, DOMAIN, "1234567890123"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
+        supported_features
+    )

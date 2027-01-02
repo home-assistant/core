@@ -337,6 +337,9 @@
       "ac_charging_energy_in": {
         "default": "mdi:ev-station"
       },
+      "ac_charging_power": {
+        "default": "mdi:lightning-bolt"
+      },
       "battery_energy_exported": {
         "default": "mdi:battery-arrow-down"
       },
@@ -644,6 +647,15 @@
           "warning": "mdi:alert"
         }
       },
+      "last_supercharger_energy": {
+        "default": "mdi:ev-station"
+      },
+      "last_supercharger_location": {
+        "default": "mdi:map-marker"
+      },
+      "last_supercharger_session": {
+        "default": "mdi:clock-outline"
+      },
       "lateral_acceleration": {
         "default": "mdi:axis-arrow"
       },
@@ -755,6 +767,9 @@
       "speed_limit_warning": {
         "default": "mdi:car-cruise-control"
       },
+      "supercharger_energy": {
+        "default": "mdi:ev-station"
+      },
       "tonneau_tent_mode": {
         "default": "mdi:tent",
         "state": {
@@ -859,6 +874,9 @@
     },
     "dispatch_battery_power": {
       "service": "mdi:home-battery"
+    },
+    "get_charging_history": {
+      "service": "mdi:ev-station"
     },
     "navigation_gps_request": {
       "service": "mdi:crosshairs-gps"

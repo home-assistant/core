@@ -3,31 +3,49 @@
 from unittest.mock import AsyncMock
 
 from aiohttp.client_exceptions import ClientError
-from pyControl4.error_handling import BadCredentials, NotFound, Unauthorized
+from pyControl4.error_handling import (
+    BadCredentials,
+    C4Exception,
+    NotFound,
+    Unauthorized,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.control4.const import DOMAIN
-from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    SOURCE_SSDP,
+    SOURCE_USER,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 
 from . import setup_integration
 from .conftest import MOCK_HOST, MOCK_PASSWORD, MOCK_USERNAME
 
+SSDP_DISCOVERY = SsdpServiceInfo(ssdp_usn="mock_usn", ssdp_st="c4:director", upnp={})
 
+
+@pytest.mark.parametrize(
+    ("source", "data"), [(SOURCE_USER, None), (SOURCE_SSDP, SSDP_DISCOVERY)]
+)
 async def test_full_flow(
     hass: HomeAssistant,
     mock_c4_account: AsyncMock,
     mock_c4_director: AsyncMock,
     mock_setup_entry: AsyncMock,
+    source: str,
+    data: SsdpServiceInfo | None,
 ) -> None:
     """Test full config flow."""
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
+        DOMAIN, context={"source": source}, data=data
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
@@ -60,6 +78,9 @@ async def test_full_flow(
         (BadCredentials("Invalid username or password"), "invalid_auth"),
         (Unauthorized("Permission denied"), "invalid_auth"),
         (NotFound("something"), "controller_not_found"),
+        (ClientError, "cloud_cannot_connect"),
+        (TimeoutError, "cloud_cannot_connect"),
+        (C4Exception("something"), "cloud_cannot_connect"),
         (Exception("Some other exception"), "unknown"),
     ],
 )
@@ -209,7 +230,7 @@ async def test_reauth_flow(
         CONF_HOST: MOCK_HOST,
         CONF_USERNAME: MOCK_USERNAME,
         CONF_PASSWORD: "new-password",
-        "controller_unique_id": "control4_test_123",
+        "controller_unique_id": "control4_model_00AA00AA00AA",
     }
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_c4_account.get_account_bearer_token.await_count == 3
@@ -238,6 +259,13 @@ async def test_reauth_flow(
             NotFound("something"),
             "controller_not_found",
             id="controller_not_found",
+        ),
+        pytest.param(
+            "mock_c4_account",
+            "get_account_bearer_token",
+            TimeoutError,
+            "cloud_cannot_connect",
+            id="cloud_timeout",
         ),
         pytest.param(
             "mock_c4_account",
@@ -367,3 +395,17 @@ async def test_dhcp_updates_host(
     assert result["reason"] == "already_configured"
     assert mock_config_entry.data[CONF_HOST] == host
     assert len(mock_setup_entry.mock_calls) == setup_calls
+
+
+async def test_ssdp_already_configured(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test discovery stops when a controller is already set up."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_SSDP}, data=SSDP_DISCOVERY
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"

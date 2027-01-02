@@ -2,10 +2,10 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import override
 
-from energyzero import EnergyPrices
+from energyzero import PriceType
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -43,7 +43,7 @@ SENSORS: tuple[EnergyZeroSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfVolume.CUBIC_METERS}",
         suggested_display_precision=3,
-        value_fn=lambda data: data.gas_today.current_price if data.gas_today else None,
+        value_fn=lambda data: data.gas_price(PriceType.MARKET_WITH_VAT),
     ),
     EnergyZeroSensorEntityDescription(
         key="next_hour_price",
@@ -51,7 +51,7 @@ SENSORS: tuple[EnergyZeroSensorEntityDescription, ...] = (
         service_type="today_gas",
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfVolume.CUBIC_METERS}",
         suggested_display_precision=3,
-        value_fn=lambda data: get_gas_price(data.gas_today, 1),
+        value_fn=lambda data: data.gas_price(PriceType.MARKET_WITH_VAT, 1),
     ),
     EnergyZeroSensorEntityDescription(
         key="all_in_current_hour_price",
@@ -60,9 +60,7 @@ SENSORS: tuple[EnergyZeroSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfVolume.CUBIC_METERS}",
         suggested_display_precision=3,
-        value_fn=lambda data: (
-            data.gas_all_in_today.current_price if data.gas_all_in_today else None
-        ),
+        value_fn=lambda data: data.gas_price(PriceType.ALL_IN),
     ),
     EnergyZeroSensorEntityDescription(
         key="all_in_next_hour_price",
@@ -70,7 +68,7 @@ SENSORS: tuple[EnergyZeroSensorEntityDescription, ...] = (
         service_type="today_gas",
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfVolume.CUBIC_METERS}",
         suggested_display_precision=3,
-        value_fn=lambda data: get_gas_price(data.gas_all_in_today, 1),
+        value_fn=lambda data: data.gas_price(PriceType.ALL_IN, 1),
     ),
     EnergyZeroSensorEntityDescription(
         key="current_hour_price",
@@ -192,22 +190,6 @@ SENSORS: tuple[EnergyZeroSensorEntityDescription, ...] = (
         value_fn=lambda data: data.electricity_all_in_today.extreme_prices[0],
     ),
 )
-
-
-def get_gas_price(prices: EnergyPrices | None, hours: int) -> float | None:
-    """Return the gas price a number of hours from now.
-
-    Args:
-        prices: The gas prices, if available.
-        hours: The number of hours to add to the current time.
-
-    Returns:
-        The gas price value.
-
-    """
-    if prices is None:
-        return None
-    return prices.price_at_time(prices.utcnow() + timedelta(hours=hours))
 
 
 async def async_setup_entry(

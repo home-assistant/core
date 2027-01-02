@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import aiopulse
 
@@ -18,7 +19,7 @@ type AcmedaConfigEntry = ConfigEntry[PulseHub]
 class PulseHub:
     """Manages a single Pulse Hub."""
 
-    api: aiopulse.Hub
+    api: aiopulse.Hub | None = None
 
     def __init__(self, hass: HomeAssistant, config_entry: AcmedaConfigEntry) -> None:
         """Initialize the system."""
@@ -30,6 +31,8 @@ class PulseHub:
     @property
     def title(self) -> str:
         """Return the title of the hub shown in the integrations list."""
+        if TYPE_CHECKING:
+            assert self.api is not None
         return f"{self.api.id} ({self.api.host})"
 
     @property
@@ -41,7 +44,7 @@ class PulseHub:
         """Set up a hub based on host parameter."""
         self.api = hub = aiopulse.Hub(self.host)
 
-        hub.callback_subscribe(self.async_notify_update)
+        hub.callback_subscribe(self.async_notify_update)  # type: ignore[arg-type]
         self.tasks.append(asyncio.create_task(hub.run()))
 
         LOGGER.debug("Hub setup complete")
@@ -56,9 +59,8 @@ class PulseHub:
         if self.api is None:
             return False
 
-        self.api.callback_unsubscribe(self.async_notify_update)
+        self.api.callback_unsubscribe(self.async_notify_update)  # type: ignore[arg-type]
         await self.api.stop()
-        del self.api
         self.api = None
 
         # Wait for any running tasks to complete
@@ -70,7 +72,9 @@ class PulseHub:
         """Evaluate entities when hub reports that update has occurred."""
         LOGGER.debug("Hub %s updated", update_type.name)
 
-        if update_type == aiopulse.UpdateType.rollers:
+        if update_type is aiopulse.UpdateType.rollers:
+            if TYPE_CHECKING:
+                assert self.api is not None
             await update_devices(self.hass, self.config_entry, self.api.rollers)
             self.hass.config_entries.async_update_entry(
                 self.config_entry, title=self.title
