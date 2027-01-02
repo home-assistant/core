@@ -3,6 +3,7 @@
 from microbot import MicroBotApiClient
 
 from homeassistant.components import bluetooth
+from homeassistant.components.bluetooth import BluetoothReachabilityIntent
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -31,7 +32,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: MicroBotConfigEntry) -> 
     bdaddr: str = entry.data[CONF_ADDRESS]
     ble_device = bluetooth.async_ble_device_from_address(hass, bdaddr)
     if not ble_device:
-        raise ConfigEntryNotReady(f"Could not find MicroBot with address {bdaddr}")
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="device_not_found",
+            translation_placeholders={
+                "address": bdaddr,
+                "reason": bluetooth.async_address_reachability_diagnostics(
+                    hass, bdaddr.upper(), BluetoothReachabilityIntent.CONNECTION
+                ),
+            },
+        )
     client = MicroBotApiClient(
         device=ble_device,
         token=token,

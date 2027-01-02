@@ -31,6 +31,11 @@
       }
     }
   },
+  "exceptions": {
+    "device_not_found": {
+      "message": "Could not find MicroBot with address {address}: {reason}"
+    }
+  },
   "services": {
     "calibrate": {
       "description": "Sets the depth, press or release duration, and operation mode. Warning - this will send a push command to the device.",
