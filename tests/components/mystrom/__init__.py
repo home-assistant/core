@@ -7,7 +7,7 @@ from pymystrom.pir import MyStromPir
 from pymystrom.switch import MyStromSwitch
 
 
-def get_default_device_response(device_type: int | None) -> dict[str, Any]:
+def get_default_device_response(device_type: int | str | None) -> dict[str, Any]:
     """Return default device response."""
     response = {
         "version": "2.59.32",
