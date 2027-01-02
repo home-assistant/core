@@ -5,8 +5,9 @@ from datetime import timedelta
 import logging
 from typing import Any, override
 
-from tibber import TibberHome
+from tibber import LiveMeasurement, LiveStreamState, TibberHome
 from tibber.data_api import TibberDevice
+from tibber.live_events import graphql_live_measurement
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -627,9 +628,12 @@ async def _async_setup_graphql_sensors(
                 entity_creator.add_sensors,
                 home,
             )
-            await home.rt_subscribe(
-                rt_coordinator.async_set_updated_data,
+            await home.subscribe_live_measurements(
+                rt_coordinator.async_set_measurement,
                 on_error=rt_coordinator.async_set_update_error,
+                on_state_change=rt_coordinator.async_stream_state_changed,
+                # The home's sensors show one meter.
+                max_devices=1,
             )
 
     async_add_entities(entities)
@@ -1030,22 +1034,24 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         self._remove_listeners()
 
     @callback
+    def async_set_measurement(self, measurement: LiveMeasurement) -> None:
+        """Update the home's sensors from a measurement of its meter."""
+        payload = graphql_live_measurement(measurement, dt_util.get_default_time_zone())
+        if payload is not None:
+            self.async_set_updated_data(payload)
+
+    @callback
+    def async_stream_state_changed(self, state: LiveStreamState) -> None:
+        """Update availability, as a stream can close without reporting an error."""
+        if state is not LiveStreamState.STREAMING:
+            self.async_update_listeners()
+
+    @callback
     def _data_updated(self) -> None:
         """Triggered when data is updated."""
-        if (
-            self.last_update_success
-            and self.data is not None
-            and (errors := self.data.get("errors"))
-        ):
-            _LOGGER.error(errors[0])
-            return
         if live_measurement := self.get_live_measurement():
             self._add_sensor_callback(self, live_measurement)
 
-    def get_live_measurement(self) -> Any:
+    def get_live_measurement(self) -> dict[str, Any] | None:
         """Get live measurement data."""
-        if not self.last_update_success or self.data is None:
-            return None
-        if self.data.get("errors"):
-            return None
-        return self.data.get("data", {}).get("liveMeasurement")
+        return self.data if self.last_update_success else None

@@ -263,7 +263,7 @@ def realtime_home(tibber_mock: MagicMock) -> MagicMock:
     home = create_tibber_home()
     home.has_real_time_consumption = True
     home.rt_subscription_running = True
-    home.rt_subscribe = AsyncMock()
+    home.subscribe_live_measurements = AsyncMock()
     tibber_mock.get_homes.return_value = [home]
     return home
 

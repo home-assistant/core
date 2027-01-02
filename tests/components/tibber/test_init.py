@@ -8,11 +8,18 @@ from unittest.mock import ANY, MagicMock, patch
 import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import tibber
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber import DOMAIN
-from homeassistant.components.tibber.const import AUTH_IMPLEMENTATION
+from homeassistant.components.tibber.application_credentials import TOKEN_URL
+from homeassistant.components.tibber.const import (
+    AUTH_IMPLEMENTATION,
+    DATA_API_DEFAULT_SCOPES,
+    DATA_API_METERS_SCOPE,
+    DATA_API_PRICES_SCOPE,
+)
 from homeassistant.components.tibber.services import TibberService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_ACCESS_TOKEN, Platform
@@ -204,3 +211,93 @@ async def test_setup_removes_notify_entity(
 
     assert config_entry.state is expected_state
     assert entity_registry.async_get(notify_entity.entity_id) is None
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    ("missing_scope", "real_time_consumption", "expected_state", "expected_sources"),
+    [
+        pytest.param(None, True, ConfigEntryState.LOADED, [], id="all_scopes"),
+        pytest.param(
+            DATA_API_PRICES_SCOPE,
+            False,
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="without_prices",
+        ),
+        pytest.param(
+            DATA_API_METERS_SCOPE,
+            True,
+            ConfigEntryState.LOADED,
+            [SOURCE_REAUTH],
+            id="without_meters",
+        ),
+        pytest.param(
+            DATA_API_METERS_SCOPE,
+            False,
+            ConfigEntryState.LOADED,
+            [],
+            id="without_meters_no_live_data",
+        ),
+    ],
+)
+async def test_missing_scope_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+    missing_scope: str | None,
+    real_time_consumption: bool,
+    expected_state: ConfigEntryState,
+    expected_sources: list[str],
+) -> None:
+    """A token without a needed scope starts reauthentication."""
+    realtime_home.has_real_time_consumption = real_time_consumption
+    scopes = [scope for scope in DATA_API_DEFAULT_SCOPES if scope != missing_scope]
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            "token": {**config_entry.data["token"], "scope": " ".join(scopes)},
+        },
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is expected_state
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == expected_sources
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials", "realtime_home")
+async def test_missing_scope_after_token_refresh_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """The scopes are those of the refreshed token, not of the expired one."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            "token": {**config_entry.data["token"], "expires_at": time.time() - 60},
+        },
+    )
+    aioclient_mock.post(
+        TOKEN_URL,
+        json={
+            "access_token": "new-token",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": DATA_API_PRICES_SCOPE,
+        },
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
