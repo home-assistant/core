@@ -454,6 +454,8 @@ class MockMqttReasonCode:
         """Return the name of the reason code."""
         return self._name
 
+    __str__ = getName
+
 
 @callback
 def async_fire_mqtt_message(

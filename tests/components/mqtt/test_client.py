@@ -1721,6 +1721,50 @@ async def test_setup_mqtt_client_protocol(
     assert "clean_session" not in mock_client.call_args[1]
 
 
+@pytest.mark.parametrize(
+    ("topics", "reason_codes", "refused"),
+    [
+        pytest.param(
+            ["test/b", "test/c"],
+            [MockMqttReasonCode(), MockMqttReasonCode(135, True, "Not authorized")],
+            "test/c (Not authorized)",
+            id="bulk",
+        ),
+        pytest.param(
+            ["test/#"],
+            [MockMqttReasonCode(135, True, "Not authorized")],
+            "test/# (Not authorized)",
+            id="wildcard",
+        ),
+    ],
+)
+async def test_subscription_refused(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    record_calls: MessageCallbackType,
+    topics: list[str],
+    reason_codes: list[MockMqttReasonCode],
+    refused: str,
+) -> None:
+    """Test a warning names the topics that the server refused."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    # Hold back the SUBACK
+    mqtt_client_mock.subscribe.side_effect = lambda *args, **kwargs: (0, 1000)
+    mqtt_client_mock.reset_mock()
+
+    for topic in topics:
+        await mqtt.async_subscribe(hass, topic, record_calls)
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=1))  # cooldown
+    await hass.async_block_till_done()
+    mqtt_client_mock.subscribe.assert_called_once()
+
+    mqtt_client_mock.on_subscribe(Mock(), 0, 1000, reason_codes, None)
+    await hass.async_block_till_done()
+
+    assert f"The MQTT server refused the subscription to: {refused}" in caplog.text
+
+
 async def test_setup_mqtt_client_clean_start(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
