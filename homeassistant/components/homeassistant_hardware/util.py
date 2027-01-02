@@ -243,6 +243,9 @@ class OwningIntegration:
 
         if entry.state is not ConfigEntryState.LOADED:
             yield
+            # A failed setup is not retried, but new firmware can fix its cause
+            if entry.state is ConfigEntryState.SETUP_ERROR:
+                await hass.config_entries.async_reload(entry.entry_id)
             return
 
         try:

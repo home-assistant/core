@@ -6,7 +6,13 @@ from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
 
 from pygbl import FirmwareImage
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
 from universal_silabs_flasher.common import Version as FlasherVersion
 from universal_silabs_flasher.const import ApplicationType as FlasherApplicationType
 from universal_silabs_flasher.flasher import YellowFlasher, Zbt1Flasher, Zbt2Flasher
@@ -40,9 +46,9 @@ from homeassistant.components.homeassistant_hardware.util import (
     probe_silabs_firmware_type,
     rpi_firmware_release_url,
 )
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 from .test_config_flow import create_mock_owner
@@ -570,6 +576,87 @@ async def test_owning_integration_temporarily_stop_loaded(hass: HomeAssistant) -
     # We expect one unload followed by one setup call
     mock_unload.assert_called_once_with(entry.entry_id)
     mock_setup.assert_called_once_with(entry.entry_id)
+
+
+async def test_owning_integration_temporarily_stop_setup_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test an integration with a failed setup is set up again afterwards."""
+    mock_setup_entry = AsyncMock(
+        side_effect=[ConfigEntryError("Incorrect firmware installed"), None]
+    )
+    mock_integration(
+        hass, MockModule("test_domain", async_setup_entry=mock_setup_entry)
+    )
+    mock_platform(hass, "test_domain.config_flow")
+
+    entry = MockConfigEntry(domain="test_domain")
+    entry.add_to_hass(hass)
+    integration = OwningIntegration(config_entry_id=entry.entry_id)
+
+    with mock_config_flow("test_domain", ConfigFlow):
+        await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_ERROR
+
+        async with integration.temporarily_stop(hass):
+            assert len(mock_setup_entry.mock_calls) == 1
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(mock_setup_entry.mock_calls) == 2
+
+
+async def test_owning_integration_temporarily_stop_setup_error_during_stop(
+    hass: HomeAssistant,
+) -> None:
+    """Test an integration whose setup fails during the temporary stop is reloaded."""
+    entry = MockConfigEntry(domain="test_domain")
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+
+    integration = OwningIntegration(config_entry_id=entry.entry_id)
+
+    with patch.object(hass.config_entries, "async_reload") as mock_reload:
+        async with integration.temporarily_stop(hass):
+            entry.mock_state(hass, ConfigEntryState.SETUP_ERROR)
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+
+
+async def test_owning_integration_temporarily_stop_setup_error_failure(
+    hass: HomeAssistant,
+) -> None:
+    """Test an integration with a failed setup is left alone after an error."""
+    entry = MockConfigEntry(domain="test_domain")
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_ERROR)
+
+    integration = OwningIntegration(config_entry_id=entry.entry_id)
+
+    with (
+        patch.object(hass.config_entries, "async_reload") as mock_reload,
+        pytest.raises(RuntimeError),
+    ):
+        async with integration.temporarily_stop(hass):
+            raise RuntimeError("Some error during the temporary stop")
+
+    mock_reload.assert_not_called()
+
+
+async def test_owning_integration_temporarily_stop_setup_error_removed(
+    hass: HomeAssistant,
+) -> None:
+    """Test removing the config entry of a failed setup during the temporary stop."""
+    entry = MockConfigEntry(domain="test_domain")
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_ERROR)
+
+    integration = OwningIntegration(config_entry_id=entry.entry_id)
+
+    with patch.object(hass.config_entries, "async_reload") as mock_reload:
+        async with integration.temporarily_stop(hass):
+            await hass.config_entries.async_remove(entry.entry_id)
+
+    mock_reload.assert_not_called()
 
 
 async def test_firmware_info(hass: HomeAssistant) -> None:
