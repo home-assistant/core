@@ -15,17 +15,17 @@ from homeassistant.components.bluetooth import (
 from homeassistant.components.bluetooth.passive_update_processor import (
     PassiveBluetoothProcessorCoordinator,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN, Platform
 from homeassistant.core import HomeAssistant
 
-from .const import REAUTH_AFTER_FAILURES, VICTRON_IDENTIFIER
+from .const import CONF_ALLOW_CONTROL, REAUTH_AFTER_FAILURES, VICTRON_IDENTIFIER
+from .coordinator import (
+    VictronBLEConfigEntry,
+    VictronBLERuntimeData,
+    VictronControlCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
-
-type VictronBLEConfigEntry = ConfigEntry[
-    PassiveBluetoothProcessorCoordinator[SensorUpdate]
-]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VictronBLEConfigEntry) -> None:
@@ -81,15 +81,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: VictronBLEConfigEntry) -
         mode=BluetoothScanningMode.ACTIVE,
         update_method=_update,
     )
-    entry.runtime_data = coordinator
+    control: VictronControlCoordinator | None = None
+    platforms = [Platform.SENSOR]
+    if entry.options.get(CONF_ALLOW_CONTROL):
+        control = VictronControlCoordinator(hass, entry, address)
+        platforms.append(Platform.NUMBER)
+    entry.runtime_data = VictronBLERuntimeData(coordinator, control, platforms)
 
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
     entry.async_on_unload(coordinator.async_start())
+    if control is not None:
+        # In the background, as the broadcast readings work without a connection
+        entry.async_create_background_task(
+            hass, control.async_refresh(), f"victron_ble first read {address}"
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VictronBLEConfigEntry) -> None:
     """Unload a config entry."""
 
-    await hass.config_entries.async_unload_platforms_or_raise(entry, [Platform.SENSOR])
+    await hass.config_entries.async_unload_platforms_or_raise(
+        entry, entry.runtime_data.platforms
+    )
 
     async_rediscover_address(hass, entry.entry_id)

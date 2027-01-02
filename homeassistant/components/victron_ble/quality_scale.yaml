@@ -4,10 +4,7 @@ rules:
     status: exempt
     comment: |
       This integration does not provide additional actions.
-  appropriate-polling:
-    status: exempt
-    comment: |
-      This integration does not poll.
+  appropriate-polling: done
   brands: done
   common-modules: done
   config-flow-test-coverage: done
@@ -34,16 +31,12 @@ rules:
   test-before-setup:
     status: exempt
     comment: |
-      There is nothing to test, the integration just passively receives BLE advertisements.
+      The sensors passively receive BLE advertisements, and keep working when the charger cannot be connected to.
   unique-config-entry: done
   # Silver
-  action-exceptions:
-    status: exempt
-    comment: This integration does not provide additional actions.
+  action-exceptions: done
   config-entry-unloading: done
-  docs-configuration-parameters:
-    status: exempt
-    comment: No options to configure
+  docs-configuration-parameters: todo
   docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
