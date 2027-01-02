@@ -581,7 +581,10 @@ async def test_get_logs_pages(
     tool = SupervisorGetLogsTool({})
     start_time = "2026-10-20T13:45:00+02:00"
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 2),
+    ):
         for expected_messages, expected_next_start_time in pages:
             result = await tool.async_call(
                 hass,
@@ -623,10 +626,8 @@ async def test_get_logs_pages(
             ],
             [
                 (["Fourth"], "2026-10-20T04:50:02.050-07:00"),
-                (["Third"], "2026-10-20T04:50:01.999-07:00"),
-                (["Second"], "2026-10-20T04:50:01.949-07:00"),
-                # Both lines read are after the end time, so more are read
-                (["First"], None),
+                # Both lines read are inside the order margin, so more are read
+                (["Third", "Second", "First"], None),
             ],
             id="received_out_of_order",
         ),
@@ -662,13 +663,34 @@ async def test_get_logs_newest_first_pages(
             tool_args["end_time"] = expected_next_end_time
 
 
+@pytest.mark.parametrize(
+    ("max_lines", "messages", "errors"),
+    [
+        pytest.param(
+            64000, ["INFO (MainThread) [core] At the end"], None, id="reads_more_lines"
+        ),
+        pytest.param(
+            2,
+            [],
+            {"core": "Too many log lines around this time, records can be missing"},
+            id="line_limit_reached",
+        ),
+    ],
+)
 async def test_get_logs_newest_first_busy_after_end_time(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     supervisor_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    max_lines: int,
+    messages: list[str],
+    errors: dict[str, str] | None,
 ) -> None:
-    """Test a record at the end time is read when later lines fill the read."""
+    """Test a record at the end time when later lines fill the read.
+
+    More lines are read to find it. An error says that records can be
+    missing when the line limit is reached first.
+    """
     freezer.move_to("2026-10-20 12:00:00+00:00")
     _mock_journal(
         supervisor_client,
@@ -680,7 +702,13 @@ async def test_get_logs_newest_first_busy_after_end_time(
     )
     tool = SupervisorGetLogsTool({})
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2),
+        patch(
+            "homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES",
+            max_lines,
+        ),
+    ):
         result = await tool.async_call(
             hass,
             llm.ToolInput(
@@ -694,6 +722,5 @@ async def test_get_logs_newest_first_busy_after_end_time(
             llm_context,
         )
 
-    assert [record["message"] for record in result.data["records"]] == [
-        "INFO (MainThread) [core] At the end"
-    ]
+    assert [record["message"] for record in result.data["records"]] == messages
+    assert result.data.get("errors") == errors

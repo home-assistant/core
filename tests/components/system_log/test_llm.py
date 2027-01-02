@@ -639,12 +639,124 @@ async def test_get_logs_records_fill_line_limit(
     hass: HomeAssistant, llm_context: llm.LLMContext, lines: list[str]
 ) -> None:
     """Test records with one time that fill all lines are returned."""
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 3),
+    ):
         result = await _async_call_with_logs(hass, llm_context, {"core": lines}, {})
 
     assert result.data["records"]
     # The next page starts after them, so pages move on
     assert result.data["next_start_time"] == "2026-10-20T04:50:00.001-07:00"
+    assert result.data["errors"] == {
+        "core": "Too many log lines around this time, records can be missing"
+    }
+
+
+@pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_lines_without_record_fill_line_limit(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test an error says records can be missing when no record was read."""
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 3),
+    ):
+        result = await _async_call_with_logs(
+            hass,
+            llm_context,
+            {"core": ["  File one", "  File two", "  File three"]},
+            {},
+        )
+
+    assert result.data == {
+        "records": [],
+        "errors": {
+            "core": "Too many log lines around this time, records can be missing"
+        },
+    }
+
+
+_BURST = [
+    f"2026-10-20 13:50:30.0{index}0+02:00 INFO (MainThread) [core] Burst"
+    for index in range(5)
+]
+
+
+@pytest.mark.parametrize(
+    ("log", "tool_args", "messages", "cursor", "next_time"),
+    [
+        pytest.param(
+            [*_BURST, "2026-10-20 13:51:00.000+02:00 INFO (MainThread) [core] Last"],
+            {},
+            ["Burst"] * 5,
+            "next_start_time",
+            "2026-10-20T04:50:59.900-07:00",
+            id="oldest",
+        ),
+        pytest.param(
+            ["2026-10-20 13:50:00.000+02:00 INFO (MainThread) [core] First", *_BURST],
+            {"newest_first": True},
+            ["Burst"] * 5,
+            "next_end_time",
+            "2026-10-20T04:50:00.100-07:00",
+            id="newest",
+        ),
+        pytest.param(
+            [
+                "  File one",
+                "  File two",
+                "  File three",
+                "2026-10-20 13:50:00.000+02:00 INFO (MainThread) [core] First",
+                "2026-10-20 13:50:30.000+02:00 INFO (MainThread) [core] Second",
+                "2026-10-20 13:51:00.000+02:00 INFO (MainThread) [core] Last",
+            ],
+            {},
+            ["First", "Second"],
+            "next_start_time",
+            "2026-10-20T04:50:59.900-07:00",
+            id="lines_without_a_record",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("frozen_time")
+async def test_get_logs_reads_more_lines(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    log: list[str],
+    tool_args: JsonObjectType,
+    messages: list[str],
+    cursor: str,
+    next_time: str,
+) -> None:
+    """Test more lines are read when the lines read do not tell where a page ends."""
+    tool = SystemLogGetLogsTool({"core": "a test log"}, ["core"])
+    reads: list[int] = []
+
+    async def _read_source(
+        hass: HomeAssistant,
+        source: str,
+        start_time: datetime,
+        end_time: datetime,
+        lines: int,
+        newest: bool,
+    ) -> list[str]:
+        reads.append(lines)
+        return log[-lines:] if newest else log[:lines]
+
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3),
+        patch.object(tool, "async_read_source", side_effect=_read_source),
+    ):
+        result = await tool.async_call(
+            hass, llm.ToolInput(tool.name, tool_args), llm_context
+        )
+
+    assert reads == [3, 6]
+    assert [record["message"] for record in result.data["records"]] == [
+        f"INFO (MainThread) [core] {message}" for message in messages
+    ]
+    assert result.data[cursor] == next_time
 
 
 @pytest.mark.parametrize(
@@ -700,7 +812,10 @@ async def test_get_logs_pages(
     )
     start_time = "2026-10-20T13:45:00+02:00"
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 2),
+    ):
         for expected_messages, expected_next_start_time in pages:
             result = await logs_tool.async_call(
                 hass,
@@ -802,7 +917,10 @@ async def test_get_logs_newest_first_pages(
     )
     tool_args = {"start_time": "2026-10-20T13:45:00+02:00", "newest_first": True}
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 2),
+    ):
         for expected_messages, expected_next_end_time in pages:
             result = await logs_tool.async_call(
                 hass, llm.ToolInput(logs_tool.name, tool_args), llm_context
@@ -828,7 +946,10 @@ async def test_get_logs_newest_first_long_record(
         "  File one\n  File two\n  File three\n  File four\n"
     )
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 3),
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES", 3),
+    ):
         first = await logs_tool.async_call(
             hass, llm.ToolInput(logs_tool.name, {"newest_first": True}), llm_context
         )
