@@ -617,6 +617,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "000DB9*",
     },
     {
+        "domain": "justnimbus",
+        "hostname": "justnimbus*",
+    },
+    {
         "domain": "knocki",
         "hostname": "knc*",
     },

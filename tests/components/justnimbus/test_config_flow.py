@@ -1,6 +1,8 @@
 """Test the JustNimbus config flow."""
 
-from unittest.mock import AsyncMock, MagicMock
+import asyncio
+import socket
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from justnimbus.exceptions import (
     InvalidClientID,
@@ -15,6 +17,7 @@ from homeassistant.components.justnimbus.const import CONF_ZIP_CODE, DOMAIN
 from homeassistant.const import CONF_CLIENT_ID, CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import (
     FIXTURE_LOCAL_USER_INPUT,
@@ -54,6 +57,13 @@ LOCAL_ERROR_CASES = [
         id="unknown",
     ),
 ]
+
+DHCP_DISCOVERY = DhcpServiceInfo(
+    ip="192.168.178.100",
+    hostname="justnimbus",
+    macaddress="aabbccddeeff",
+)
+DHCP_UNIQUE_ID = "aa:bb:cc:dd:ee:ff"
 
 
 async def _init_menu_step(hass: HomeAssistant, step_id: str) -> str:
@@ -626,3 +636,617 @@ async def test_reconfigure_cloud_already_configured(
 
     assert result2["type"] is FlowResultType.ABORT
     assert result2["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_discovery(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
+    """Test DHCP discovery flow creates a local entry with MAC unique ID."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+    assert result["description_placeholders"] == {"host": "192.168.178.100"}
+
+    progress = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(progress) == 1
+    assert progress[0]["context"]["title_placeholders"] == {"host": "192.168.178.100"}
+
+    result2 = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={},
+    )
+    await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "JustNimbus (192.168.178.100)"
+    assert result2["data"] == FIXTURE_LOCAL_USER_INPUT
+    assert result2["result"].unique_id == DHCP_UNIQUE_ID
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+async def test_dhcp_discovery_updates_ip(
+    hass: HomeAssistant, mock_local_client: FakeLocalClient
+) -> None:
+    """Test DHCP discovery updates host on an existing MAC-matched entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (192.168.178.100)",
+        data={CONF_HOST: "192.168.178.100", CONF_PORT: 1884},
+        unique_id=DHCP_UNIQUE_ID,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip="192.168.178.200",
+            hostname="justnimbus",
+            macaddress="aabbccddeeff",
+        ),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == {CONF_HOST: "192.168.178.200", CONF_PORT: 1884}
+    mock_local_client.validate_connection.assert_not_called()
+
+
+async def test_dhcp_discovery_already_configured_manually(
+    hass: HomeAssistant,
+    mock_local_config_entry: MockConfigEntry,
+    mock_local_client: FakeLocalClient,
+) -> None:
+    """Test DHCP discovery aborts if the same host and port are manually configured."""
+    mock_local_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_local_client.validate_connection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected_reason"),
+    [
+        pytest.param(
+            JustNimbusConnectionError("connection failed"),
+            "cannot_connect",
+            id="connection_error",
+        ),
+        pytest.param(
+            RuntimeError("unexpected"),
+            "unknown",
+            id="unknown",
+        ),
+    ],
+)
+async def test_dhcp_discovery_errors(
+    hass: HomeAssistant,
+    mock_local_client: FakeLocalClient,
+    side_effect: Exception,
+    expected_reason: str,
+) -> None:
+    """Test DHCP discovery aborts when MQTT validation fails."""
+    mock_local_client.validate_connection.side_effect = side_effect
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
+
+
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_discovery_concurrent_manual_entry(
+    hass: HomeAssistant,
+    mock_local_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test confirming DHCP discovery aborts if a manual entry was added meantime."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+
+    mock_local_config_entry.add_to_hass(hass)
+
+    result2 = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={},
+    )
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "already_configured"
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_discovery_refreshes_pending_flow_on_ip_change(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock
+) -> None:
+    """Test DHCP discovery refreshes a pending discovery when the IP changes."""
+    first = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+    assert first["type"] is FlowResultType.FORM
+    assert first["step_id"] == "discovery_confirm"
+
+    # Same IP for the same MAC aborts as already in progress.
+    duplicate = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+    assert duplicate["type"] is FlowResultType.ABORT
+    assert duplicate["reason"] == "already_in_progress"
+
+    # A new IP for the same MAC replaces the stale pending discovery.
+    updated = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DhcpServiceInfo(
+            ip="192.168.178.200",
+            hostname="justnimbus",
+            macaddress="aabbccddeeff",
+        ),
+    )
+    assert updated["type"] is FlowResultType.FORM
+    assert updated["step_id"] == "discovery_confirm"
+    assert updated["description_placeholders"] == {"host": "192.168.178.200"}
+
+    progress = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(progress) == 1
+    assert progress[0]["flow_id"] == updated["flow_id"]
+    assert progress[0]["context"]["title_placeholders"] == {"host": "192.168.178.200"}
+
+    created = await hass.config_entries.flow.async_configure(
+        updated["flow_id"],
+        user_input={},
+    )
+    await hass.async_block_till_done()
+
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["title"] == "JustNimbus (192.168.178.200)"
+    assert created["data"] == {CONF_HOST: "192.168.178.200", CONF_PORT: 1883}
+    assert created["result"].unique_id == DHCP_UNIQUE_ID
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_local_client", "mock_setup_entry")
+async def test_reconfigure_local_clears_dhcp_unique_id_on_host_change(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfiguring a DHCP entry to another host clears MAC association."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (192.168.178.100)",
+        data=FIXTURE_LOCAL_USER_INPUT,
+        unique_id=DHCP_UNIQUE_ID,
+    )
+    entry.add_to_hass(hass)
+
+    # Changing only the port keeps the MAC association intact.
+    result_port = await entry.start_reconfigure_flow(hass)
+    result_port2 = await hass.config_entries.flow.async_configure(
+        result_port["flow_id"],
+        user_input={CONF_HOST: "192.168.178.100", CONF_PORT: 1884},
+    )
+    await hass.async_block_till_done()
+    assert result_port2["type"] is FlowResultType.ABORT
+    assert result_port2["reason"] == "reconfigure_successful"
+    assert entry.unique_id == DHCP_UNIQUE_ID
+
+    # Changing the host clears the MAC association so the old controller cannot
+    # overwrite the reconfigured entry via DHCP.
+    result_host = await entry.start_reconfigure_flow(hass)
+    result_host2 = await hass.config_entries.flow.async_configure(
+        result_host["flow_id"],
+        user_input={CONF_HOST: "192.168.178.200", CONF_PORT: 1883},
+    )
+    await hass.async_block_till_done()
+    assert result_host2["type"] is FlowResultType.ABORT
+    assert result_host2["reason"] == "reconfigure_successful"
+    assert entry.unique_id is None
+    assert entry.data == {CONF_HOST: "192.168.178.200", CONF_PORT: 1883}
+
+    rediscovered = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+    assert rediscovered["type"] is FlowResultType.FORM
+    assert rediscovered["step_id"] == "discovery_confirm"
+    assert entry.data == {CONF_HOST: "192.168.178.200", CONF_PORT: 1883}
+
+
+async def test_dhcp_discovery_matches_resolved_hostname_entry(
+    hass: HomeAssistant,
+    mock_local_client: FakeLocalClient,
+    mock_cloud_config_entry: MockConfigEntry,
+) -> None:
+    """Test DHCP discovery aborts if a manual hostname entry resolves to the IP."""
+    mock_cloud_config_entry.add_to_hass(hass)
+    other_ip_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (192.168.178.200)",
+        data={CONF_HOST: "192.168.178.200", CONF_PORT: 1883},
+    )
+    other_ip_entry.add_to_hass(hass)
+    hostname_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (justnimbus.local)",
+        data={CONF_HOST: "justnimbus.local", CONF_PORT: 1883},
+    )
+    hostname_entry.add_to_hass(hass)
+
+    addrinfo = [
+        (
+            socket.AF_INET,
+            socket.SOCK_STREAM,
+            6,
+            "",
+            ("192.168.178.100", 0),
+        )
+    ]
+    with patch.object(hass.loop, "getaddrinfo", AsyncMock(return_value=addrinfo)):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DHCP_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hostname_entry.data == {CONF_HOST: "justnimbus.local", CONF_PORT: 1883}
+    mock_local_client.validate_connection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "getaddrinfo_effect",
+    [
+        pytest.param(
+            AsyncMock(
+                return_value=[
+                    (
+                        socket.AF_INET,
+                        socket.SOCK_STREAM,
+                        6,
+                        "",
+                        ("192.168.178.200", 0),
+                    )
+                ]
+            ),
+            id="different_ip",
+        ),
+        pytest.param(AsyncMock(side_effect=OSError("dns failed")), id="dns_error"),
+    ],
+)
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_discovery_ignores_non_matching_hostname_entries(
+    hass: HomeAssistant,
+    getaddrinfo_effect: AsyncMock,
+) -> None:
+    """Test DHCP discovery continues if existing hostnames do not resolve to IP."""
+    hostname_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (other.local)",
+        data={CONF_HOST: "other.local", CONF_PORT: 1883},
+    )
+    hostname_entry.add_to_hass(hass)
+
+    with patch.object(hass.loop, "getaddrinfo", getaddrinfo_effect):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DHCP_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+
+
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_discovery_confirm_aborts_on_concurrent_hostname_entry(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test confirmation aborts if a manual hostname entry resolves to the IP."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+
+    hostname_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (justnimbus.local)",
+        data={CONF_HOST: "justnimbus.local", CONF_PORT: 1883},
+    )
+    hostname_entry.add_to_hass(hass)
+
+    addrinfo = [
+        (
+            socket.AF_INET,
+            socket.SOCK_STREAM,
+            6,
+            "",
+            ("192.168.178.100", 0),
+        )
+    ]
+    with patch.object(hass.loop, "getaddrinfo", AsyncMock(return_value=addrinfo)):
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={},
+        )
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "already_configured"
+    assert hostname_entry.data == {CONF_HOST: "justnimbus.local", CONF_PORT: 1883}
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
+@pytest.mark.parametrize(
+    "first_to_finish",
+    [
+        pytest.param("old", id="old_probe_finishes_first"),
+        pytest.param("new", id="new_probe_finishes_first"),
+    ],
+)
+async def test_dhcp_discovery_overlapping_probes_latest_wins(
+    hass: HomeAssistant,
+    mock_local_client: FakeLocalClient,
+    mock_setup_entry: AsyncMock,
+    first_to_finish: str,
+) -> None:
+    """Test overlapping DHCP probes for the same MAC always keep the latest IP."""
+    old_started = asyncio.Event()
+    new_started = asyncio.Event()
+    release_old = asyncio.Event()
+    release_new = asyncio.Event()
+
+    async def _validate_gate() -> None:
+        if not old_started.is_set():
+            old_started.set()
+            await release_old.wait()
+        else:
+            new_started.set()
+            await release_new.wait()
+
+    mock_local_client.validate_connection.side_effect = _validate_gate
+
+    old_task = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DHCP_DISCOVERY,
+        )
+    )
+    await old_started.wait()
+
+    new_task = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="192.168.178.200",
+                hostname="justnimbus",
+                macaddress="aabbccddeeff",
+            ),
+        )
+    )
+    await new_started.wait()
+
+    if first_to_finish == "old":
+        release_old.set()
+        old_result = await old_task
+        release_new.set()
+        new_result = await new_task
+    else:
+        release_new.set()
+        new_result = await new_task
+        release_old.set()
+        old_result = await old_task
+
+    assert old_result["type"] is FlowResultType.ABORT
+    assert old_result["reason"] == "already_in_progress"
+    assert new_result["type"] is FlowResultType.FORM
+    assert new_result["step_id"] == "discovery_confirm"
+    assert new_result["description_placeholders"] == {"host": "192.168.178.200"}
+
+    progress = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(progress) == 1
+    assert progress[0]["flow_id"] == new_result["flow_id"]
+
+    created = await hass.config_entries.flow.async_configure(
+        new_result["flow_id"],
+        user_input={},
+    )
+    await hass.async_block_till_done()
+
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["data"] == {CONF_HOST: "192.168.178.200", CONF_PORT: 1883}
+    assert created["result"].unique_id == DHCP_UNIQUE_ID
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+async def test_dhcp_discovery_updates_entry_confirmed_during_new_probe(
+    hass: HomeAssistant,
+    mock_local_client: FakeLocalClient,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test confirming an old discovery during a new probe updates the entry host."""
+    old_flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_DISCOVERY,
+    )
+    assert old_flow["type"] is FlowResultType.FORM
+
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+
+    async def _probe_gate() -> None:
+        probe_started.set()
+        await release_probe.wait()
+
+    mock_local_client.validate_connection.side_effect = _probe_gate
+
+    new_task = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="192.168.178.200",
+                hostname="justnimbus",
+                macaddress="aabbccddeeff",
+            ),
+        )
+    )
+    await probe_started.wait()
+
+    confirmed = await hass.config_entries.flow.async_configure(
+        old_flow["flow_id"],
+        user_input={},
+    )
+    await hass.async_block_till_done()
+    assert confirmed["type"] is FlowResultType.CREATE_ENTRY
+    entry = confirmed["result"]
+    assert entry.data == FIXTURE_LOCAL_USER_INPUT
+    assert len(mock_setup_entry.mock_calls) == 1
+
+    release_probe.set()
+    new_result = await new_task
+    await hass.async_block_till_done()
+
+    assert new_result["type"] is FlowResultType.ABORT
+    assert new_result["reason"] == "already_configured"
+    assert entry.data == {CONF_HOST: "192.168.178.200", CONF_PORT: 1883}
+
+
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_confirm_updates_existing_mac_entry_added_during_dns(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Test confirmation updates an existing MAC entry added during DNS check."""
+    other_hostname = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (other.local)",
+        data={CONF_HOST: "other.local", CONF_PORT: 1883},
+    )
+    other_hostname.add_to_hass(hass)
+
+    other_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.178.250", 0))]
+    with patch.object(hass.loop, "getaddrinfo", AsyncMock(return_value=other_addr)):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip="192.168.178.200",
+                hostname="justnimbus",
+                macaddress="aabbccddeeff",
+            ),
+        )
+    assert result["type"] is FlowResultType.FORM
+
+    existing_mac_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (192.168.178.100)",
+        data=FIXTURE_LOCAL_USER_INPUT,
+        unique_id=DHCP_UNIQUE_ID,
+    )
+
+    async def _add_mac_entry_during_dns(*_args: object, **_kwargs: object) -> list:
+        if not hass.config_entries.async_get_entry(existing_mac_entry.entry_id):
+            existing_mac_entry.add_to_hass(hass)
+        return other_addr
+
+    with patch.object(hass.loop, "getaddrinfo", side_effect=_add_mac_entry_during_dns):
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={},
+        )
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "already_configured"
+    assert existing_mac_entry.data == {CONF_HOST: "192.168.178.200", CONF_PORT: 1883}
+    assert len(mock_setup_entry.mock_calls) == 0
+
+
+@pytest.mark.parametrize(
+    "concurrent_host",
+    [
+        pytest.param("192.168.178.100", id="ip_entry_added_during_dns"),
+        pytest.param("justnimbus.local", id="hostname_entry_added_during_dns"),
+    ],
+)
+@pytest.mark.usefixtures("mock_local_client")
+async def test_dhcp_confirm_rechecks_duplicates_added_during_dns(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    concurrent_host: str,
+) -> None:
+    """Test IP or hostname entries added during an unrelated DNS lookup abort."""
+    other_hostname = MockConfigEntry(
+        domain=DOMAIN,
+        title="JustNimbus (other.local)",
+        data={CONF_HOST: "other.local", CONF_PORT: 1883},
+    )
+    other_hostname.add_to_hass(hass)
+
+    other_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.178.250", 0))]
+    match_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.178.100", 0))]
+
+    with patch.object(hass.loop, "getaddrinfo", AsyncMock(return_value=other_addr)):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DHCP_DISCOVERY,
+        )
+    assert result["type"] is FlowResultType.FORM
+
+    added = False
+
+    async def _dns_with_concurrent_entry(
+        host: str, *_args: object, **_kwargs: object
+    ) -> list:
+        nonlocal added
+        if host == "other.local" and not added:
+            added = True
+            MockConfigEntry(
+                domain=DOMAIN,
+                title=f"JustNimbus ({concurrent_host})",
+                data={CONF_HOST: concurrent_host, CONF_PORT: 1883},
+            ).add_to_hass(hass)
+            return other_addr
+        return match_addr
+
+    with patch.object(hass.loop, "getaddrinfo", side_effect=_dns_with_concurrent_entry):
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={},
+        )
+
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "already_configured"
+    assert len(mock_setup_entry.mock_calls) == 0
