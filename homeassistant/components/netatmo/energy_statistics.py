@@ -82,18 +82,21 @@ async def _async_window(
     )
     before = rows.get(statistic_id)
     if not before:
-        # After a long gap the previous hour is older than the window above.
         rows = await get_instance(hass).async_add_executor_job(
             statistics_during_period,
             hass,
-            dt_util.utc_from_timestamp(0),
             start,
+            now,
             {statistic_id},
             "hour",
             None,
-            {"sum"},
+            {"sum", "state"},
         )
-        before = rows.get(statistic_id)
+        in_window = rows.get(statistic_id)
+        if not in_window:
+            return start, 0.0
+        first_row = in_window[0]
+        return start, (first_row["sum"] or 0.0) - (first_row["state"] or 0.0)
     return start, (before[-1]["sum"] or 0.0) if before else 0.0
 
 
