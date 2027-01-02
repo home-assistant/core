@@ -236,17 +236,25 @@ class SupervisorGetLogsTool(SystemLogGetLogsTool):
         start_time: datetime,
         end_time: datetime,
         lines: int,
+        newest: bool,
     ) -> list[str]:
-        """Return the oldest lines of the log of a source in the time window."""
+        """Return the oldest or newest lines of a source in the time window."""
         options = LogsOptions(
             # Verbose adds the timestamp and the process to each line
             format=LogFormat.PLAIN if source in _PLAIN_SOURCES else LogFormat.VERBOSE,
             no_colors=True,
             # The journal has lines received after the record was created,
-            # so read until the next second and filter the rest out later
+            # so read until a later time and filter the rest out later
             range=(
-                f"realtime={_journal_time(start_time)}"
-                f":{math.floor(end_time.timestamp()) + 1}:{lines}"
+                # With a start, the journal reads forward from it, so the
+                # lines before the start are also filtered out later
+                f"realtime=:{_journal_time(end_time + timedelta(seconds=1))}"
+                f":-{lines - 1}:{lines}"
+                if newest
+                else (
+                    f"realtime={_journal_time(start_time)}"
+                    f":{math.floor(end_time.timestamp()) + 1}:{lines}"
+                )
             ),
         )
         try:

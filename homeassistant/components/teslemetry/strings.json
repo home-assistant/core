@@ -634,6 +634,9 @@
       "ac_charging_energy_in": {
         "name": "AC charging energy in"
       },
+      "ac_charging_power": {
+        "name": "AC charging power"
+      },
       "ac_frequency": {
         "name": "AC frequency"
       },

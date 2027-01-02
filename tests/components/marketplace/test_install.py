@@ -934,6 +934,80 @@ async def test_uninstall_during_an_install_is_refused(
     uninstall.assert_not_called()
 
 
+async def test_remove_during_an_install_is_refused(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a repository is not forgotten while its install runs."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_install(*args: Any, **kwargs: Any) -> None:
+        started.set()
+        await release.wait()
+
+    client = await hass_ws_client(hass)
+    with patch.object(repository, "_async_install_catalog_version", slow_install):
+        install = asyncio.create_task(repository.async_install_repository())
+        await started.wait()
+
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repositories/remove",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            }
+        )
+        response = await client.receive_json()
+
+        release.set()
+        await install
+
+    assert response["error"]["code"] == "repository_busy"
+    assert marketplace.repositories.is_registered(
+        repository_id=REPOSITORY_INTEGRATION_ID
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "method"),
+    [
+        pytest.param("install", "async_install_repository", id="install"),
+        pytest.param("uninstall", "uninstall", id="uninstall"),
+    ],
+)
+async def test_command_refused_when_the_repository_gets_busy(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    command: str,
+    method: str,
+) -> None:
+    """Test the busy answer when another install starts after the first check."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository.data, "installed", True),
+        patch.object(repository, "update_repository"),
+        patch.object(
+            repository,
+            method,
+            side_effect=RepositoryBusyError(repository.data.full_name),
+        ),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": f"marketplace/repository/{command}",
+                "repository": REPOSITORY_INTEGRATION_ID,
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["error"]["code"] == "repository_busy"
+
+
 async def test_valid_release_updates_the_integration(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,

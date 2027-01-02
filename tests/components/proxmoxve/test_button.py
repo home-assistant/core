@@ -412,26 +412,34 @@ async def test_buttons_only_allowed_buttons(
 
 
 @pytest.mark.parametrize(
-    ("propagate", "expected"),
+    ("privileges_on_root", "privileges_on_vms", "expected"),
     [
-        (1, {"start_all", "stop_all", "suspend_all"}),
-        (0, set()),
+        # Power management on the guests only is not enough without a list
+        ({}, {"VM.PowerMgmt": 1, "VM.Config.Disk": 1}, set()),
+        ({"VM.PowerMgmt": 1}, {}, {"start_all", "stop_all"}),
+        (
+            {"VM.PowerMgmt": 1, "VM.Config.Disk": 1},
+            {},
+            {"start_all", "stop_all", "suspend_all"},
+        ),
     ],
 )
-async def test_node_all_guests_buttons_need_propagated_privilege(
+async def test_node_all_guests_buttons_need_privileges_on_root(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    propagate: int,
+    privileges_on_root: dict[str, int],
+    privileges_on_vms: dict[str, int],
     expected: set[str],
 ) -> None:
-    """Test the buttons for all guests of a node need what /vms propagates."""
+    """Test the buttons for all guests of a node follow the check on /."""
     mock_proxmox_client.access.permissions.return_value = (
         PVEPermissions.from_api_response(
             {
                 **AUDIT_PERMISSIONS,
-                "/vms": {**AUDITOR_PRIVILEGES, "VM.PowerMgmt": propagate},
+                "/": {**AUDITOR_PRIVILEGES, **privileges_on_root},
+                "/vms": {**AUDITOR_PRIVILEGES, **privileges_on_vms},
             }
         )
     )
@@ -442,6 +450,38 @@ async def test_node_all_guests_buttons_need_propagated_privilege(
         key
         for key in ("start_all", "stop_all", "suspend_all")
         if entity_registry.async_get(f"button.pve1_{key}")
+    } == expected
+
+
+@pytest.mark.parametrize(
+    ("privileges", "expected"),
+    [
+        ({"VM.PowerMgmt": 1}, {"pause"}),
+        # The hibernate button is named Suspend
+        ({"VM.PowerMgmt": 1, "VM.Config.Disk": 1}, {"pause", "suspend"}),
+    ],
+)
+async def test_hibernate_button_needs_disk_privilege(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    privileges: dict[str, int],
+    expected: set[str],
+) -> None:
+    """Test suspending a VM to disk also needs VM.Config.Disk."""
+    mock_proxmox_client.access.permissions.return_value = (
+        PVEPermissions.from_api_response(
+            {**AUDIT_PERMISSIONS, "/vms": {**AUDITOR_PRIVILEGES, **privileges}}
+        )
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert {
+        key
+        for key in ("pause", "suspend")
+        if entity_registry.async_get(f"button.vm_web_{key}")
     } == expected
 
 

@@ -9,9 +9,7 @@ rules:
     status: todo
     comment: This integration creates its coordinators in router.py and has no base entity in entity.py.
   config-flow-test-coverage: todo
-  config-flow:
-    status: todo
-    comment: This integration is missing data descriptions for most config flow and options flow fields.
+  config-flow: done
   dependency-transparency:
     status: todo
     comment: The aioasuswrt 1.5.4 release has no matching tag in its repository.

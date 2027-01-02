@@ -77,6 +77,20 @@
       "solar_power_4": {
         "default": "mdi:solar-panel"
       }
+    },
+    "switch": {
+      "indicator_light": {
+        "default": "mdi:led-on",
+        "state": {
+          "off": "mdi:led-off"
+        }
+      },
+      "temporary_settings": {
+        "default": "mdi:content-save-off",
+        "state": {
+          "off": "mdi:content-save"
+        }
+      }
     }
   }
 }

@@ -22,6 +22,7 @@ from homeassistant.components.hassio.llm import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.util.json import JsonObjectType
 
 LOGS = {
     "core": (
@@ -341,6 +342,15 @@ async def test_get_logs_default(
             "realtime=1792457100.500000:1792458001:2000",
             id="fractions",
         ),
+        pytest.param(
+            {
+                "start_time": "2026-10-20T02:45:00+02:00",
+                "end_time": "2026-10-20T03:00:00.500+02:00",
+                "newest_first": True,
+            },
+            "realtime=:1792458001.500000:-1999:2000",
+            id="newest_first",
+        ),
     ],
 )
 @pytest.mark.usefixtures("supervisor_logs")
@@ -348,10 +358,10 @@ async def test_get_logs_time_window(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     supervisor_client: AsyncMock,
-    tool_args: dict[str, str],
+    tool_args: JsonObjectType,
     expected_range: str,
 ) -> None:
-    """Test the journal returns the oldest lines in the time window."""
+    """Test the journal returns the oldest or newest lines in the time window."""
     tool = SupervisorGetLogsTool({})
 
     await tool.async_call(
@@ -469,29 +479,35 @@ def _mock_journal(supervisor_client: AsyncMock, journal: list[tuple[str, str]]) 
 
     def _logs(options: LogsOptions) -> AsyncIterator[str]:
         assert options.range is not None
-        start, end, lines = options.range.removeprefix("realtime=").split(":")
+        start, end, *skip, lines = options.range.removeprefix("realtime=").split(":")
+        received_lines = [
+            "2026-10-20 {}+02:00 INFO (MainThread) [core] {}".format(
+                *line.split(" ", 1)
+            )
+            for received, line in journal
+            if int(start.replace(".", "") or 0)
+            <= _microseconds(received)
+            <= float(end) * 1_000_000
+        ]
         return _stream(
             "\n".join(
-                [
-                    "2026-10-20 {}+02:00 INFO (MainThread) [core] {}".format(
-                        *line.split(" ", 1)
-                    )
-                    for received, line in journal
-                    if int(start.replace(".", ""))
-                    <= _microseconds(received)
-                    <= int(end) * 1_000_000
-                ][: int(lines)]
+                # The journal reads back from the end with a negative skip
+                received_lines[int(skip[0]) - 1 :]
+                if skip
+                else received_lines[: int(lines)]
             )
         )
 
     supervisor_client.homeassistant.logs.side_effect = _logs
 
 
+@pytest.mark.parametrize("newest_first", [False, True])
 async def test_get_logs_received_after_end_time(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     supervisor_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    newest_first: bool,
 ) -> None:
     """Test a record at the end time that the journal received later is read."""
     freezer.move_to("2026-10-20 12:00:00+00:00")
@@ -501,7 +517,12 @@ async def test_get_logs_received_after_end_time(
     result = await tool.async_call(
         hass,
         llm.ToolInput(
-            tool.name, {"source": ["core"], "end_time": "2026-10-20T13:55:00+02:00"}
+            tool.name,
+            {
+                "source": ["core"],
+                "end_time": "2026-10-20T13:55:00+02:00",
+                "newest_first": newest_first,
+            },
         ),
         llm_context,
     )
@@ -574,3 +595,105 @@ async def test_get_logs_pages(
             ]
             assert result.data.get("next_start_time") == expected_next_start_time
             start_time = expected_next_start_time
+
+
+@pytest.mark.parametrize(
+    ("journal", "pages"),
+    [
+        pytest.param(
+            [
+                ("13:50:00.000", "13:50:00.000 First"),
+                ("13:50:02.000", "13:50:02.000 Second"),
+                ("13:50:04.000", "13:50:04.000 Third"),
+            ],
+            [
+                (["Third"], "2026-10-20T04:50:02.100-07:00"),
+                (["Second"], "2026-10-20T04:50:00.100-07:00"),
+                (["First"], None),
+            ],
+            id="in_order",
+        ),
+        pytest.param(
+            [
+                ("13:50:00.000", "13:50:00.000 First"),
+                ("13:50:02.000", "13:50:02.000 Third"),
+                # Created before the record above, but received after it
+                ("13:50:02.010", "13:50:01.950 Second"),
+                ("13:50:04.000", "13:50:04.000 Fourth"),
+            ],
+            [
+                (["Fourth"], "2026-10-20T04:50:02.050-07:00"),
+                (["Third"], "2026-10-20T04:50:01.999-07:00"),
+                (["Second"], "2026-10-20T04:50:01.949-07:00"),
+                # Both lines read are after the end time, so more are read
+                (["First"], None),
+            ],
+            id="received_out_of_order",
+        ),
+    ],
+)
+async def test_get_logs_newest_first_pages(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    supervisor_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    journal: list[tuple[str, str]],
+    pages: list[tuple[list[str], str | None]],
+) -> None:
+    """Test following next_end_time returns every record once."""
+    freezer.move_to("2026-10-20 12:00:00+00:00")
+    _mock_journal(supervisor_client, journal)
+    tool = SupervisorGetLogsTool({})
+    tool_args: JsonObjectType = {
+        "source": ["core"],
+        "start_time": "2026-10-20T13:45:00+02:00",
+        "newest_first": True,
+    }
+
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+        for expected_messages, expected_next_end_time in pages:
+            result = await tool.async_call(
+                hass, llm.ToolInput(tool.name, tool_args), llm_context
+            )
+            assert [record["message"] for record in result.data["records"]] == [
+                f"INFO (MainThread) [core] {message}" for message in expected_messages
+            ]
+            assert result.data.get("next_end_time") == expected_next_end_time
+            tool_args["end_time"] = expected_next_end_time
+
+
+async def test_get_logs_newest_first_busy_after_end_time(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    supervisor_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a record at the end time is read when later lines fill the read."""
+    freezer.move_to("2026-10-20 12:00:00+00:00")
+    _mock_journal(
+        supervisor_client,
+        [
+            ("13:50:00.000", "13:50:00.000 At the end"),
+            ("13:50:00.400", "13:50:00.400 Later"),
+            ("13:50:00.800", "13:50:00.800 Latest"),
+        ],
+    )
+    tool = SupervisorGetLogsTool({})
+
+    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+        result = await tool.async_call(
+            hass,
+            llm.ToolInput(
+                tool.name,
+                {
+                    "source": ["core"],
+                    "end_time": "2026-10-20T13:50:00+02:00",
+                    "newest_first": True,
+                },
+            ),
+            llm_context,
+        )
+
+    assert [record["message"] for record in result.data["records"]] == [
+        "INFO (MainThread) [core] At the end"
+    ]
