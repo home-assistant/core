@@ -34,6 +34,7 @@ from .const import (
     AudioFormats,
     AudioSampleRates,
     SpeechResultState,
+    VadSensitivity,
 )
 from .entity import SpeechToTextEntity
 from .legacy import (
@@ -65,6 +66,7 @@ __all__ = [
     "SpeechResult",
     "SpeechResultState",
     "SpeechToTextEntity",
+    "VadSensitivity",
     "async_get_provider",
     "async_get_speech_to_text_engine",
     "async_get_speech_to_text_entity",

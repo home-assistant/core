@@ -481,8 +481,8 @@ class AssistSatelliteEntity(entity.Entity):
     ) -> None:
         """Triggers an Assist pipeline in Home Assistant from a satellite.
 
-        silence_seconds in audio_settings is always taken from the satellite's
-        VAD sensitivity.
+        silence_seconds and vad_sensitivity in audio_settings are always taken from
+        the satellite's VAD sensitivity.
         """
         await self._cancel_running_pipeline()
 
@@ -528,6 +528,8 @@ class AssistSatelliteEntity(entity.Entity):
         context = context or Context()
         self.async_set_context(context)
 
+        vad_sensitivity = self._resolve_vad_sensitivity()
+
         # Set entity state based on pipeline events
         self._run_has_tts = False
         self._run_streams_tts = False
@@ -566,7 +568,10 @@ class AssistSatelliteEntity(entity.Entity):
                         wake_word_audio_ms=wake_word_audio_ms,
                         audio_settings=replace(
                             audio_settings or AudioSettings(),
-                            silence_seconds=self._resolve_vad_sensitivity(),
+                            silence_seconds=vad.VadSensitivity.to_seconds(
+                                vad_sensitivity or vad.VadSensitivity.DEFAULT
+                            ),
+                            vad_sensitivity=vad_sensitivity,
                         ),
                         start_stage=start_stage,
                         end_stage=end_stage,
@@ -661,17 +666,15 @@ class AssistSatelliteEntity(entity.Entity):
         return async_get_selected_pipeline_id(self.hass, pipeline_entity_id)
 
     @callback
-    def _resolve_vad_sensitivity(self) -> float:
-        """Resolve VAD sensitivity from select entity to enum."""
-        vad_sensitivity = vad.VadSensitivity.DEFAULT
-
+    def _resolve_vad_sensitivity(self) -> vad.VadSensitivity | None:
+        """Resolve VAD sensitivity from select entity, None without a choice."""
         # A disabled select entity has no state
         if (vad_sensitivity_entity_id := self.vad_sensitivity_entity_id) and (
             vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
         ):
-            vad_sensitivity = vad.VadSensitivity(vad_sensitivity_state.state)
+            return vad.VadSensitivity(vad_sensitivity_state.state)
 
-        return vad.VadSensitivity.to_seconds(vad_sensitivity)
+        return None
 
     @callback
     def _resolve_tts_options(self) -> dict[str, Any]:

@@ -1560,6 +1560,7 @@ async def test_audio_settings_passed_to_pipeline(hass: HomeAssistant) -> None:
             noise_suppression_level=2,
             auto_gain_dbfs=15,
             volume_multiplier=2.0,
+            vad_sensitivity=assist_pipeline.VadSensitivity.DEFAULT,
         )
 
         await hass.config_entries.async_unload(entry.entry_id)

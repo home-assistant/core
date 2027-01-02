@@ -3,9 +3,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util, ulid as ulid_util
+
+if TYPE_CHECKING:
+    from homeassistant.components.stt import VadSensitivity
 
 
 class PipelineEventType(StrEnum):
@@ -148,6 +151,9 @@ class AudioSettings:
 
     silence_seconds: float = 0.7
     """Seconds of silence after voice command has ended."""
+
+    vad_sensitivity: VadSensitivity | None = None
+    """Choice of the user for a speech-to-text engine that ends the command itself."""
 
     def __post_init__(self) -> None:
         """Verify settings post-initialization."""

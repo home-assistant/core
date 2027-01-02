@@ -1300,6 +1300,7 @@ async def test_tts_partial_format_from_media_player(
                 auto_gain_dbfs=20,
                 volume_multiplier=2.0,
                 silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+                vad_sensitivity=VadSensitivity.DEFAULT,
             ),
             id="device_settings",
         ),
@@ -1309,7 +1310,8 @@ async def test_tts_partial_format_from_media_player(
                 noise_suppression_level=0, auto_gain=0, volume_multiplier=0.0
             ),
             AudioSettings(
-                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT)
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+                vad_sensitivity=VadSensitivity.DEFAULT,
             ),
             id="unset",
         ),
@@ -1320,13 +1322,15 @@ async def test_tts_partial_format_from_media_player(
             AudioSettings(
                 noise_suppression_level=2,
                 silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+                vad_sensitivity=VadSensitivity.DEFAULT,
             ),
             id="unset_volume_multiplier",
         ),
         pytest.param(
             VoiceAssistantAudioSettings(volume_multiplier=-1.0),
             AudioSettings(
-                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT)
+                silence_seconds=VadSensitivity.to_seconds(VadSensitivity.DEFAULT),
+                vad_sensitivity=VadSensitivity.DEFAULT,
             ),
             id="negative_volume_multiplier",
         ),

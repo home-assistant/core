@@ -65,3 +65,23 @@ class SpeechResultState(StrEnum):
 
     SUCCESS = "success"
     ERROR = "error"
+
+
+class VadSensitivity(StrEnum):
+    """How quickly the end of a voice command is detected."""
+
+    DEFAULT = "default"
+    RELAXED = "relaxed"
+    AGGRESSIVE = "aggressive"
+
+    @staticmethod
+    def to_seconds(sensitivity: VadSensitivity | str) -> float:
+        """Return seconds of silence for sensitivity level."""
+        sensitivity = VadSensitivity(sensitivity)
+        if sensitivity == VadSensitivity.RELAXED:
+            return 1.25
+
+        if sensitivity == VadSensitivity.AGGRESSIVE:
+            return 0.25
+
+        return 0.7
