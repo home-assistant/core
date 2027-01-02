@@ -4,6 +4,7 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from mill import Heater
+from mill_local import DisplayUnit, PredictiveHeatingType
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
@@ -86,6 +87,8 @@ def mock_mill_local_client(local_model: str) -> Generator[MagicMock]:
             "local_status.json", DOMAIN
         )
         client.fetch_limited_heating_power.return_value = 65
+        client.fetch_predictive_heating_type.return_value = PredictiveHeatingType.SIMPLE
+        client.fetch_display_unit.return_value = DisplayUnit.CELSIUS
         yield client
 
 

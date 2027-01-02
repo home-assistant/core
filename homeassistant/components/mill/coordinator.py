@@ -66,9 +66,11 @@ class MillDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_update_local_data(self) -> dict[str, Any]:
-        """Fetch the control status and optional settings of a local heater."""
+        """Fetch the control status and settings of a local heater."""
         conn = cast(MillLocal, self.mill_data_connection)
         data = dict(await conn.fetch_heater_and_sensor_data())
+        data["predictive_heating_type"] = await conn.fetch_predictive_heating_type()
+        data["display_unit"] = await conn.fetch_display_unit()
         data[LIMITED_HEATING_POWER] = await self._async_fetch_limited_heating_power(
             conn
         )
