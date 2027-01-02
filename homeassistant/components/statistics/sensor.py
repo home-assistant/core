@@ -1083,7 +1083,8 @@ class StatisticsSensor(SensorEntity):
             entity_id=lower_entity_id,
             descending=True,
             limit=self._samples_max_buffer_size,
-            include_start_time_state=False,
+            # Load the last pre-window state as the kept sample
+            include_start_time_state=self.samples_keep_last,
         ).get(lower_entity_id, [])
 
     async def _initialize_from_database(self) -> None:
