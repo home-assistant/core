@@ -17,13 +17,9 @@ rules:
   docs-conditions:
     status: exempt
     comment: This integration does not provide any conditions.
-  docs-high-level-description:
-    status: todo
-    comment: The documentation does not describe ASUS routers or the ASUSWRT firmware and has no link to ASUS.
-  docs-installation-instructions:
-    status: todo
-    comment: The documentation has no prerequisites section explaining how to prepare the router for each protocol.
-  docs-removal-instructions: todo
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: This integration does not provide any triggers.
