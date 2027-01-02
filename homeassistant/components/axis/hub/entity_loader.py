@@ -3,14 +3,19 @@
 Central point to load entities for the different platforms.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast, overload
 
 from axis.models.event import Event, EventOperation, EventTopic
 
 from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from ..entity import AxisEventDescription, AxisEventEntity
+from ..entity import (
+    AxisDescriptionEntity,
+    AxisEntityDescription,
+    AxisEventDescription,
+    AxisEventEntity,
+)
 
 if TYPE_CHECKING:
     from .hub import AxisHub
@@ -35,16 +40,40 @@ class AxisEntityLoader:
             ],
         ] = {}
 
-    @callback
+    @overload
     def register_platform(
         self,
         async_add_entities: AddEntitiesCallback,
         entity_class: type[AxisEventEntity],
         descriptions: tuple[AxisEventDescription, ...],
+    ) -> None: ...
+
+    @overload
+    def register_platform(
+        self,
+        async_add_entities: AddEntitiesCallback,
+        entity_class: type[AxisDescriptionEntity],
+        descriptions: tuple[AxisEntityDescription, ...],
+    ) -> None: ...
+
+    @callback
+    def register_platform(
+        self,
+        async_add_entities: AddEntitiesCallback,
+        entity_class: type[AxisEventEntity | AxisDescriptionEntity],
+        descriptions: tuple[AxisEventDescription, ...]
+        | tuple[AxisEntityDescription, ...],
     ) -> None:
         """Register Axis entity platforms."""
+        if issubclass(entity_class, AxisDescriptionEntity):
+            async_add_entities(
+                entity_class(self.hub, description)
+                for description in cast(tuple[AxisEntityDescription, ...], descriptions)
+                if description.supported_fn(self.hub)
+            )
+            return
         topics: tuple[EventTopic, ...]
-        for description in descriptions:
+        for description in cast(tuple[AxisEventDescription, ...], descriptions):
             if isinstance(description.event_topic, EventTopic):
                 topics = (description.event_topic,)
             else:
