@@ -166,6 +166,10 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self._warned_old_signature = False
         self.async_update_token()
         self._create_stream_lock: asyncio.Lock | None = None
+        self._refresh_providers_lock = asyncio.Lock()
+        self._refresh_providers_generation = 0
+        self._refresh_providers_applied = 0
+        self._removed = False
         self._webrtc_provider: CameraWebRTCProvider | None = None
         self._supports_native_async_webrtc = (
             type(self).async_handle_async_webrtc_offer
@@ -414,18 +418,21 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Run when entity about to be added to hass."""
         await super().async_internal_added_to_hass()
         self.__supports_stream = self.supported_features & CameraEntityFeature.STREAM
+        self._removed = False
         await self.async_refresh_providers(write_state=False)
 
     @override
     async def async_internal_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass."""
-        if self._webrtc_provider:
-            await async_call_webrtc_provider(
-                self._webrtc_provider.async_unregister_camera(self),
-                "unregistering WebRTC provider for",
-                self.entity_id,
-            )
-            self._webrtc_provider = None
+        self._removed = True
+        async with self._refresh_providers_lock:
+            if self._webrtc_provider:
+                await async_call_webrtc_provider(
+                    self._webrtc_provider.async_unregister_camera(self),
+                    "unregistering WebRTC provider for",
+                    self.entity_id,
+                )
+                self._webrtc_provider = None
         await super().async_internal_will_remove_from_hass()
 
     async def async_refresh_providers(self, *, write_state: bool = True) -> None:
@@ -434,7 +441,8 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         This affects state attributes, so it should be invoked any time the registered
         providers or inputs to the state attributes change.
         """
-        old_provider = self._webrtc_provider
+        self._refresh_providers_generation += 1
+        generation = self._refresh_providers_generation
         new_provider = None
 
         # Skip all providers if the camera has a native WebRTC implementation
@@ -444,26 +452,38 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 async_get_supported_provider
             )
 
-        if old_provider == new_provider:
-            return
+        # Skip a result that a newer finished discovery has replaced. The lock
+        # keeps a refresh from reading a provider another one is still swapping
+        async with self._refresh_providers_lock:
+            if self._removed or generation < self._refresh_providers_applied:
+                return
+            self._refresh_providers_applied = generation
 
-        if old_provider:
-            await async_call_webrtc_provider(
-                old_provider.async_unregister_camera(self),
-                "unregistering WebRTC provider for",
-                self.entity_id,
-            )
+            old_provider = self._webrtc_provider
+            if old_provider == new_provider:
+                return
 
-        if new_provider:
-            await async_call_webrtc_provider(
-                new_provider.async_register_camera(self),
-                "registering WebRTC provider for",
-                self.entity_id,
-            )
+            if old_provider:
+                await async_call_webrtc_provider(
+                    old_provider.async_unregister_camera(self),
+                    "unregistering WebRTC provider for",
+                    self.entity_id,
+                )
 
-        self._webrtc_provider = new_provider
-        if write_state:
-            self.async_write_ha_state()
+            if self._removed:
+                self._webrtc_provider = None  # type: ignore[unreachable]
+                return
+
+            if new_provider:
+                await async_call_webrtc_provider(
+                    new_provider.async_register_camera(self),
+                    "registering WebRTC provider for",
+                    self.entity_id,
+                )
+
+            self._webrtc_provider = new_provider
+            if write_state:
+                self.async_write_ha_state()
 
     async def _async_get_supported_webrtc_provider[_T](
         self, fn: Callable[[HomeAssistant, Camera], Coroutine[None, None, _T | None]]
