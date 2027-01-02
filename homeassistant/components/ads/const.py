@@ -1,5 +1,6 @@
 """Support for Automation Device Specification (ADS)."""
 
+import asyncio
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -12,7 +13,15 @@ if TYPE_CHECKING:
 
 DOMAIN = "ads"
 
+# The hub of an unloaded entry, kept as the registry of the YAML entities that
+# outlive it, so they can be rebound once the entry is set up again.
 DATA_ADS: HassKey[AdsHub] = HassKey(DOMAIN)
+
+# Set once the entry's latest setup attempt finished, loaded or not, so the
+# YAML platforms can wait for it instead of retrying on a timer of their own.
+DATA_SETUP_DONE: HassKey[asyncio.Event] = HassKey(f"{DOMAIN}_setup_done")
+
+DEFAULT_PORT = 851
 
 CONF_ADS_VAR = "adsvar"
 
@@ -63,3 +72,26 @@ ADS_TYPEMAP = {
 
 CONF_ADS_FACTOR = "factor"
 CONF_ADS_TYPE = "adstype"
+
+# A subentry is a device whose entities are its components, each for one
+# platform, as MQTT models them.
+SUBENTRY_TYPE_DEVICE = "device"
+CONF_COMPONENTS = "components"
+
+# Symbol types the PLC reports for a variable that holds a BOOL.
+BOOL_SYMBOL_TYPES = frozenset({"BOOL", "BIT"})
+# Elementary IEC 61131-3 types the PLC reports. A variable of one of these is
+# known not to be a BOOL; anything else, such as an alias or a structure, may
+# still be one.
+ELEMENTARY_SYMBOL_TYPES = frozenset(
+    {ads_type.upper() for ads_type in AdsType}
+    | {
+        "DATE_AND_TIME",
+        "LINT",
+        "LTIME",
+        "LWORD",
+        "TIME_OF_DAY",
+        "ULINT",
+        "WSTRING",
+    }
+)

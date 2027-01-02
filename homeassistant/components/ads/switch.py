@@ -9,16 +9,24 @@ from homeassistant.components.switch import (
     PLATFORM_SCHEMA as SWITCH_PLATFORM_SCHEMA,
     SwitchEntity,
 )
-from homeassistant.const import CONF_NAME
+from homeassistant.const import CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import CONF_ADS_VAR, DATA_ADS, STATE_KEY_STATE
+from .const import CONF_ADS_VAR, STATE_KEY_STATE
 from .entity import AdsEntity
+from .hub import AdsConfigEntry, async_wait_for_hub
+from .subentry import async_setup_subentry_entities
 
 DEFAULT_NAME = "ADS Switch"
+
+# Push based, and the hub serialises the writes.
+PARALLEL_UPDATES = 0
 
 PLATFORM_SCHEMA = SWITCH_PLATFORM_SCHEMA.extend(
     {
@@ -35,7 +43,7 @@ async def async_setup_platform(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Set up switch platform for ADS."""
-    ads_hub = hass.data[DATA_ADS]
+    ads_hub = await async_wait_for_hub(hass)
 
     name: str = config[CONF_NAME]
     ads_var: str = config[CONF_ADS_VAR]
@@ -43,12 +51,29 @@ async def async_setup_platform(
     async_add_entities([AdsSwitch(ads_hub, name, ads_var)])
 
 
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: AdsConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the switches of the devices added in the UI."""
+    async_setup_subentry_entities(
+        hass,
+        entry,
+        async_add_entities,
+        Platform.SWITCH,
+        lambda hub, name, component, kwargs: AdsSwitch(
+            hub, name, component[CONF_ADS_VAR], **kwargs
+        ),
+    )
+
+
 class AdsSwitch(AdsEntity, SwitchEntity):
     """Representation of an ADS switch device."""
 
     @override
-    async def async_added_to_hass(self) -> None:
-        """Register device notification."""
+    async def async_subscribe(self) -> None:
+        """Subscribe to the PLC variables of this entity."""
         await self.async_initialize_device(self._ads_var, pyads.PLCTYPE_BOOL)
 
     @property
