@@ -1,21 +1,14 @@
 """Connect to a MySensors gateway via pymysensors API."""
 
-import logging
-
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.device_registry import AnyDeviceEntry, DeviceEntry
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_DEVICES, DOMAIN, PLATFORMS, DevId, DiscoveryInfo
-from .entity import MySensorsChildEntity
+from .const import DOMAIN, PLATFORMS
 from .gateway import finish_setup, gw_stop, setup_gateway
 from .helpers import remove_node_dev_ids
 from .models import MySensorsConfigEntry, MySensorsData
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MySensorsConfigEntry) -> None:
@@ -86,32 +79,3 @@ async def async_remove_config_entry_device(
     config_entry.runtime_data.discovered_children.pop(node_id, None)
 
     return True
-
-
-@callback
-def setup_mysensors_platform(
-    config_entry: MySensorsConfigEntry,
-    domain: Platform,  # hass platform name
-    discovery_info: DiscoveryInfo,
-    device_class: type[MySensorsChildEntity],
-    async_add_entities: AddConfigEntryEntitiesCallback,
-) -> None:
-    """Set up entities for newly discovered devices on a MySensors platform."""
-    new_devices: list[MySensorsChildEntity] = []
-    new_dev_ids: list[DevId] = discovery_info[ATTR_DEVICES]
-    dev_ids = config_entry.runtime_data.discovered_dev_ids[domain]
-    for dev_id in new_dev_ids:
-        if dev_id in dev_ids:
-            _LOGGER.debug(
-                "Skipping setup of %s for platform %s as it already exists",
-                dev_id,
-                domain,
-            )
-            continue
-        _gateway_id, node_id, child_id, value_type = dev_id
-
-        dev_ids.add(dev_id)
-        new_devices.append(device_class(config_entry, node_id, child_id, value_type))
-    if new_devices:
-        _LOGGER.debug("Adding new devices: %s", new_devices)
-        async_add_entities(new_devices)

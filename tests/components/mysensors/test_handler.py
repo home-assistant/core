@@ -308,6 +308,69 @@ async def test_child_update_other_platform(
     assert state.attributes["V_TRIPPED"] == "on"
 
 
+@pytest.mark.usefixtures("integration")
+async def test_temperature_updates_only_its_sensor(
+    hass: HomeAssistant,
+    receive_message: Callable[[str], None],
+) -> None:
+    """Test a temperature, with value type 0, does not update other sensors."""
+    present_node(receive_message)
+    # S_WATER_QUALITY with V_PH and V_TEMP.
+    receive_message("1;1;0;0;39;\n")
+    receive_message("1;1;1;0;51;7\n")
+    await hass.async_block_till_done()
+    receive_message("1;1;1;0;0;20\n")
+    await hass.async_block_till_done()
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    receive_message("1;1;1;0;0;21\n")
+    await hass.async_block_till_done()
+
+    assert [event.data["entity_id"] for event in events] == ["sensor.test_sketch_1_1_2"]
+    state = hass.states.get("sensor.test_sketch_1_1_2")
+    assert state
+    assert state.state == "21"
+
+
+@pytest.mark.usefixtures("integration")
+async def test_child_update_same_platform(
+    hass: HomeAssistant,
+    receive_message: Callable[[str], None],
+) -> None:
+    """Test which sensors of a child are updated by a value."""
+    present_node(receive_message)
+    # S_WIND with V_WIND and V_GUST.
+    receive_message("1;1;0;0;9;\n")
+    receive_message("1;1;1;0;8;5\n")
+    await hass.async_block_till_done()
+    receive_message("1;1;1;0;9;7\n")
+    await hass.async_block_till_done()
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    # A value with its own sensor only updates that sensor.
+    receive_message("1;1;1;0;8;6\n")
+    await hass.async_block_till_done()
+
+    assert [event.data["entity_id"] for event in events] == ["sensor.test_sketch_1_1"]
+    state = hass.states.get("sensor.test_sketch_1_1")
+    assert state
+    assert state.state == "6"
+    events.clear()
+
+    # V_UNIT_PREFIX has no sensor and updates all sensors of the child.
+    receive_message("1;1;1;0;43;knots\n")
+    await hass.async_block_till_done()
+
+    assert {event.data["entity_id"] for event in events} == {
+        "sensor.test_sketch_1_1",
+        "sensor.test_sketch_1_1_2",
+    }
+    for entity_id in ("sensor.test_sketch_1_1", "sensor.test_sketch_1_1_2"):
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "knots"
+
+
 @pytest.mark.parametrize(
     ("child_type", "values", "expected_entities"),
     [

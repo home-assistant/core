@@ -9,6 +9,7 @@ from mysensors.sensor import ChildSensor
 from homeassistant.const import Platform
 from homeassistant.core import callback
 
+from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import CHILD_CALLBACK
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
@@ -21,18 +22,20 @@ from .models import (
     MySensorsEntityInfo,
 )
 from .remote import DISCOVERY_SCHEMAS as REMOTE_SCHEMAS
+from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 from .text import DISCOVERY_SCHEMAS as TEXT_SCHEMAS
 
 _LOGGER = logging.getLogger(__name__)
 
-# The platforms that are not here yet use the type tables in const.py.
 DISCOVERY_SCHEMAS: dict[Platform, list[MySensorsDiscoverySchema]] = {
+    Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
     Platform.COVER: COVER_SCHEMAS,
     Platform.DEVICE_TRACKER: DEVICE_TRACKER_SCHEMAS,
     Platform.LIGHT: LIGHT_SCHEMAS,
     Platform.REMOTE: REMOTE_SCHEMAS,
+    Platform.SENSOR: SENSOR_SCHEMAS,
     Platform.SWITCH: SWITCH_SCHEMAS,
     Platform.TEXT: TEXT_SCHEMAS,
 }
@@ -102,7 +105,7 @@ def async_discover_child(
             entity_info.value_type,
         )
         entry.runtime_data.add_entities[schema.platform](
-            [schema.entity_class(entry, node_id, child.id, entity_info.value_type)]
+            [schema.entity_class(entry, node_id, child.id, entity_info)]
         )
 
     discovered_child.entities.extend(new_entities)

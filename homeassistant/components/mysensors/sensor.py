@@ -1,8 +1,9 @@
 """Support for MySensors sensors."""
 
-from typing import Any, override
+from typing import override
 
 from awesomeversion import AwesomeVersion
+from mysensors.const_24 import Presentation, SetReq
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -34,172 +35,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from . import setup_mysensors_platform
-from .const import (
-    ATTR_NODE_ID,
-    MYSENSORS_DISCOVERY,
-    MYSENSORS_NODE_DISCOVERY,
-    DiscoveryInfo,
-    NodeDiscoveryInfo,
-)
+from .const import ATTR_NODE_ID, MYSENSORS_NODE_DISCOVERY, NodeDiscoveryInfo
 from .entity import MySensorNodeEntity, MySensorsChildEntity
-from .models import MySensorsConfigEntry
-
-SENSORS: dict[str, SensorEntityDescription] = {
-    "V_TEMP": SensorEntityDescription(
-        key="V_TEMP",
-        device_class=SensorDeviceClass.TEMPERATURE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    "V_HUM": SensorEntityDescription(
-        key="V_HUM",
-        native_unit_of_measurement=PERCENTAGE,
-        device_class=SensorDeviceClass.HUMIDITY,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    "V_DIMMER": SensorEntityDescription(
-        key="V_DIMMER",
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:percent",
-    ),
-    "V_PERCENTAGE": SensorEntityDescription(
-        key="V_PERCENTAGE",
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:percent",
-    ),
-    "V_PRESSURE": SensorEntityDescription(
-        key="V_PRESSURE",
-        icon="mdi:gauge",
-    ),
-    "V_FORECAST": SensorEntityDescription(
-        key="V_FORECAST",
-        icon="mdi:weather-partly-cloudy",
-    ),
-    "V_RAIN": SensorEntityDescription(
-        key="V_RAIN",
-        icon="mdi:weather-rainy",
-    ),
-    "V_RAINRATE": SensorEntityDescription(
-        key="V_RAINRATE",
-        icon="mdi:weather-rainy",
-    ),
-    "V_WIND": SensorEntityDescription(
-        key="V_WIND",
-        icon="mdi:weather-windy",
-    ),
-    "V_GUST": SensorEntityDescription(
-        key="V_GUST",
-        icon="mdi:weather-windy",
-    ),
-    "V_DIRECTION": SensorEntityDescription(
-        key="V_DIRECTION",
-        native_unit_of_measurement=DEGREE,
-        icon="mdi:compass",
-        device_class=SensorDeviceClass.WIND_DIRECTION,
-        state_class=SensorStateClass.MEASUREMENT_ANGLE,
-    ),
-    "V_WEIGHT": SensorEntityDescription(
-        key="V_WEIGHT",
-        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
-        device_class=SensorDeviceClass.WEIGHT,
-    ),
-    "V_DISTANCE": SensorEntityDescription(
-        key="V_DISTANCE",
-        native_unit_of_measurement=UnitOfLength.METERS,
-        device_class=SensorDeviceClass.DISTANCE,
-    ),
-    "V_IMPEDANCE": SensorEntityDescription(
-        key="V_IMPEDANCE",
-        native_unit_of_measurement="ohm",
-    ),
-    "V_WATT": SensorEntityDescription(
-        key="V_WATT",
-        native_unit_of_measurement=UnitOfPower.WATT,
-        device_class=SensorDeviceClass.POWER,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    "V_KWH": SensorEntityDescription(
-        key="V_KWH",
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-    ),
-    "V_LIGHT_LEVEL": SensorEntityDescription(
-        key="V_LIGHT_LEVEL",
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:white-balance-sunny",
-    ),
-    "V_FLOW": SensorEntityDescription(
-        # The documentation on this measurement is inconsistent.
-        # Better not to set a device class here yet.
-        key="V_FLOW",
-        native_unit_of_measurement=UnitOfLength.METERS,
-        icon="mdi:gauge",
-    ),
-    "V_VOLUME": SensorEntityDescription(
-        key="V_VOLUME",
-        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
-        device_class=SensorDeviceClass.VOLUME,
-    ),
-    "V_LEVEL_S_SOUND": SensorEntityDescription(
-        key="V_LEVEL_S_SOUND",
-        native_unit_of_measurement=UnitOfSoundPressure.DECIBEL,
-        device_class=SensorDeviceClass.SOUND_PRESSURE,
-    ),
-    "V_LEVEL_S_VIBRATION": SensorEntityDescription(
-        key="V_LEVEL_S_VIBRATION",
-        native_unit_of_measurement=UnitOfFrequency.HERTZ,
-    ),
-    "V_LEVEL_S_LIGHT_LEVEL": SensorEntityDescription(
-        key="V_LEVEL_S_LIGHT_LEVEL",
-        native_unit_of_measurement=LIGHT_LUX,
-        device_class=SensorDeviceClass.ILLUMINANCE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    "V_LEVEL_S_MOISTURE": SensorEntityDescription(
-        key="V_LEVEL_S_MOISTURE",
-        native_unit_of_measurement=PERCENTAGE,
-        icon="mdi:water-percent",
-    ),
-    "V_VOLTAGE": SensorEntityDescription(
-        key="V_VOLTAGE",
-        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
-        device_class=SensorDeviceClass.VOLTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    "V_CURRENT": SensorEntityDescription(
-        key="V_CURRENT",
-        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
-        device_class=SensorDeviceClass.CURRENT,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    "V_IR_RECORD": SensorEntityDescription(
-        key="V_IR_RECORD",
-        icon="mdi:remote",
-    ),
-    "V_PH": SensorEntityDescription(
-        key="V_PH",
-        device_class=SensorDeviceClass.PH,
-    ),
-    "V_ORP": SensorEntityDescription(
-        key="V_ORP",
-        native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
-        device_class=SensorDeviceClass.VOLTAGE,
-    ),
-    "V_EC": SensorEntityDescription(
-        key="V_EC",
-        native_unit_of_measurement=UnitOfConductivity.MICROSIEMENS_PER_CM,
-    ),
-    "V_VAR": SensorEntityDescription(
-        key="V_VAR",
-        native_unit_of_measurement=UnitOfReactivePower.VOLT_AMPERE_REACTIVE,
-    ),
-    "V_VA": SensorEntityDescription(
-        key="V_VA",
-        native_unit_of_measurement=UnitOfApparentPower.VOLT_AMPERE,
-        device_class=SensorDeviceClass.APPARENT_POWER,
-    ),
-}
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 async def async_setup_entry(
@@ -208,30 +46,13 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-
-    async def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors sensor."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.SENSOR,
-            discovery_info,
-            MySensorsSensor,
-            async_add_entities,
-        )
+    config_entry.runtime_data.add_entities[Platform.SENSOR] = async_add_entities
 
     @callback
     def async_node_discover(discovery_info: NodeDiscoveryInfo) -> None:
         """Add battery sensor for each MySensors node."""
         node_id = discovery_info[ATTR_NODE_ID]
         async_add_entities([MyBatterySensor(config_entry, node_id)])
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.SENSOR),
-            async_discover,
-        ),
-    )
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -275,12 +96,6 @@ class MySensorsSensor(MySensorsChildEntity, SensorEntity):
 
     _attr_force_update = True
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Set up the instance."""
-        super().__init__(*args, **kwargs)
-        if entity_description := self._get_entity_description():
-            self.entity_description = entity_description
-
     @property
     @override
     def native_value(self) -> str | None:
@@ -304,19 +119,430 @@ class MySensorsSensor(MySensorsChildEntity, SensorEntity):
                 return UnitOfTemperature.CELSIUS
             return UnitOfTemperature.FAHRENHEIT
 
-        if hasattr(self, "entity_description"):
-            return self.entity_description.native_unit_of_measurement
-        return None
+        return self.entity_description.native_unit_of_measurement
 
-    def _get_entity_description(self) -> SensorEntityDescription | None:
-        """Return the sensor entity description."""
-        set_req = self.gateway.const.SetReq
-        entity_description = SENSORS.get(set_req(self.value_type).name)
 
-        if not entity_description:
-            presentation = self.gateway.const.Presentation
-            entity_description = SENSORS.get(
-                f"{set_req(self.value_type).name}_{presentation(self.child_type).name}"
-            )
-
-        return entity_description
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_TEMP",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_TEMP, Presentation.S_WATER_QUALITY}),
+        primary_value_types=(SetReq.V_TEMP,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_HUM",
+            native_unit_of_measurement=PERCENTAGE,
+            device_class=SensorDeviceClass.HUMIDITY,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_HUM}),
+        primary_value_types=(SetReq.V_HUM,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_PRESSURE",
+            icon="mdi:gauge",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_BARO}),
+        primary_value_types=(SetReq.V_PRESSURE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_FORECAST",
+            icon="mdi:weather-partly-cloudy",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_BARO}),
+        primary_value_types=(SetReq.V_FORECAST,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_RAIN",
+            icon="mdi:weather-rainy",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_RAIN}),
+        primary_value_types=(SetReq.V_RAIN,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_RAINRATE",
+            icon="mdi:weather-rainy",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_RAIN}),
+        primary_value_types=(SetReq.V_RAINRATE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_WIND",
+            icon="mdi:weather-windy",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WIND}),
+        primary_value_types=(SetReq.V_WIND,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_GUST",
+            icon="mdi:weather-windy",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WIND}),
+        primary_value_types=(SetReq.V_GUST,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_DIRECTION",
+            native_unit_of_measurement=DEGREE,
+            icon="mdi:compass",
+            device_class=SensorDeviceClass.WIND_DIRECTION,
+            state_class=SensorStateClass.MEASUREMENT_ANGLE,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WIND}),
+        primary_value_types=(SetReq.V_DIRECTION,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_WEIGHT",
+            native_unit_of_measurement=UnitOfMass.KILOGRAMS,
+            device_class=SensorDeviceClass.WEIGHT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WEIGHT}),
+        primary_value_types=(SetReq.V_WEIGHT,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_DISTANCE",
+            native_unit_of_measurement=UnitOfLength.METERS,
+            device_class=SensorDeviceClass.DISTANCE,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_DISTANCE}),
+        primary_value_types=(SetReq.V_DISTANCE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_IMPEDANCE",
+            native_unit_of_measurement="ohm",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_MULTIMETER, Presentation.S_WEIGHT}),
+        primary_value_types=(SetReq.V_IMPEDANCE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_WATT",
+            native_unit_of_measurement=UnitOfPower.WATT,
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_POWER}),
+        primary_value_types=(SetReq.V_WATT,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_KWH",
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_POWER}),
+        primary_value_types=(SetReq.V_KWH,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_LIGHT_LEVEL",
+            native_unit_of_measurement=PERCENTAGE,
+            icon="mdi:white-balance-sunny",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_LIGHT_LEVEL}),
+        primary_value_types=(SetReq.V_LIGHT_LEVEL,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            # The documentation on this measurement is inconsistent.
+            # Better not to set a device class here yet.
+            key="V_FLOW",
+            native_unit_of_measurement=UnitOfLength.METERS,
+            icon="mdi:gauge",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_GAS, Presentation.S_WATER}),
+        primary_value_types=(SetReq.V_FLOW,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_VOLUME",
+            native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+            device_class=SensorDeviceClass.VOLUME,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_GAS, Presentation.S_WATER}),
+        primary_value_types=(SetReq.V_VOLUME,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_LEVEL_S_SOUND",
+            native_unit_of_measurement=UnitOfSoundPressure.DECIBEL,
+            device_class=SensorDeviceClass.SOUND_PRESSURE,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_SOUND}),
+        primary_value_types=(SetReq.V_LEVEL,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_LEVEL_S_VIBRATION",
+            native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_VIBRATION}),
+        primary_value_types=(SetReq.V_LEVEL,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_LEVEL_S_LIGHT_LEVEL",
+            native_unit_of_measurement=LIGHT_LUX,
+            device_class=SensorDeviceClass.ILLUMINANCE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_LIGHT_LEVEL}),
+        primary_value_types=(SetReq.V_LEVEL,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_LEVEL_S_MOISTURE",
+            native_unit_of_measurement=PERCENTAGE,
+            icon="mdi:water-percent",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_MOISTURE}),
+        primary_value_types=(SetReq.V_LEVEL,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_VOLTAGE",
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_MULTIMETER}),
+        primary_value_types=(SetReq.V_VOLTAGE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_CURRENT",
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_MULTIMETER}),
+        primary_value_types=(SetReq.V_CURRENT,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_IR_RECORD",
+            icon="mdi:remote",
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_IR}),
+        primary_value_types=(SetReq.V_IR_RECORD,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_PH",
+            device_class=SensorDeviceClass.PH,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WATER_QUALITY}),
+        primary_value_types=(SetReq.V_PH,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_ORP",
+            native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+            device_class=SensorDeviceClass.VOLTAGE,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WATER_QUALITY}),
+        primary_value_types=(SetReq.V_ORP,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_EC",
+            native_unit_of_measurement=UnitOfConductivity.MICROSIEMENS_PER_CM,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_WATER_QUALITY}),
+        primary_value_types=(SetReq.V_EC,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_VAR",
+            native_unit_of_measurement=UnitOfReactivePower.VOLT_AMPERE_REACTIVE,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_POWER}),
+        primary_value_types=(SetReq.V_VAR,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(
+            key="V_VA",
+            native_unit_of_measurement=UnitOfApparentPower.VOLT_AMPERE,
+            device_class=SensorDeviceClass.APPARENT_POWER,
+        ),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_POWER}),
+        primary_value_types=(SetReq.V_VA,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_UV"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_UV}),
+        primary_value_types=(SetReq.V_UV,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_POWER_FACTOR"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_POWER}),
+        primary_value_types=(SetReq.V_POWER_FACTOR,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_IR_RECEIVE"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_IR}),
+        primary_value_types=(SetReq.V_IR_RECEIVE,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_LEVEL"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_AIR_QUALITY, Presentation.S_DUST}),
+        primary_value_types=(SetReq.V_LEVEL,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_SCENE_ON"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_SCENE_CONTROLLER}),
+        primary_value_types=(SetReq.V_SCENE_ON,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_SCENE_OFF"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_SCENE_CONTROLLER}),
+        primary_value_types=(SetReq.V_SCENE_OFF,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_RGB"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_COLOR_SENSOR}),
+        primary_value_types=(SetReq.V_RGB,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_TEXT"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_INFO}),
+        primary_value_types=(SetReq.V_TEXT,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_POSITION"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_GPS}),
+        primary_value_types=(SetReq.V_POSITION,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_VAR1"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_CUSTOM}),
+        primary_value_types=(SetReq.V_VAR1,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_VAR2"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_CUSTOM}),
+        primary_value_types=(SetReq.V_VAR2,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_VAR3"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_CUSTOM}),
+        primary_value_types=(SetReq.V_VAR3,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_VAR4"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_CUSTOM}),
+        primary_value_types=(SetReq.V_VAR4,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_VAR5"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_CUSTOM}),
+        primary_value_types=(SetReq.V_VAR5,),
+    ),
+    MySensorsDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=SensorEntityDescription(key="V_CUSTOM"),
+        entity_class=MySensorsSensor,
+        child_types=frozenset({Presentation.S_CUSTOM}),
+        primary_value_types=(SetReq.V_CUSTOM,),
+    ),
+]

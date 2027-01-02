@@ -382,28 +382,3 @@ async def test_persistent_child_with_unknown_type(
             entity_registry, integration.entry_id
         )
     ] == [f"{integration.entry_id}-1-battery"]
-
-
-@pytest.mark.usefixtures("transport")
-async def test_persistent_child_with_invalid_value(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    config_entry: MockConfigEntry,
-    door_sensor: Sensor,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test a persistent child with a value that is not valid for its type."""
-    # V_TRIPPED must be 0 or 1.
-    door_sensor.children[1].values[16] = "2"
-    config_entry.add_to_hass(hass)
-
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert "on node 1, binary_sensor platform" in caplog.text
-    assert [
-        entry.unique_id
-        for entry in er.async_entries_for_config_entry(
-            entity_registry, config_entry.entry_id
-        )
-    ] == [f"{config_entry.entry_id}-1-battery"]
