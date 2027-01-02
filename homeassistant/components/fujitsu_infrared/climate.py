@@ -133,6 +133,8 @@ class FujitsuAcClimateEntity(
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.SWING_MODE
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.TURN_ON
     )
     _attr_fan_modes = [FAN_AUTO, FAN_QUIET, FAN_LOW, FAN_MEDIUM, FAN_HIGH]
     _attr_swing_modes = [SWING_OFF, SWING_VERTICAL, SWING_HORIZONTAL, SWING_BOTH]
@@ -178,6 +180,21 @@ class FujitsuAcClimateEntity(
             temperature := climate_data.native_target_temperature
         ) is not None:
             self._attr_native_target_temperature = self._snap_temperature(temperature)
+
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn the entity on using a preferred mode, or the first configured one."""
+        for mode in (HVACMode.HEAT_COOL, HVACMode.HEAT, HVACMode.COOL):
+            if mode in self.hvac_modes:
+                await self.async_set_hvac_mode(mode)
+                return
+
+        for mode in self.hvac_modes:
+            if mode is not HVACMode.OFF:
+                await self.async_set_hvac_mode(mode)
+                return
+
+        await super().async_turn_on()
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:

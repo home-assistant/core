@@ -179,6 +179,8 @@ async def test_supported_features(hass: HomeAssistant) -> None:
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.SWING_MODE
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.TURN_ON
     )
 
 
@@ -1047,3 +1049,76 @@ async def test_restored_state_is_sent_with_the_next_command(
             swing=FujitsuAcSwing.BOTH,
         ).get_raw_timings()
     )
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_turn_on_and_turn_off(
+    hass: HomeAssistant, mock_infrared_emitter_entity: MockInfraredEmitterEntity
+) -> None:
+    """Test turn_on and turn_off services send the expected IR commands."""
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert (
+        _sent_timings(mock_infrared_emitter_entity)
+        == FujitsuAcCommand(
+            power=True, mode=FujitsuAcMode.COOL, temperature=MIN_TEMP
+        ).get_raw_timings()
+    )
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.COOL
+
+    mock_infrared_emitter_entity.send_command_calls.clear()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert (
+        _sent_timings(mock_infrared_emitter_entity)
+        == FujitsuACCode.POWER_OFF.to_command().get_raw_timings()
+    )
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.OFF
+
+
+@pytest.mark.parametrize("hvac_modes", [[HVACMode.DRY, HVACMode.FAN_ONLY]])
+@pytest.mark.parametrize(
+    "service",
+    [
+        pytest.param(ClimateService.TURN_ON, id="turn_on"),
+        pytest.param(ClimateService.TOGGLE, id="toggle"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_turn_on_falls_back_to_first_configured_mode(
+    hass: HomeAssistant,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    service: ClimateService,
+) -> None:
+    """Test turn_on and toggle from off fall back when no preferred mode exists."""
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert (
+        _sent_timings(mock_infrared_emitter_entity)
+        == FujitsuAcCommand(
+            power=True, mode=FujitsuAcMode.DRY, temperature=MIN_TEMP
+        ).get_raw_timings()
+    )
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.DRY
