@@ -1021,3 +1021,69 @@ async def test_discovery_zeroconf_cannot_connect(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
+
+
+@pytest.mark.usefixtures("mock_daikin", "mock_daikin_discovery")
+async def test_discovery_zeroconf_updates_host(hass: HomeAssistant) -> None:
+    """Test a configured unit found at a new address gets the new host."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=MAC, data={CONF_HOST: "10.0.0.9", KEY_MAC: MAC}
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST
+
+
+@pytest.mark.usefixtures("mock_daikin", "mock_daikin_discovery")
+@pytest.mark.parametrize("credential", [CONF_API_KEY, CONF_PASSWORD])
+async def test_discovery_zeroconf_keeps_host_with_credentials(
+    hass: HomeAssistant, credential: str
+) -> None:
+    """Test a unit with credentials is not moved to a discovered address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: "10.0.0.9", KEY_MAC: MAC, credential: "secret"},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "10.0.0.9"
+
+
+@pytest.mark.usefixtures("mock_daikin", "mock_daikin_discovery")
+@pytest.mark.parametrize("credential", [CONF_API_KEY, CONF_PASSWORD])
+async def test_discovery_zeroconf_reloads_retrying_entry_with_credentials(
+    hass: HomeAssistant, credential: str
+) -> None:
+    """Test a retrying unit with credentials is reloaded when rediscovered."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MAC,
+        data={CONF_HOST: HOST, KEY_MAC: MAC, credential: "secret"},
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as async_schedule_reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_INFO
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST
+    async_schedule_reload.assert_called_once_with(entry.entry_id)
