@@ -7,7 +7,9 @@
       "short_blid": "The BLID was truncated"
     },
     "error": {
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_not_found": "The robot is not available in this iRobot account",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
     },
     "flow_title": "{name} ({host})",
     "step": {
@@ -15,12 +17,44 @@
         "description": "Make sure that the iRobot app is not running on any device. Press and hold the Home button (or both Home and Spot buttons) on {name} until the device generates a sound (about two seconds), then submit within 30 seconds.",
         "title": "Retrieve password"
       },
+      "link_cloud": {
+        "data": {
+          "country": "Account country",
+          "email": "[%key:common::config_flow::data::email%]",
+          "password": "[%key:common::config_flow::data::password%]"
+        },
+        "data_description": {
+          "country": "Only change this if your iRobot account is registered in a different country.",
+          "email": "Email address for your iRobot Home account.",
+          "password": "Password for your iRobot Home account."
+        },
+        "description": "Sign in to your iRobot Home account to retrieve the local password for {name}.",
+        "title": "Use iRobot cloud account"
+      },
+      "link_failed": {
+        "description": "Your device may not support retrieving its local password through pairing. You can sign in to your iRobot account to retrieve the password for {name} from the cloud, or enter it manually. If your device supports pairing, make sure the iRobot app is closed on all devices and try again. See the [documentation]({auth_help_url}) for details.",
+        "menu_options": {
+          "link": "[%key:component::roomba::config::step::link_method::menu_options::link%]",
+          "link_cloud": "[%key:component::roomba::config::step::link_method::menu_options::link_cloud%]",
+          "link_manual": "[%key:component::roomba::config::step::link_method::menu_options::link_manual%]"
+        },
+        "title": "Pairing unsuccessful"
+      },
       "link_manual": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]"
         },
-        "description": "The password could not be retrieved from the device automatically. Please make sure that the iRobot app is not open on any device while trying to retrieve the password. Please follow the steps outlined in the documentation at: {auth_help_url}",
+        "description": "Enter the local password for your Roomba or Braava. To retrieve it, follow the steps in the documentation at: {auth_help_url}",
         "title": "Enter password"
+      },
+      "link_method": {
+        "description": "Choose how to retrieve the local password for {name}.",
+        "menu_options": {
+          "link": "Pair with the device",
+          "link_cloud": "Use iRobot cloud account",
+          "link_manual": "Enter password"
+        },
+        "title": "Connect to your Roomba or Braava"
       },
       "manual": {
         "data": {

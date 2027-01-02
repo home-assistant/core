@@ -1,7 +1,7 @@
 """Fixtures for the Roomba tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -68,3 +68,16 @@ def mock_roomba() -> Generator[AsyncMock]:
         return_value=mock_roomba,
     ):
         yield mock_roomba
+
+
+@pytest.fixture
+def mock_cloud_client() -> Generator[MagicMock]:
+    """Mock the Roomba cloud client."""
+    with patch(
+        "homeassistant.components.roomba.config_flow.RoombaCloudClient",
+        autospec=True,
+    ) as mock_client:
+        client = mock_client.return_value
+        client.__aenter__.return_value = client
+        client.robots.return_value = []
+        yield mock_client

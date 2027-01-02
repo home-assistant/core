@@ -3,6 +3,7 @@
 import asyncio
 from typing import Any, override
 
+from httpx2 import AsyncClient
 import probatio
 from roombapy import (
     RoombaConnectionError,
@@ -11,10 +12,19 @@ from roombapy import (
     RoombaPassword,
     generate_tls_context,
 )
+from roombapy_cloud import RoombaCloudAuthError, RoombaCloudClient, RoombaCloudError
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD
+from homeassistant.const import (
+    CONF_COUNTRY,
+    CONF_EMAIL,
+    CONF_HOST,
+    CONF_NAME,
+    CONF_PASSWORD,
+)
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.helpers.selector import CountrySelector
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -137,7 +147,7 @@ class RoombaConfigFlow(ConfigFlow, domain=DOMAIN):
         self.name = device.robot_name
         await self.async_set_unique_id(self.blid, raise_on_progress=False)
         self._abort_if_unique_id_configured()
-        return await self.async_step_link()
+        return await self.async_step_link_method()
 
     @override
     async def async_step_user(
@@ -248,7 +258,7 @@ class RoombaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         await self.async_set_unique_id(self.blid, raise_on_progress=False)
         self._abort_if_unique_id_configured()
-        return await self.async_step_link()
+        return await self.async_step_link_method()
 
     async def async_step_link(
         self, user_input: dict[str, Any] | None = None
@@ -268,7 +278,7 @@ class RoombaConfigFlow(ConfigFlow, domain=DOMAIN):
         roomba_pw = RoombaPassword(self.host, tls_context=tls_context)
 
         if not (password := await roomba_pw.get_password()):
-            return await self.async_step_link_manual()
+            return await self.async_step_link_failed()
 
         config = {
             CONF_HOST: self.host,
@@ -285,6 +295,81 @@ class RoombaConfigFlow(ConfigFlow, domain=DOMAIN):
             self.name = info[CONF_NAME]
         assert self.name
         return self.async_create_entry(title=self.name, data=config)
+
+    async def async_step_link_method(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose how to retrieve the local password."""
+        return self.async_show_menu(
+            step_id="link_method",
+            menu_options=["link", "link_cloud", "link_manual"],
+            description_placeholders={"name": self.name or self.blid},
+        )
+
+    async def async_step_link_failed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose a method after physical pairing fails."""
+        return self.async_show_menu(
+            step_id="link_failed",
+            menu_options=["link", "link_cloud", "link_manual"],
+            description_placeholders={
+                "name": self.name or self.blid,
+                PLACEHOLDER_AUTH_HELP_URL: AUTH_HELP_URL_VALUE,
+            },
+        )
+
+    async def async_step_link_cloud(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Retrieve the local password from the iRobot cloud account."""
+        errors: dict[str, str] = {}
+        country = (self.hass.config.country or "US").upper()
+        if user_input is not None:
+            country = user_input[CONF_COUNTRY]
+            try:
+                password = await _async_get_cloud_local_password(
+                    user_input[CONF_EMAIL],
+                    user_input[CONF_PASSWORD],
+                    self.blid,
+                    country,
+                    get_async_client(self.hass),
+                )
+            except RoombaCloudAuthError:
+                errors["base"] = "invalid_auth"
+            except RoombaCloudError:
+                errors["base"] = "cannot_connect"
+            else:
+                if password is None:
+                    errors["base"] = "device_not_found"
+                else:
+                    assert self.host
+                    config = {
+                        CONF_HOST: self.host,
+                        CONF_BLID: self.blid,
+                        CONF_PASSWORD: password,
+                    }
+                    try:
+                        info = await validate_input(self.hass, config)
+                    except CannotConnect:
+                        errors["base"] = "cannot_connect"
+                    else:
+                        return self.async_create_entry(
+                            title=info[CONF_NAME], data=config
+                        )
+
+        return self.async_show_form(
+            step_id="link_cloud",
+            description_placeholders={"name": self.name or self.blid},
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_EMAIL): str,
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+                    probatio.Required(CONF_COUNTRY, default=country): CountrySelector(),
+                }
+            ),
+            errors=errors,
+        )
 
     async def async_step_link_manual(
         self, user_input: dict[str, Any] | None = None
@@ -313,6 +398,20 @@ class RoombaConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+
+async def _async_get_cloud_local_password(
+    email: str, password: str, blid: str, country_code: str, http: AsyncClient
+) -> str | None:
+    """Get a robot's local password from its iRobot cloud account."""
+    async with RoombaCloudClient(
+        email, password, country_code=country_code, http=http
+    ) as cloud:
+        robots = await cloud.robots()
+    for robot in robots:
+        if robot.robot_id.casefold() == blid.casefold():
+            return robot.local_password
+    return None
 
 
 @callback

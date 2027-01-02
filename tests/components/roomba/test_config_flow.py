@@ -3,11 +3,13 @@
 from functools import partial
 from ipaddress import ip_address
 from ssl import SSLContext
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from roombapy import RoombaClient, RoombaConnectionError, RoombaInfo, RoombaPassword
+from roombapy_cloud import RoombaCloudAuthError, RoombaCloudConnectionError
 
 from homeassistant.components.roomba import config_flow
 from homeassistant.components.roomba.const import CONF_BLID, DOMAIN
@@ -16,10 +18,12 @@ from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_USER,
     SOURCE_ZEROCONF,
+    ConfigFlowResult,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD
+from homeassistant.const import CONF_COUNTRY, CONF_EMAIL, CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -138,6 +142,53 @@ def _mocked_failed_discovery(*_):
     return roomba_discovery
 
 
+async def _choose_link_method(
+    hass: HomeAssistant,
+    result: ConfigFlowResult,
+    method: str,
+    *,
+    step_id: str = "link_method",
+) -> ConfigFlowResult:
+    """Choose one of the password retrieval methods."""
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == step_id
+    assert result["menu_options"] == ["link", "link_cloud", "link_manual"]
+    assert result["description_placeholders"] is not None
+    assert result["description_placeholders"]["name"] == "robot_name"
+    refreshed = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert refreshed["type"] is FlowResultType.MENU
+    assert refreshed["step_id"] == step_id
+    return await hass.config_entries.flow.async_configure(
+        refreshed["flow_id"], {"next_step_id": method}
+    )
+
+
+async def _start_cloud_setup(hass: HomeAssistant) -> ConfigFlowResult:
+    """Start a user flow and select the cloud password option."""
+    with patch(
+        "homeassistant.components.roomba.config_flow.RoombaDiscovery",
+        _mocked_no_devices_found_discovery,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.roomba.config_flow.RoombaDiscovery", _mocked_discovery
+    ):
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: MOCK_IP},
+        )
+    await hass.async_block_till_done()
+
+    result3 = await _choose_link_method(hass, result2, "link_cloud")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link_cloud"
+    return result3
+
+
 def _mocked_getpassword(roomba_ip: str, *, tls_context: SSLContext) -> MagicMock:
     roomba_password = MagicMock(spec=RoombaPassword)
     roomba_password.get_password = AsyncMock(return_value="password")
@@ -175,9 +226,11 @@ async def test_form_user_discovery_and_password_fetch(hass: HomeAssistant) -> No
         {CONF_HOST: MOCK_IP},
     )
     await hass.async_block_till_done()
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] is None
-    assert result2["step_id"] == "link"
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
+    result3 = await _choose_link_method(hass, result2, "link")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link"
 
     with (
         patch(
@@ -193,16 +246,16 @@ async def test_form_user_discovery_and_password_fetch(hass: HomeAssistant) -> No
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
+        result4 = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
             {},
         )
         await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"] == "robot_name"
-    assert result3["result"].unique_id == "BLID"
-    assert result3["data"] == {
+    assert result4["type"] is FlowResultType.CREATE_ENTRY
+    assert result4["title"] == "robot_name"
+    assert result4["result"].unique_id == "BLID"
+    assert result4["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -299,8 +352,11 @@ async def test_form_user_discovery_manual_and_auto_password_fetch(
         )
 
     await hass.async_block_till_done()
-    assert result3["type"] is FlowResultType.FORM
-    assert result3["errors"] is None
+    assert result3["type"] is FlowResultType.MENU
+    assert result3["step_id"] == "link_method"
+    result4 = await _choose_link_method(hass, result3, "link")
+    assert result4["type"] is FlowResultType.FORM
+    assert result4["step_id"] == "link"
 
     with (
         patch(
@@ -316,16 +372,16 @@ async def test_form_user_discovery_manual_and_auto_password_fetch(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result4 = await hass.config_entries.flow.async_configure(
-            result3["flow_id"],
+        result5 = await hass.config_entries.flow.async_configure(
+            result4["flow_id"],
             {},
         )
         await hass.async_block_till_done()
 
-    assert result4["type"] is FlowResultType.CREATE_ENTRY
-    assert result4["title"] == "robot_name"
-    assert result4["result"].unique_id == "BLID"
-    assert result4["data"] == {
+    assert result5["type"] is FlowResultType.CREATE_ENTRY
+    assert result5["title"] == "robot_name"
+    assert result5["result"].unique_id == "BLID"
+    assert result5["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -465,8 +521,11 @@ async def test_form_user_discovery_no_devices_found_and_auto_password_fetch(
             {CONF_HOST: MOCK_IP},
         )
     await hass.async_block_till_done()
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] is None
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
+    result3 = await _choose_link_method(hass, result2, "link")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link"
 
     with (
         patch(
@@ -482,16 +541,16 @@ async def test_form_user_discovery_no_devices_found_and_auto_password_fetch(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
+        result4 = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
             {},
         )
         await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"] == "robot_name"
-    assert result3["result"].unique_id == "BLID"
-    assert result3["data"] == {
+    assert result4["type"] is FlowResultType.CREATE_ENTRY
+    assert result4["title"] == "robot_name"
+    assert result4["result"].unique_id == "BLID"
+    assert result4["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -530,18 +589,30 @@ async def test_form_user_discovery_no_devices_found_and_password_fetch_fails(
             {CONF_HOST: MOCK_IP},
         )
     await hass.async_block_till_done()
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] is None
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
+    result3 = await _choose_link_method(hass, result2, "link")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link"
 
     with patch(
         "homeassistant.components.roomba.config_flow.RoombaPassword",
         _mocked_failed_getpassword,
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
+        result4 = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
             {},
         )
         await hass.async_block_till_done()
+
+    assert result4["description_placeholders"] == {
+        "name": "robot_name",
+        "auth_help_url": config_flow.AUTH_HELP_URL_VALUE,
+    }
+    result4 = await _choose_link_method(
+        hass, result4, "link_manual", step_id="link_failed"
+    )
+    assert result4["step_id"] == "link_manual"
 
     with (
         patch(
@@ -553,16 +624,16 @@ async def test_form_user_discovery_no_devices_found_and_password_fetch_fails(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result4 = await hass.config_entries.flow.async_configure(
-            result3["flow_id"],
+        result5 = await hass.config_entries.flow.async_configure(
+            result4["flow_id"],
             {CONF_PASSWORD: "password"},
         )
         await hass.async_block_till_done()
 
-    assert result4["type"] is FlowResultType.CREATE_ENTRY
-    assert result4["title"] == "myroomba"
-    assert result4["result"].unique_id == "BLID"
-    assert result4["data"] == {
+    assert result5["type"] is FlowResultType.CREATE_ENTRY
+    assert result5["title"] == "myroomba"
+    assert result5["result"].unique_id == "BLID"
+    assert result5["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -602,18 +673,26 @@ async def test_form_user_no_devices_password_fetch_fails_cannot_connect(
             {CONF_HOST: MOCK_IP},
         )
     await hass.async_block_till_done()
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] is None
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
+    result3 = await _choose_link_method(hass, result2, "link")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link"
 
     with patch(
         "homeassistant.components.roomba.config_flow.RoombaPassword",
         _mocked_failed_getpassword,
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
+        result4 = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
             {},
         )
         await hass.async_block_till_done()
+
+    result4 = await _choose_link_method(
+        hass, result4, "link_manual", step_id="link_failed"
+    )
+    assert result4["step_id"] == "link_manual"
 
     with (
         patch(
@@ -625,14 +704,14 @@ async def test_form_user_no_devices_password_fetch_fails_cannot_connect(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result4 = await hass.config_entries.flow.async_configure(
-            result3["flow_id"],
+        result5 = await hass.config_entries.flow.async_configure(
+            result4["flow_id"],
             {CONF_PASSWORD: "password"},
         )
         await hass.async_block_till_done()
 
-    assert result4["type"] is FlowResultType.FORM
-    assert result4["errors"] == {"base": "cannot_connect"}
+    assert result5["type"] is FlowResultType.FORM
+    assert result5["errors"] == {"base": "cannot_connect"}
     assert len(mock_setup_entry.mock_calls) == 0
 
     mocked_roomba.connect.side_effect = None
@@ -646,13 +725,13 @@ async def test_form_user_no_devices_password_fetch_fails_cannot_connect(
             return_value=None,
         ),
     ):
-        result5 = await hass.config_entries.flow.async_configure(
-            result4["flow_id"],
+        result6 = await hass.config_entries.flow.async_configure(
+            result5["flow_id"],
             {CONF_PASSWORD: "password"},
         )
         await hass.async_block_till_done()
 
-    assert result5["type"] is FlowResultType.CREATE_ENTRY
+    assert result6["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.parametrize("discovery_data", DISCOVERY_DEVICES)
@@ -678,10 +757,12 @@ async def test_dhcp_discovery_and_roomba_discovery_finds(
         )
         await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-    assert result["step_id"] == "link"
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "link_method"
     assert result["description_placeholders"] == {"name": "robot_name"}
+    result2 = await _choose_link_method(hass, result, "link")
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["step_id"] == "link"
 
     with (
         patch(
@@ -697,16 +778,16 @@ async def test_dhcp_discovery_and_roomba_discovery_finds(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result2 = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
+        result3 = await hass.config_entries.flow.async_configure(
+            result2["flow_id"],
             {},
         )
         await hass.async_block_till_done()
 
-    assert result2["type"] is FlowResultType.CREATE_ENTRY
-    assert result2["title"] == "robot_name"
-    assert result2["result"].unique_id == "BLID"
-    assert result2["data"] == {
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+    assert result3["title"] == "robot_name"
+    assert result3["result"].unique_id == "BLID"
+    assert result3["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -756,8 +837,11 @@ async def test_dhcp_discovery_falls_back_to_manual(
             {CONF_HOST: MOCK_IP},
         )
     await hass.async_block_till_done()
-    assert result3["type"] is FlowResultType.FORM
-    assert result3["errors"] is None
+    assert result3["type"] is FlowResultType.MENU
+    assert result3["step_id"] == "link_method"
+    result4 = await _choose_link_method(hass, result3, "link")
+    assert result4["type"] is FlowResultType.FORM
+    assert result4["step_id"] == "link"
 
     with (
         patch(
@@ -773,16 +857,16 @@ async def test_dhcp_discovery_falls_back_to_manual(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result4 = await hass.config_entries.flow.async_configure(
-            result3["flow_id"],
+        result5 = await hass.config_entries.flow.async_configure(
+            result4["flow_id"],
             {},
         )
         await hass.async_block_till_done()
 
-    assert result4["type"] is FlowResultType.CREATE_ENTRY
-    assert result4["title"] == "robot_name"
-    assert result4["result"].unique_id == "BLID"
-    assert result4["data"] == {
+    assert result5["type"] is FlowResultType.CREATE_ENTRY
+    assert result5["title"] == "robot_name"
+    assert result5["result"].unique_id == "BLID"
+    assert result5["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -824,8 +908,11 @@ async def test_dhcp_discovery_no_devices_falls_back_to_manual(
             {CONF_HOST: MOCK_IP},
         )
     await hass.async_block_till_done()
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] is None
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
+    result3 = await _choose_link_method(hass, result2, "link")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link"
 
     with (
         patch(
@@ -841,16 +928,16 @@ async def test_dhcp_discovery_no_devices_falls_back_to_manual(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
+        result4 = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
             {},
         )
         await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"] == "robot_name"
-    assert result3["result"].unique_id == "BLID"
-    assert result3["data"] == {
+    assert result4["type"] is FlowResultType.CREATE_ENTRY
+    assert result4["title"] == "robot_name"
+    assert result4["result"].unique_id == "BLID"
+    assert result4["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
@@ -878,7 +965,7 @@ async def test_dhcp_discovery_with_ignored(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.FORM
+    assert result["type"] is FlowResultType.MENU
 
 
 async def test_dhcp_discovery_already_configured_host(hass: HomeAssistant) -> None:
@@ -977,8 +1064,8 @@ async def test_dhcp_discovery_partial_hostname(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "link"
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "link_method"
 
     blid = "blidthatislonger"
     with patch(
@@ -996,8 +1083,8 @@ async def test_dhcp_discovery_partial_hostname(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "link"
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
 
     current_flows = hass.config_entries.flow.async_progress()
     assert len(current_flows) == 1
@@ -1057,8 +1144,8 @@ async def test_dhcp_discovery_when_user_flow_in_progress(hass: HomeAssistant) ->
         )
         await hass.async_block_till_done()
 
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "link"
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
 
     current_flows = hass.config_entries.flow.async_progress()
     assert len(current_flows) == 2
@@ -1091,15 +1178,26 @@ async def test_form_user_missing_name_falls_back_to_default_name(
         )
     await hass.async_block_till_done()
 
+    assert result2["type"] is FlowResultType.MENU
+    assert result2["step_id"] == "link_method"
+    result3 = await _choose_link_method(hass, result2, "link")
+    assert result3["type"] is FlowResultType.FORM
+    assert result3["step_id"] == "link"
+
     with patch(
         "homeassistant.components.roomba.config_flow.RoombaPassword",
         _mocked_failed_getpassword,
     ):
-        result3 = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
+        result4 = await hass.config_entries.flow.async_configure(
+            result3["flow_id"],
             {},
         )
         await hass.async_block_till_done()
+
+    result4 = await _choose_link_method(
+        hass, result4, "link_manual", step_id="link_failed"
+    )
+    assert result4["step_id"] == "link_manual"
 
     with (
         patch(
@@ -1111,21 +1209,203 @@ async def test_form_user_missing_name_falls_back_to_default_name(
             return_value=None,
         ) as mock_setup_entry,
     ):
-        result4 = await hass.config_entries.flow.async_configure(
-            result3["flow_id"],
+        result5 = await hass.config_entries.flow.async_configure(
+            result4["flow_id"],
             {CONF_PASSWORD: "password"},
         )
         await hass.async_block_till_done()
 
-    assert result4["type"] is FlowResultType.CREATE_ENTRY
-    assert result4["title"] == "Roomba"
-    assert result4["result"].unique_id == "BLID"
-    assert result4["data"] == {
+    assert result5["type"] is FlowResultType.CREATE_ENTRY
+    assert result5["title"] == "Roomba"
+    assert result5["result"].unique_id == "BLID"
+    assert result5["data"] == {
         CONF_BLID: "BLID",
         CONF_HOST: MOCK_IP,
         CONF_PASSWORD: "password",
     }
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("home_country", "country_input", "expected_country"),
+    [
+        pytest.param(None, {}, "US", id="default"),
+        pytest.param("GB", {}, "GB", id="home_country"),
+        pytest.param("US", {CONF_COUNTRY: "GB"}, "GB", id="override"),
+    ],
+)
+@pytest.mark.usefixtures("mock_roomba")
+async def test_form_user_cloud_password(
+    hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
+    mock_setup_entry: AsyncMock,
+    home_country: str | None,
+    country_input: dict[str, str],
+    expected_country: str,
+) -> None:
+    """Test the default and override country during cloud-assisted setup."""
+    hass.config.country = home_country
+    mock_cloud_client.return_value.robots.return_value = [
+        SimpleNamespace(robot_id="BLID", local_password="cloud-password")
+    ]
+    result = await _start_cloud_setup(hass)
+    assert result["description_placeholders"] == {"name": "robot_name"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EMAIL: "user@example.com",
+            CONF_PASSWORD: "account-password",
+            **country_input,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Test Roomba"
+    assert result["result"].unique_id == "BLID"
+    assert result["data"] == {
+        CONF_BLID: "BLID",
+        CONF_HOST: MOCK_IP,
+        CONF_PASSWORD: "cloud-password",
+    }
+    assert len(mock_setup_entry.mock_calls) == 1
+    mock_cloud_client.assert_called_once_with(
+        "user@example.com",
+        "account-password",
+        country_code=expected_country,
+        http=get_async_client(hass),
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        pytest.param(
+            RoombaCloudAuthError("Invalid credentials"),
+            "invalid_auth",
+            id="invalid_auth",
+        ),
+        pytest.param(
+            RoombaCloudConnectionError("Connection failed"),
+            "cannot_connect",
+            id="cannot_connect",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry", "mock_roomba")
+async def test_form_user_cloud_password_errors(
+    hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
+    error: Exception,
+    expected_error: str,
+) -> None:
+    """Test cloud setup errors and recovery, preserving the chosen country."""
+    cloud_client = mock_cloud_client.return_value
+    cloud_client.robots.side_effect = error
+    result = await _start_cloud_setup(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EMAIL: "user@example.com",
+            CONF_PASSWORD: "account-password",
+            CONF_COUNTRY: "GB",
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "link_cloud"
+    assert result["errors"] == {"base": expected_error}
+
+    cloud_client.robots.side_effect = None
+    cloud_client.robots.return_value = [
+        SimpleNamespace(robot_id="BLID", local_password="cloud-password")
+    ]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PASSWORD] == "cloud-password"
+    mock_cloud_client.assert_called_with(
+        "user@example.com",
+        "account-password",
+        country_code="GB",
+        http=get_async_client(hass),
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_roomba")
+async def test_form_user_cloud_password_device_not_found(
+    hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
+) -> None:
+    """Test cloud account without the discovered robot."""
+    cloud_client = mock_cloud_client.return_value
+    cloud_client.robots.return_value = [
+        SimpleNamespace(robot_id="OTHER", local_password="cloud-password")
+    ]
+    result = await _start_cloud_setup(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "link_cloud"
+    assert result["errors"] == {"base": "device_not_found"}
+
+    cloud_client.robots.return_value = [
+        SimpleNamespace(robot_id="BLID", local_password="cloud-password")
+    ]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PASSWORD] == "cloud-password"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_user_cloud_password_local_connect_fails(
+    hass: HomeAssistant,
+    mock_cloud_client: MagicMock,
+    mock_roomba: AsyncMock,
+) -> None:
+    """Test cloud setup followed by a local connection failure."""
+    mock_roomba.connect.side_effect = RoombaConnectionError
+    mock_cloud_client.return_value.robots.return_value = [
+        SimpleNamespace(robot_id="BLID", local_password="cloud-password")
+    ]
+    result = await _start_cloud_setup(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "link_cloud"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_roomba.connect.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "user@example.com", CONF_PASSWORD: "account-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PASSWORD] == "cloud-password"
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_roomba")
