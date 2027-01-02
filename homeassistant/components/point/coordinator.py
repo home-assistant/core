@@ -2,10 +2,12 @@
 
 from collections.abc import Callable
 from datetime import datetime
+from http import HTTPStatus
 import logging
 from typing import Any, override
 
-from pypoint import PointSession
+from aiohttp import ClientResponseError
+from pypoint import Device, PointSession
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -84,7 +86,16 @@ class PointDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                     last_updated or datetime.fromtimestamp(0)
                 )
                 self.data[device.device_id] = {
-                    k: await device.sensor(k)
+                    k: await self._async_read_sensor(device, k)
                     for k in ("temperature", "humidity", "sound_pressure")
                 }
         return self.data
+
+    async def _async_read_sensor(self, device: Device, sensor_type: str) -> Any:
+        """Read a sensor value, returning None if the device has no such sensor."""
+        try:
+            return await device.sensor(sensor_type)
+        except ClientResponseError as err:
+            if err.status == HTTPStatus.NOT_FOUND:
+                return None
+            raise
