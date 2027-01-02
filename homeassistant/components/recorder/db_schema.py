@@ -595,7 +595,8 @@ class StateAttributes(Base):
                 state.entity_id,
                 MAX_STATE_ATTRS_BYTES,
             )
-            return b"{}"
+            # Distinguish dropped attributes from an actual empty JSON object.
+            return b""
         return bytes_result
 
     @staticmethod
