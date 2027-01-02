@@ -1448,8 +1448,16 @@ async def test_user_port_config(probe_mock, hass: HomeAssistant) -> None:
 
 
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-async def test_hardware_not_onboarded(hass: HomeAssistant) -> None:
+async def test_hardware_not_onboarded(mock_app: AsyncMock, hass: HomeAssistant) -> None:
     """Test hardware flow."""
+    # The adapter does not hold a network until one is formed
+    mock_app.load_network_info.side_effect = NetworkNotFormed()
+
+    async def form_network() -> None:
+        mock_app.load_network_info.side_effect = None
+
+    mock_app.form_network.side_effect = form_network
+
     data = {
         "name": "Yellow",
         "radio_type": "efr32",
@@ -1473,6 +1481,7 @@ async def test_hardware_not_onboarded(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
 
+    mock_app.form_network.assert_awaited_once()
     assert result_create["title"] == ""
     assert result_create["data"] == {
         CONF_DEVICE: {
@@ -2015,6 +2024,138 @@ async def test_onboarding_auto_formation_new_hardware(
         },
         CONF_RADIO_TYPE: "znp",
     }
+
+
+@pytest.mark.parametrize(
+    ("source", "data"),
+    [
+        pytest.param(
+            SOURCE_USB,
+            UsbServiceInfo(
+                device="/dev/ttyZIGBEE",
+                pid="AAAA",
+                vid="AAAA",
+                serial_number="1234",
+                description="zigbee radio",
+                manufacturer="test",
+            ),
+            id="usb",
+        ),
+        pytest.param(
+            config_entries.SOURCE_HARDWARE,
+            {
+                "name": "Yellow",
+                "radio_type": "efr32",
+                "port": {
+                    "path": "/dev/ttyAMA1",
+                    "baudrate": 115200,
+                    "flow_control": "hardware",
+                },
+            },
+            id="hardware",
+        ),
+    ],
+)
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+async def test_onboarding_does_not_form_over_existing_network(
+    source: str,
+    data: UsbServiceInfo | dict[str, Any],
+    mock_app: AsyncMock,
+    hass: HomeAssistant,
+) -> None:
+    """Test onboarding never replaces a network the adapter already holds."""
+    with patch(
+        "homeassistant.components.onboarding.async_is_onboarded", return_value=False
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
+        await hass.async_block_till_done()
+
+    # The network was only read, not changed
+    mock_app.load_network_info.assert_awaited()
+    mock_app.form_network.assert_not_called()
+    mock_app.write_network_info.assert_not_called()
+    mock_app.reset_network_info.assert_not_called()
+
+    # The user has to pick what happens to the network
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "choose_formation_strategy"
+    assert result["menu_options"] == [
+        config_flow.FORMATION_REUSE_SETTINGS,
+        config_flow.FORMATION_UPLOAD_MANUAL_BACKUP,
+        config_flow.FORMATION_FORM_NEW_NETWORK,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "error"),
+    [
+        pytest.param("connect", OSError("Port is busy"), id="connect"),
+        pytest.param("load_network_info", TimeoutError(), id="load_network_info"),
+    ],
+)
+async def test_onboarding_aborts_if_adapter_cannot_be_read(
+    method: str, error: Exception, mock_app: AsyncMock, hass: HomeAssistant
+) -> None:
+    """Test onboarding does not form a network if the adapter cannot be read."""
+    getattr(mock_app, method).side_effect = error
+
+    with patch(
+        "homeassistant.components.onboarding.async_is_onboarded", return_value=False
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HARDWARE},
+            data={
+                "name": "Yellow",
+                "radio_type": "efr32",
+                "port": {
+                    "path": "/dev/ttyAMA1",
+                    "baudrate": 115200,
+                    "flow_control": "hardware",
+                },
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_read_network_settings"
+    mock_app.form_network.assert_not_called()
+
+
+async def test_onboarding_menu_reopened_if_adapter_cannot_be_read(
+    mock_app: AsyncMock, hass: HomeAssistant
+) -> None:
+    """Test opening the waiting menu aborts if the adapter can no longer be read."""
+    with patch(
+        "homeassistant.components.onboarding.async_is_onboarded", return_value=False
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_HARDWARE},
+            data={
+                "name": "Yellow",
+                "radio_type": "efr32",
+                "port": {
+                    "path": "/dev/ttyAMA1",
+                    "baudrate": 115200,
+                    "flow_control": "hardware",
+                },
+            },
+        )
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "choose_formation_strategy"
+
+    # Other software uses the adapter by the time the user opens the discovered flow
+    mock_app.connect.side_effect = OSError("Port is busy")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_read_network_settings"
+    mock_app.form_network.assert_not_called()
 
 
 async def test_formation_strategy_reuse_settings(
@@ -2892,6 +3033,66 @@ async def test_options_flow_migration_reset_old_adapter(
 
     # The entry is updated
     assert entry.data["device"]["path"] == "/dev/ttyUSB_new"
+
+
+@patch(
+    "homeassistant.components.zha.radio_manager.ZhaRadioManager.detect_radio_type",
+    mock_detect_radio_type(radio_type=RadioType.ezsp),
+)
+@patch("homeassistant.components.zha.async_setup_entry", return_value=True)
+async def test_options_flow_adapter_cannot_be_read(
+    async_setup_entry: AsyncMock, mock_app: AsyncMock, hass: HomeAssistant
+) -> None:
+    """Test the options flow aborts and sets ZHA up again if the read fails."""
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB0",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "ezsp",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+
+    # ZHA gets unloaded
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_unload", return_value=True
+    ):
+        await hass.config_entries.options.async_configure(
+            flow["flow_id"], user_input={}
+        )
+    entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+    async_setup_entry.reset_mock()
+
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        user_input={"next_step_id": config_flow.OptionsMigrationIntent.RECONFIGURE},
+    )
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"], user_input={CONF_DEVICE_PATH: "/dev/ttyUSB0"}
+    )
+    assert result["step_id"] == "choose_migration_strategy"
+    async_setup_entry.assert_not_called()
+
+    mock_app.load_network_info.side_effect = TimeoutError()
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        user_input={"next_step_id": config_flow.MIGRATION_STRATEGY_ADVANCED},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_read_network_settings"
+    async_setup_entry.assert_called_once()
 
 
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))

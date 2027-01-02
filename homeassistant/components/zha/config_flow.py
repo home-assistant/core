@@ -351,13 +351,14 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
             # Advanced path: let the user choose
             return await self.async_step_setup_strategy_advanced()
 
-        # Allow onboarding for new users to just create a new network automatically
+        # Allow onboarding for new users to just create a new network automatically, but
+        # only if the adapter has none yet: it may already be in use by other software
         if (
             not onboarding.async_is_onboarded(self.hass)
             and not self.hass.config_entries.async_entries(DOMAIN, include_ignore=False)
             and not self._radio_mgr.backups
         ):
-            return await self.async_step_setup_strategy_recommended()
+            return await self.async_step_choose_formation_strategy()
 
         return self.async_show_menu(
             step_id="choose_setup_strategy",
@@ -530,7 +531,12 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose how to deal with the current radio's settings."""
-        await self._radio_mgr.async_load_network_settings()
+        try:
+            await self._radio_mgr.async_load_network_settings()
+        except Exception:
+            # Without the settings, we cannot tell if there is a network to keep
+            _LOGGER.exception("Failed to read network settings")
+            return self.async_abort(reason="cannot_read_network_settings")
 
         strategies = []
 
