@@ -264,6 +264,23 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
         self._title = self._host
         return True
 
+    @callback
+    def _async_update_reload_and_abort(
+        self, entry: SamsungTVConfigEntry, data_updates: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Update the entry, reload it and finish the flow."""
+        data = {**entry.data, **data_updates}
+        # The update listener only reloads for changes other than a new token
+        listener_reloads = (
+            entry.update_listeners
+            and data != entry.data
+            and data.get(CONF_TOKEN) == entry.data.get(CONF_TOKEN)
+        )
+        result = self.async_update_and_abort(entry, data=data)
+        if not listener_reloads:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return result
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -298,9 +315,8 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if await self._async_set_name_host_from_input(user_input):
                 self._async_abort_entries_match({CONF_HOST: self._host})
-                return self.async_update_reload_and_abort(
-                    reconfigure_entry,
-                    data_updates={CONF_HOST: self._host},
+                return self._async_update_reload_and_abort(
+                    reconfigure_entry, {CONF_HOST: self._host}
                 )
             errors = {"base": "invalid_host"}
 
@@ -620,11 +636,8 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             result = await bridge.async_try_connect()
             if result == RESULT_SUCCESS:
-                new_data = dict(reauth_entry.data)
-                new_data[CONF_TOKEN] = bridge.token
-                return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data=new_data,
+                return self._async_update_reload_and_abort(
+                    reauth_entry, {CONF_TOKEN: bridge.token}
                 )
             if result not in (RESULT_AUTH_MISSING, RESULT_CANNOT_CONNECT):
                 return self.async_abort(reason=result)
@@ -663,12 +676,9 @@ class SamsungTVConfigFlow(ConfigFlow, domain=DOMAIN):
                 and (token := await self._authenticator.try_pin(pin))
                 and (session_id := await self._authenticator.get_session_id_and_close())
             ):
-                return self.async_update_reload_and_abort(
+                return self._async_update_reload_and_abort(
                     reauth_entry,
-                    data_updates={
-                        CONF_TOKEN: token,
-                        CONF_SESSION_ID: session_id,
-                    },
+                    {CONF_TOKEN: token, CONF_SESSION_ID: session_id},
                 )
 
             errors = {"base": RESULT_INVALID_PIN}

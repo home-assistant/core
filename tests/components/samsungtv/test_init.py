@@ -1,10 +1,17 @@
 """Tests for the Samsung TV Integration."""
 
+import asyncio
+from datetime import timedelta
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.samsungtv.const import (
@@ -12,15 +19,24 @@ from homeassistant.components.samsungtv.const import (
     CONF_SSDP_MAIN_TV_AGENT_LOCATION,
     CONF_SSDP_RENDERING_CONTROL_LOCATION,
     DOMAIN,
+    ENTRY_RELOAD_COOLDOWN,
     METHOD_ENCRYPTED_WEBSOCKET,
     METHOD_LEGACY,
     METHOD_WEBSOCKET,
     UPNP_SVC_MAIN_TV_AGENT,
     UPNP_SVC_RENDERING_CONTROL,
 )
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_MAC, CONF_MODEL, CONF_TOKEN
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_MAC,
+    CONF_MODEL,
+    CONF_PIN,
+    CONF_TOKEN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_samsungtv_entry
@@ -157,3 +173,146 @@ async def test_migrate_future_version_returns_false(
     await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+async def _assert_single_reload(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_reload: AsyncMock,
+    entry: ConfigEntry,
+) -> None:
+    """Assert the entry is reloaded exactly once, including after the cooldown."""
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_reload.assert_called_once_with(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_reconfigure_loaded_entry(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test reconfiguring a loaded entry, which has an update listener."""
+    entry = await setup_samsungtv_entry(hass, ENTRYDATA_WEBSOCKET)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.update_listeners
+
+    result = await entry.start_reconfigure_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "new-host"}
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data[CONF_HOST] == "10.20.43.21"
+        await _assert_single_reload(hass, freezer, mock_reload, entry)
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_reconfigure_loaded_entry_slow_unload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the entry is reloaded once when unloading outlasts the cooldown."""
+    entry = await setup_samsungtv_entry(hass, ENTRYDATA_WEBSOCKET)
+    assert entry.state is ConfigEntryState.LOADED
+
+    unload_event = asyncio.Event()
+
+    unload_platforms = hass.config_entries.async_unload_platforms_or_raise
+
+    async def _slow_unload_platforms(
+        entry: ConfigEntry, platforms: list[Platform]
+    ) -> None:
+        await unload_event.wait()
+        await unload_platforms(entry, platforms)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms_or_raise",
+            _slow_unload_platforms,
+        ),
+        patch.object(
+            hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+        ) as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "new-host"}
+        )
+        assert result["reason"] == "reconfigure_successful"
+
+        freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+        async_fire_time_changed(hass)
+        unload_event.set()
+        await _assert_single_reload(hass, freezer, mock_reload, entry)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        pytest.param("987654321", id="new_token"),
+        pytest.param(ENTRYDATA_WEBSOCKET[CONF_TOKEN], id="same_token"),
+    ],
+)
+@pytest.mark.usefixtures("rest_api")
+async def test_reauth_websocket_loaded_entry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    token: str,
+) -> None:
+    """Test reauthenticating a loaded entry, which has an update listener."""
+    remote_websocket.token = ENTRYDATA_WEBSOCKET[CONF_TOKEN]
+    entry = await setup_samsungtv_entry(hass, ENTRYDATA_WEBSOCKET)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.update_listeners
+
+    result = await entry.start_reauth_flow(hass)
+    remote_websocket.token = token
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as mock_reload:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+        assert entry.data[CONF_TOKEN] == token
+        await _assert_single_reload(hass, freezer, mock_reload, entry)
+
+
+@pytest.mark.usefixtures("remote_encrypted_websocket", "rest_api")
+async def test_reauth_encrypted_loaded_entry(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test reauthenticating a loaded encrypted entry."""
+    entry = await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.update_listeners
+
+    result = await entry.start_reauth_flow(hass)
+    with (
+        patch(
+            "homeassistant.components.samsungtv.config_flow.SamsungTVEncryptedWSAsyncAuthenticator",
+            autospec=True,
+        ) as authenticator_mock,
+        patch.object(
+            hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+        ) as mock_reload,
+    ):
+        authenticator_mock.return_value.try_pin.return_value = "new_token"
+        authenticator_mock.return_value.get_session_id_and_close.return_value = "3"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "reauth_confirm_encrypted"
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PIN: "1234"}
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+        assert entry.data[CONF_TOKEN] == "new_token"
+        assert entry.data[CONF_SESSION_ID] == "3"
+        await _assert_single_reload(hass, freezer, mock_reload, entry)
