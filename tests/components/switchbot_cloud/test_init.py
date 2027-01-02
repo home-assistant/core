@@ -55,6 +55,12 @@ from tests.components.cloud import mock_cloud
 
 CLOUDHOOK_URL = "https://hooks.nabu.casa/ABCD"
 
+MOTION_SENSOR_1_ENTITY_ID = "binary_sensor.motion_sensor_name_1_motion"
+LIGHT_SENSOR_1_ENTITY_ID = "binary_sensor.motion_sensor_name_1_light"
+MOTION_SENSOR_2_ENTITY_ID = "binary_sensor.motion_sensor_name_2_motion"
+LIGHT_SENSOR_2_ENTITY_ID = "binary_sensor.motion_sensor_name_2_light"
+BATTERY_SENSOR_2_ENTITY_ID = "sensor.motion_sensor_name_2_battery"
+
 
 def _water_detector() -> Device:
     """Return a webhook-manageable device (Water Detector)."""
@@ -364,8 +370,8 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
     assert hass.states.get(motion_entity_id).state == "off"
     assert hass.states.get(light_entity_id).state == "off"
     assert mock_get_status.call_count == 1
@@ -512,8 +518,8 @@ async def test_motion_sensor_webhook_clears_cached_brightness(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
     assert hass.states.get(light_entity_id).state == "on"
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
@@ -573,8 +579,8 @@ async def test_motion_sensor_webhook_without_cached_brightness_uses_unknown(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
     assert hass.states.get(motion_entity_id).state == "off"
     assert hass.states.get(light_entity_id).state == "unknown"
 
@@ -646,8 +652,8 @@ async def test_motion_sensor_webhook_queues_deferred_refreshes(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
-    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    light_entity_1 = LIGHT_SENSOR_1_ENTITY_ID
+    light_entity_2 = LIGHT_SENSOR_2_ENTITY_ID
     assert hass.states.get(light_entity_1).state == "off"
     assert hass.states.get(light_entity_2).state == "off"
 
@@ -876,8 +882,8 @@ async def test_motion_sensor_webhook_auth_failure_starts_reauth(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     webhook_id = entry.data[CONF_WEBHOOK_ID]
@@ -975,9 +981,9 @@ async def test_motion_sensor_webhook_refresh_error_preserves_state_and_continues
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_1 = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
-    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    motion_entity_1 = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_1 = LIGHT_SENSOR_1_ENTITY_ID
+    light_entity_2 = LIGHT_SENSOR_2_ENTITY_ID
     assert hass.states.get(motion_entity_1).state == "off"
     assert hass.states.get(light_entity_1).state == "off"
 
@@ -1065,9 +1071,9 @@ async def test_motion_sensor_malformed_json_preserves_queue(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_1 = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
-    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    motion_entity_1 = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_1 = LIGHT_SENSOR_1_ENTITY_ID
+    light_entity_2 = LIGHT_SENSOR_2_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     webhook_id = entry.data[CONF_WEBHOOK_ID]
@@ -1140,8 +1146,8 @@ async def test_motion_sensor_webhook_overlapping_deliveries(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     webhook_id = entry.data[CONF_WEBHOOK_ID]
@@ -1251,8 +1257,8 @@ async def test_motion_sensor_poll_does_not_overwrite_webhook_state(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     freezer.tick(DEFAULT_SCAN_INTERVAL)
@@ -1323,8 +1329,8 @@ async def test_motion_sensor_refresh_restores_availability_when_brightness_uncha
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
     assert hass.states.get(light_entity_id).state == "off"
 
     webhook_id = entry.data[CONF_WEBHOOK_ID]
@@ -1396,8 +1402,8 @@ async def test_motion_sensor_superseded_poll_failure_preserves_state(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     freezer.tick(DEFAULT_SCAN_INTERVAL)
@@ -1470,8 +1476,8 @@ async def test_motion_sensor_unchanged_refresh_supersedes_manual_poll(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     webhook_id = entry.data[CONF_WEBHOOK_ID]
@@ -1546,8 +1552,8 @@ async def test_motion_sensor_later_poll_after_unchanged_refresh_applies(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     webhook_id = entry.data[CONF_WEBHOOK_ID]
@@ -1642,8 +1648,8 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
-    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    light_entity_1 = LIGHT_SENSOR_1_ENTITY_ID
+    light_entity_2 = LIGHT_SENSOR_2_ENTITY_ID
     assert hass.states.get(light_entity_1).state == "off"
     assert hass.states.get(light_entity_2).state == "off"
 
@@ -1683,8 +1689,8 @@ async def test_motion_sensor_older_poll_cannot_overwrite_later_refresh(
     await asyncio.wait_for(poll_task, timeout=2)
     await hass.async_block_till_done()
 
-    motion_entity_2 = "binary_sensor.motion_sensor_name_2_motion"
-    battery_entity_2 = "sensor.motion_sensor_name_2_battery"
+    motion_entity_2 = MOTION_SENSOR_2_ENTITY_ID
+    battery_entity_2 = BATTERY_SENSOR_2_ENTITY_ID
     assert hass.states.get(light_entity_2).state == "on"
     assert hass.states.get(motion_entity_2).state == "off"
     assert hass.states.get(battery_entity_2).state == "42"
@@ -1753,8 +1759,8 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
     entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
-    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    light_entity_1 = LIGHT_SENSOR_1_ENTITY_ID
+    light_entity_2 = LIGHT_SENSOR_2_ENTITY_ID
     assert hass.states.get(light_entity_2).state == "off"
 
     statuses["motion-sensor-1"]["brightness"] = "bright"
@@ -1779,8 +1785,8 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
 
     manual_poll_pending = True
     await async_update_entity(hass, light_entity_2)
-    motion_entity_2 = "binary_sensor.motion_sensor_name_2_motion"
-    battery_entity_2 = "sensor.motion_sensor_name_2_battery"
+    motion_entity_2 = MOTION_SENSOR_2_ENTITY_ID
+    battery_entity_2 = BATTERY_SENSOR_2_ENTITY_ID
     assert hass.states.get(light_entity_2).state == "off"
     assert hass.states.get(motion_entity_2).state == "off"
     assert hass.states.get(battery_entity_2).state == "42"
@@ -1792,6 +1798,80 @@ async def test_motion_sensor_later_refresh_applies_over_earlier_poll(
     assert hass.states.get(light_entity_2).state == "on"
     assert hass.states.get(motion_entity_2).state == "off"
     assert hass.states.get(battery_entity_2).state == "42"
+
+
+async def test_motion_sensor_late_refresh_discarded_after_newer_poll(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    mock_delete_webhook: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test an older brightness refresh cannot overwrite a newer poll."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    refresh_started = asyncio.Event()
+    release_refresh = asyncio.Event()
+    calls = 0
+
+    async def _get_status(device_id: str) -> dict[str, str | int | bool]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"brightness": "dim", "moveDetected": False, "deviceId": device_id}
+        if calls == 2:
+            refresh_started.set()
+            await release_refresh.wait()
+            return {"brightness": "dim", "moveDetected": True, "deviceId": device_id}
+        return {"brightness": "bright", "moveDetected": False, "deviceId": device_id}
+
+    mock_get_status.side_effect = _get_status
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "DETECTED", 123456789),
+    )
+    await asyncio.wait_for(refresh_started.wait(), timeout=2)
+
+    await async_update_entity(hass, LIGHT_SENSOR_1_ENTITY_ID)
+    assert hass.states.get(LIGHT_SENSOR_1_ENTITY_ID).state == "on"
+    assert hass.states.get(MOTION_SENSOR_1_ENTITY_ID).state == "off"
+
+    release_refresh.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(LIGHT_SENSOR_1_ENTITY_ID).state == "on"
+    assert hass.states.get(MOTION_SENSOR_1_ENTITY_ID).state == "off"
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "NOT_DETECTED", 123456790),
+    )
+    await asyncio.sleep(0)
+
+    assert hass.states.get(LIGHT_SENSOR_1_ENTITY_ID).state == "on"
+    assert hass.states.get(MOTION_SENSOR_1_ENTITY_ID).state == "off"
 
 
 async def test_polling_is_only_disabled_after_webhook_delivery(
@@ -1930,8 +2010,8 @@ async def test_motion_sensor_light_webhook_updates_state(
         entry = await configure_integration(hass)
     assert entry.state is ConfigEntryState.LOADED
 
-    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
-    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    motion_entity_id = MOTION_SENSOR_1_ENTITY_ID
+    light_entity_id = LIGHT_SENSOR_1_ENTITY_ID
     assert hass.states.get(motion_entity_id).state == "off"
     assert hass.states.get(light_entity_id).state == "on"
 
