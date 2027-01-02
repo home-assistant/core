@@ -443,6 +443,8 @@ class MarketplaceManager:
         self.coordinators: dict[str, MarketplaceUpdateCoordinator] = {}
         # Repositories can claim the same folder, one changes the disk at a time
         self.filesystem_lock = asyncio.Lock()
+        # The repository a repair of duplicate installs keeps, by its domain
+        self.domains_in_repair: dict[str, str] = {}
         # The catalogs the last request could not reach
         self.unreachable_categories: set[RepositoryCategory] = set()
         # The removed and critical feeds the last request could not reach

@@ -11,6 +11,7 @@ from awesomeversion.exceptions import AwesomeVersionException
 import probatio
 
 from homeassistant import components
+from homeassistant.core import callback
 from homeassistant.helpers import system_state
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import (
@@ -173,6 +174,10 @@ class IntegrationRepository(Repository):
         if not self.data.domain:
             return
 
+        # The repair of duplicate installs writes the files of the one it keeps
+        if self.marketplace.domains_in_repair.get(self.data.domain) == self.data.id:
+            return
+
         for repository in self.marketplace.repositories.list_installed:
             if (
                 repository is not self
@@ -203,6 +208,17 @@ class IntegrationRepository(Repository):
         finally:
             # A failed scan did not find the new code either
             self._async_request_restart()
+
+    @callback
+    def async_require_restart(self) -> None:
+        """Ask for the restart that loads the installed files."""
+        self.pending_restart = True
+        self._async_request_restart()
+
+    @callback
+    def async_withdraw_restart(self) -> None:
+        """Stop waiting for a restart, the installed files are not its own."""
+        self.pending_restart = False
 
     def _known_to_the_loader(self) -> bool:
         """Return if this run already resolved the domain, its own or a built-in."""

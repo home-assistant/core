@@ -182,7 +182,7 @@
       "message": "There is no manifest.json at {path}."
     },
     "integration_owned": {
-      "message": "The {domain} directory belongs to {owner}."
+      "message": "The {domain} directory belongs to {owner}. If both repositories are installed, select the one to keep in the repair issue for {domain} under Settings > System > Repairs."
     },
     "invalid_category": {
       "message": "Repositories cannot be added to the {category} category."
@@ -378,6 +378,33 @@
         }
       },
       "title": "The Marketplace can not reach its catalog"
+    },
+    "duplicate_install": {
+      "fix_flow": {
+        "abort": {
+          "already_resolved": "Only one repository is installed for `{domain}` now. There is nothing left to fix.",
+          "not_loaded": "[%key:component::marketplace::exceptions::not_loaded::message%]",
+          "warning_not_accepted": "[%key:component::marketplace::exceptions::warning_not_accepted::message%]"
+        },
+        "error": {
+          "busy": "An install of one of these repositories is running. Try again when it is done.",
+          "install_failed": "The repository could not be installed: {error}",
+          "rate_limited": "GitHub does not accept more requests right now, nothing was changed. Try again later."
+        },
+        "step": {
+          "select": {
+            "data": {
+              "repository": "Repository to keep"
+            },
+            "data_description": {
+              "repository": "The repository that stays installed for this integration."
+            },
+            "description": "More than one repository is installed for the `{domain}` integration. Only one of them can have its files in `custom_components/{domain}`, and until this is fixed, the Marketplace can not update them.\n\nSelect the repository to keep. The Marketplace installs it again, so its files are the ones in place, and no longer counts the others as installed. It installs the version that is installed now, or the newest version when no installed version is stored. Home Assistant tells you if a restart is necessary to load the files. The config entries of `{domain}` are kept. Devices and entities can change after the restart if the repositories are different. Files that only another of these repositories keeps in the folder are removed, make a copy first if you need them.",
+            "title": "Select the repository for {domain}"
+          }
+        }
+      },
+      "title": "More than one repository is installed for {domain}"
     },
     "legacy_dashboard_resources": {
       "description": "Your dashboard resources in YAML still load from `/hacsfiles`, the path HACS used. The Marketplace keeps serving it for compatibility, but installed resources use `/local/community`. Change these resources in your YAML configuration:\n\n{resources}",
