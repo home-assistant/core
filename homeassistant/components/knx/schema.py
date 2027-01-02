@@ -845,6 +845,27 @@ class LightSchema(KNXPlatformSchema):
     )
 
 
+class LockSchema(KNXPlatformSchema):
+    """Probatio schema for KNX locks."""
+
+    PLATFORM = Platform.LOCK
+
+    CONF_INVERT = CONF_INVERT
+    CONF_STATE_ADDRESS = CONF_STATE_ADDRESS
+
+    ENTITY_SCHEMA = _entity_base_schema(PLATFORM).extend(
+        {
+            probatio.Optional(CONF_INVERT, default=False): cv.boolean,
+            probatio.Optional(CONF_RESPOND_TO_READ, default=False): cv.boolean,
+            probatio.Required(KNX_ADDRESS): ga_list_validator,
+            probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
+            probatio.Optional(
+                CONF_SYNC_STATE, default=True
+            ): sync_state_no_false_validator,
+        }
+    )
+
+
 class NotifySchema(KNXPlatformSchema):
     """Probatio schema for KNX notifications."""
 
