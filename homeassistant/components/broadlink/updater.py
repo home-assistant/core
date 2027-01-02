@@ -249,10 +249,15 @@ class BroadlinkLB1UpdateManager(BroadlinkUpdateManager[blk.lb1]):
 class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
     """Manages updates for thermostats with Broadlink DNA."""
 
+    # Home Assistant local time when the device clock was last read.
+    local_time_at_poll: datetime | None = None
+
     @override
     async def async_fetch_data(self) -> dict[str, Any]:
         """Fetch data from the device."""
-        return await self.device.async_request(self.device.api.get_full_status)
+        data = await self.device.async_request(self.device.api.get_full_status)
+        self.local_time_at_poll = dt_util.now()
+        return data
 
     async def async_sync_time(self) -> None:
         """Set the device clock to the local time."""
@@ -265,6 +270,19 @@ class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
             day=now.isoweekday(),
         )
         await self.coordinator.async_request_refresh()
+
+    async def async_auto_sync_time(self, _: Any = None) -> None:
+        """Set the device clock to the local time, logging a failure."""
+        try:
+            await self.async_sync_time()
+        except (BroadlinkException, OSError) as err:
+            _LOGGER.debug(
+                "Failed to set the time on %s (%s at %s): %s",
+                self.device.name,
+                self.device.api.model,
+                self.device.api.host[0],
+                err,
+            )
 
 
 class BroadlinkLIFAAIRUpdateManager(BroadlinkUpdateManager[blk.lifaair]):

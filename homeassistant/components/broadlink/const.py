@@ -58,6 +58,19 @@ DOMAINS_AND_TYPES = {
 }
 DEVICE_TYPES = set.union(*DOMAINS_AND_TYPES.values())
 
+CONF_AUTO_SYNC_TIME = "auto_sync_time"
+
+# Day of the week as Hysen thermostats number it.
+DAY_ID_TO_NAME = {
+    1: "monday",
+    2: "tuesday",
+    3: "wednesday",
+    4: "thursday",
+    5: "friday",
+    6: "saturday",
+    7: "sunday",
+}
+
 DEFAULT_PORT = 80
 DEFAULT_TIMEOUT = 5
 

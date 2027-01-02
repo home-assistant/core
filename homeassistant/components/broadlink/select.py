@@ -9,19 +9,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import BROADLINK_DATA, RF_LEARN_OPTIONS, RF_LEARN_SWEEP
+from .const import BROADLINK_DATA, DAY_ID_TO_NAME, RF_LEARN_OPTIONS, RF_LEARN_SWEEP
 from .device import BroadlinkDevice
 from .entity import BroadlinkEntity
 
-DAY_ID_TO_NAME = {
-    1: "monday",
-    2: "tuesday",
-    3: "wednesday",
-    4: "thursday",
-    5: "friday",
-    6: "saturday",
-    7: "sunday",
-}
 DAY_NAME_TO_ID = {v: k for k, v in DAY_ID_TO_NAME.items()}
 
 

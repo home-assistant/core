@@ -189,5 +189,17 @@
     "update_failed": {
       "message": "Failed to update the device"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "auto_sync_time": "Keep the clock in sync"
+        },
+        "data_description": {
+          "auto_sync_time": "Set the thermostat clock to the Home Assistant time every 30 minutes. To set it immediately, use the Sync time button. The thermostat runs its schedule on its own clock, which drifts and does not follow daylight saving time."
+        }
+      }
+    }
   }
 }

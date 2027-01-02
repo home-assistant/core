@@ -6,7 +6,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TIMEOUT
 from homeassistant.core import HomeAssistant
 
-from .const import BROADLINK_DATA
+from .const import BROADLINK_DATA, DAY_ID_TO_NAME
+from .updater import BroadlinkThermostatUpdateManager
 
 
 async def async_get_config_entry_diagnostics(
@@ -18,7 +19,7 @@ async def async_get_config_entry_diagnostics(
     update_manager = device.update_manager
     if TYPE_CHECKING:
         assert update_manager is not None
-    return {
+    diagnostics: dict[str, Any] = {
         "device": {
             "type": api.type,
             "devtype": api.devtype,
@@ -32,3 +33,18 @@ async def async_get_config_entry_diagnostics(
         "update_manager": type(update_manager).__name__,
         "data": update_manager.coordinator.data,
     }
+
+    if (
+        isinstance(update_manager, BroadlinkThermostatUpdateManager)
+        and (data := update_manager.coordinator.data)
+        and (local_time_at_poll := update_manager.local_time_at_poll)
+    ):
+        # Compare the device clock with the local time it was read at, as
+        # the coordinator data may be a few polls old.
+        diagnostics["device_clock"] = {
+            "time": f"{data['hour']:02d}:{data['min']:02d}:{data['sec']:02d}",
+            "day_of_week": DAY_ID_TO_NAME.get(data["dayofweek"]),
+            "local_time_at_poll": local_time_at_poll.isoformat(),
+        }
+
+    return diagnostics
