@@ -1,5 +1,7 @@
 """Test the Z-Wave JS siren platform."""
 
+from unittest.mock import MagicMock, patch
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -9,6 +11,7 @@ from homeassistant.components.siren import (
     SirenEntityCapabilityAttribute,
     SirenServiceArgument,
 )
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -130,6 +133,45 @@ async def test_siren_default_tone_and_volume_entities(
             name=f"{entity_id}-entry"
         )
         assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
+
+
+@pytest.mark.usefixtures("aeotec_zw164_siren")
+async def test_default_tone_translated_name(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, client: MagicMock
+) -> None:
+    """Test a translated name, and the English name if an endpoint suffix is needed."""
+    hass.config.language = "sv"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://test.org"},
+        unique_id=str(client.driver.controller.home_id),
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.helpers.entity_platform.translation.async_get_translations",
+        return_value={
+            "component.zwave_js.entity.select.default_tone.name": "Standardton"
+        },
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "3245146787.2-121-1-defaultToneId"
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.name == "Indoor Siren 6 Standardton"
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SELECT, DOMAIN, "3245146787.2-121-2-defaultToneId"
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.name == "Indoor Siren 6 Default tone (2)"
 
 
 async def test_siren(
