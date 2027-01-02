@@ -52,6 +52,15 @@
     }
   },
   "exceptions": {
+    "account_communication_error": {
+      "message": "Error communicating with the Control4 account API"
+    },
+    "controller_communication_error": {
+      "message": "Error communicating with the Control4 controller at {host}"
+    },
+    "controller_not_found": {
+      "message": "[%key:component::control4::config::error::controller_not_found%]"
+    },
     "invalid_credentials": {
       "message": "Error authenticating with the Control4 account API, incorrect username or password"
     }
