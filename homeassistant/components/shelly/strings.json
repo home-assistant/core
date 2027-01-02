@@ -1046,7 +1046,7 @@
       "title": "{device_name} is running unsupported firmware"
     },
     "blu_trv_multiple_gateways": {
-      "description": "{trv_name} is paired with {gateway_name} and {other_gateway_name}. Home Assistant sets up a BLU TRV through one gateway only, so {trv_name} is provided by {other_gateway_name} and skipped for {gateway_name}.\n\nAutomations, scripts and dashboards that use entities of {trv_name} from {gateway_name} must be changed to use the entities provided by {other_gateway_name}.\n\nTo resolve this issue, unpair {trv_name} from one of the gateways. If you want to keep it paired with both, ignore this issue.",
+      "description": "{trv_name} is paired with {gateway_name} and {other_gateway_name}. Home Assistant sets up a BLU TRV through one gateway only, so {trv_name} is provided by {other_gateway_name} and skipped for {gateway_name}.\n\nAutomations, scripts and dashboards that use entities of {trv_name} from {gateway_name} must be changed to use the entities provided by {other_gateway_name}.\n\nTo resolve this issue, unpair {trv_name} from {gateway_name}. If {other_gateway_name} no longer works, disable it in Home Assistant instead, and {gateway_name} takes over {trv_name}. If you want to keep it paired with both, ignore this issue.",
       "title": "BLU TRV {trv_name} is paired with multiple gateways"
     },
     "coiot_unconfigured": {
