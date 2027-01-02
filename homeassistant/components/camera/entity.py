@@ -171,6 +171,10 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
             type(self).async_handle_async_webrtc_offer
             != Camera.async_handle_async_webrtc_offer
         )
+        self._has_webrtc_provider_stream_source = (
+            type(self).async_webrtc_provider_stream_source
+            != Camera.async_webrtc_provider_stream_source
+        )
 
     @cached_property
     @override
@@ -271,6 +275,20 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """
         return None
 
+    async def async_webrtc_provider_stream_source(self) -> str | None:
+        """Return the stream source for a WebRTC provider.
+
+        Defaults to the stream source. A camera with a native WebRTC
+        implementation handles offers itself and only gets a WebRTC provider
+        if it overrides this method, for example to fetch still images through
+        the provider from a source that the stream component can't play. Its
+        WebRTC sessions, candidates included, never go to the provider, and
+        the provider isn't asked to register or unregister it. Like
+        stream_source, it is only used when the camera supports
+        CameraEntityFeature.STREAM.
+        """
+        return await self.stream_source()
+
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
@@ -286,7 +304,9 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         Integrations can override with a native WebRTC implementation.
         """
-        if self._webrtc_provider:
+        # A camera with a native WebRTC implementation only uses its provider
+        # for the provider stream source, not for WebRTC sessions
+        if self._webrtc_provider and not self._supports_native_async_webrtc:
             await self._webrtc_provider.async_handle_async_webrtc_offer(
                 self, offer_sdp, session_id, send_message
             )
@@ -419,13 +439,14 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @override
     async def async_internal_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass."""
-        if self._webrtc_provider:
+        # A native WebRTC camera is never registered with its provider
+        if self._webrtc_provider and not self._supports_native_async_webrtc:
             await async_call_webrtc_provider(
                 self._webrtc_provider.async_unregister_camera(self),
                 "unregistering WebRTC provider for",
                 self.entity_id,
             )
-            self._webrtc_provider = None
+        self._webrtc_provider = None
         await super().async_internal_will_remove_from_hass()
 
     async def async_refresh_providers(self, *, write_state: bool = True) -> None:
@@ -437,9 +458,12 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         old_provider = self._webrtc_provider
         new_provider = None
 
-        # Skip all providers if the camera has a native WebRTC implementation
-        if not self._supports_native_async_webrtc:
-            # Camera doesn't have a native WebRTC implementation
+        # Skip all providers if the camera has a native WebRTC implementation,
+        # unless it has its own stream source for a provider
+        if (
+            not self._supports_native_async_webrtc
+            or self._has_webrtc_provider_stream_source
+        ):
             new_provider = await self._async_get_supported_webrtc_provider(
                 async_get_supported_provider
             )
@@ -447,14 +471,17 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         if old_provider == new_provider:
             return
 
-        if old_provider:
+        # A native WebRTC camera only uses the provider for its provider stream
+        # source, so the provider doesn't register it or set up streams for it,
+        # like preload
+        if old_provider and not self._supports_native_async_webrtc:
             await async_call_webrtc_provider(
                 old_provider.async_unregister_camera(self),
                 "unregistering WebRTC provider for",
                 self.entity_id,
             )
 
-        if new_provider:
+        if new_provider and not self._supports_native_async_webrtc:
             await async_call_webrtc_provider(
                 new_provider.async_register_camera(self),
                 "registering WebRTC provider for",
@@ -497,7 +524,9 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self, session_id: str, candidate: RTCIceCandidateInit
     ) -> None:
         """Handle a WebRTC candidate."""
-        if self._webrtc_provider:
+        # A camera with a native WebRTC implementation only uses its provider
+        # for the provider stream source, not for WebRTC sessions
+        if self._webrtc_provider and not self._supports_native_async_webrtc:
             await self._webrtc_provider.async_on_webrtc_candidate(session_id, candidate)
         else:
             raise HomeAssistantError("Cannot handle WebRTC candidate")
@@ -505,7 +534,7 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @callback
     def close_webrtc_session(self, session_id: str) -> None:
         """Close a WebRTC session."""
-        if self._webrtc_provider:
+        if self._webrtc_provider and not self._supports_native_async_webrtc:
             self._webrtc_provider.async_close_session(session_id)
 
     @final
