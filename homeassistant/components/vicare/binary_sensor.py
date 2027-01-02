@@ -35,6 +35,7 @@ class ViCareBinarySensorEntityDescription(
     """Describes ViCare binary sensor entity."""
 
     value_getter: Callable[[PyViCareDevice], bool]
+    domestic_hot_water: bool = False
 
 
 CIRCUIT_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
@@ -92,24 +93,28 @@ GLOBAL_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
     ViCareBinarySensorEntityDescription(
         key="charging_active",
         translation_key="domestic_hot_water_charging",
+        domestic_hot_water=True,
         device_class=BinarySensorDeviceClass.RUNNING,
         value_getter=lambda api: api.getDomesticHotWaterChargingActive(),
     ),
     ViCareBinarySensorEntityDescription(
         key="dhw_circulationpump_active",
         translation_key="domestic_hot_water_circulation_pump",
+        domestic_hot_water=True,
         device_class=BinarySensorDeviceClass.RUNNING,
         value_getter=lambda api: api.getDomesticHotWaterCirculationPumpActive(),
     ),
     ViCareBinarySensorEntityDescription(
         key="dhw_pump_active",
         translation_key="domestic_hot_water_pump",
+        domestic_hot_water=True,
         device_class=BinarySensorDeviceClass.RUNNING,
         value_getter=lambda api: api.getDomesticHotWaterPumpActive(),
     ),
     ViCareBinarySensorEntityDescription(
         key="dhw_hygiene_active",
         translation_key="domestic_hot_water_hygiene",
+        domestic_hot_water=True,
         device_class=BinarySensorDeviceClass.RUNNING,
         # A device with the function switched off only reports "enabled".
         value_getter=lambda api: (
@@ -126,6 +131,7 @@ GLOBAL_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
     ViCareBinarySensorEntityDescription(
         key="one_time_charge",
         translation_key="one_time_charge",
+        domestic_hot_water=True,
         device_class=BinarySensorDeviceClass.RUNNING,
         value_getter=lambda api: api.getOneTimeCharge(),
     ),
@@ -240,7 +246,12 @@ class ViCareBinarySensor(ViCareEntity, BinarySensorEntity):
         component: PyViCareHeatingDeviceComponent | None = None,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(description.key, device, component)
+        super().__init__(
+            description.key,
+            device,
+            component,
+            domestic_hot_water=description.domestic_hot_water,
+        )
         self.entity_description = description
 
     @property

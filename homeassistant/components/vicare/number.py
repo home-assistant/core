@@ -43,12 +43,14 @@ class ViCareNumberEntityDescription(NumberEntityDescription, ViCareRequiredKeysM
     min_value_getter: Callable[[PyViCareDevice], float | None] | None = None
     max_value_getter: Callable[[PyViCareDevice], float | None] | None = None
     stepping_getter: Callable[[PyViCareDevice], float | None] | None = None
+    domestic_hot_water: bool = False
 
 
 DEVICE_ENTITY_DESCRIPTIONS: tuple[ViCareNumberEntityDescription, ...] = (
     ViCareNumberEntityDescription(
         key="dhw_temperature",
         translation_key="dhw_temperature",
+        domestic_hot_water=True,
         entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
@@ -62,6 +64,7 @@ DEVICE_ENTITY_DESCRIPTIONS: tuple[ViCareNumberEntityDescription, ...] = (
     ViCareNumberEntityDescription(
         key="dhw_secondary_temperature",
         translation_key="dhw_secondary_temperature",
+        domestic_hot_water=True,
         entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
@@ -76,6 +79,7 @@ DEVICE_ENTITY_DESCRIPTIONS: tuple[ViCareNumberEntityDescription, ...] = (
     ViCareNumberEntityDescription(
         key="dhw_hysteresis_switch_on",
         translation_key="dhw_hysteresis_switch_on",
+        domestic_hot_water=True,
         entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
         native_unit_of_measurement=UnitOfTemperature.KELVIN,
@@ -91,6 +95,7 @@ DEVICE_ENTITY_DESCRIPTIONS: tuple[ViCareNumberEntityDescription, ...] = (
     ViCareNumberEntityDescription(
         key="dhw_hysteresis_switch_off",
         translation_key="dhw_hysteresis_switch_off",
+        domestic_hot_water=True,
         entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.TEMPERATURE_DELTA,
         native_unit_of_measurement=UnitOfTemperature.KELVIN,
@@ -397,7 +402,12 @@ class ViCareNumber(ViCareEntity, NumberEntity):
         component: PyViCareHeatingDeviceComponent | None = None,
     ) -> None:
         """Initialize the number."""
-        super().__init__(description.key, device, component)
+        super().__init__(
+            description.key,
+            device,
+            component,
+            domestic_hot_water=description.domestic_hot_water,
+        )
         self.entity_description = description
 
     @property
