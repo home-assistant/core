@@ -66,6 +66,15 @@
       "next_setting": {
         "default": "mdi:sun-clock"
       },
+      "observer_elevation": {
+        "default": "mdi:arrow-up-down"
+      },
+      "observer_latitude": {
+        "default": "mdi:latitude"
+      },
+      "observer_longitude": {
+        "default": "mdi:longitude"
+      },
       "solar_azimuth": {
         "default": "mdi:sun-angle"
       },
