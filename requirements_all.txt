@@ -3501,7 +3501,7 @@ viaggiatreno_ha==0.2.4
 victron-ble-ha-parser==0.9.0
 
 # homeassistant.components.victron_gx
-victron-mqtt==2026.12.10
+victron-mqtt==2026.12.12
 
 # homeassistant.components.victron_remote_monitoring
 victron-vrm==0.1.14
