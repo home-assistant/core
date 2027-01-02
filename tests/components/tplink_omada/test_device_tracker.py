@@ -5,13 +5,22 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_array_fixture,
+)
 from syrupy.assertion import SnapshotAssertion
 from tplink_omada_client.clients import OmadaConnectedClient
+from tplink_omada_client.devices import OmadaListDevice
 
-from homeassistant.components.tplink_omada.const import DOMAIN
+from homeassistant.components.tplink_omada.const import (
+    CONF_ENABLE_DEVICE_TRACKERS,
+    DOMAIN,
+)
 from homeassistant.components.tplink_omada.coordinator import POLL_CLIENTS
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.dt import utcnow
 
@@ -71,6 +80,116 @@ async def test_device_scanner_created(
     entity = hass.states.get(entity_id)
     assert entity is not None
     assert entity == snapshot
+
+
+async def test_disabled_device_trackers_detaches_client_tracker(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Remove a client-only device while preserving its tracker settings."""
+    tracker = entity_registry.async_get("device_tracker.banana")
+    assert tracker is not None
+    assert tracker.device_id is not None
+    device_registry.async_update_device(
+        tracker.device_id, new_identifiers={("esphome", "shared-hardware")}
+    )
+
+    await _async_check_tracker_option_toggle(
+        hass, init_integration, device_registry, entity_registry, device_retained=False
+    )
+
+
+async def test_disabled_device_trackers_retains_omada_device(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_omada_clients_only_site_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep Omada hardware when its client tracker is detached."""
+    tracker = entity_registry.async_get("device_tracker.banana")
+    assert tracker is not None
+    assert tracker.device_id is not None
+    devices = await async_load_json_array_fixture(hass, "devices.json", DOMAIN)
+    ap = OmadaListDevice({**devices[0], "type": "ap"})
+    mock_omada_clients_only_site_client.get_devices.return_value = [ap]
+    device_registry.async_update_device(
+        tracker.device_id, new_identifiers={(DOMAIN, ap.mac)}
+    )
+
+    await _async_check_tracker_option_toggle(
+        hass, init_integration, device_registry, entity_registry, device_retained=True
+    )
+
+
+async def test_disabled_device_trackers_retains_device_with_disabled_entity(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep devices with another disabled entity when detaching trackers."""
+    tracker = entity_registry.async_get("device_tracker.banana")
+    assert tracker is not None
+    assert tracker.device_id is not None
+    device_registry.async_update_device(
+        tracker.device_id, new_identifiers={("esphome", "shared-hardware")}
+    )
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "other_entity",
+        config_entry=init_integration,
+        device_id=tracker.device_id,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    await _async_check_tracker_option_toggle(
+        hass, init_integration, device_registry, entity_registry, device_retained=True
+    )
+
+
+async def _async_check_tracker_option_toggle(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    *,
+    device_retained: bool,
+) -> None:
+    """Check device retention and tracker restoration through the options flow."""
+    entity_id = "device_tracker.banana"
+    tracker = entity_registry.async_get(entity_id)
+    assert tracker is not None
+    device_id = tracker.device_id
+    assert device_id is not None
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_ENABLE_DEVICE_TRACKERS: False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    tracker = entity_registry.async_get(entity_id)
+    assert tracker is not None
+    assert tracker.device_id is None
+    assert (device_registry.async_get(device_id) is not None) is device_retained
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_ENABLE_DEVICE_TRACKERS: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    restored_tracker = entity_registry.async_get(entity_id)
+    assert restored_tracker is not None
+    assert restored_tracker.device_id is not None
 
 
 async def test_device_scanner_update_to_away_nulls_properties(
