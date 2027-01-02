@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from aioshelly.ble.backend.scanner import ShellyBLEScanner
 from aioshelly.ble.const import BLE_SCAN_RESULT_EVENT
+from aioshelly.exceptions import DeviceConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -275,4 +276,19 @@ async def test_scanner_skipped_when_bluetooth_entry_disabled(
     )
     assert entry.state is ConfigEntryState.LOADED
     assert mock_rpc_device.initialized is True
+    assert bluetooth.async_scanner_by_source(hass, "12:34:56:78:9A:BE") is None
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_scanner_not_registered_when_start_fails(hass: HomeAssistant) -> None:
+    """Test the scanner is not registered when starting it fails."""
+    with patch(
+        "homeassistant.components.shelly.bluetooth.async_start_scanner",
+        side_effect=DeviceConnectionError,
+    ) as mock_start_scanner:
+        await init_integration(
+            hass, 2, options={CONF_BLE_SCANNER_MODE: BLEScannerMode.ACTIVE}
+        )
+
+    mock_start_scanner.assert_called_once()
     assert bluetooth.async_scanner_by_source(hass, "12:34:56:78:9A:BE") is None

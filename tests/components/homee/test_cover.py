@@ -68,6 +68,11 @@ async def platforms() -> AsyncGenerator[None]:
             id="entrance-gate-operator",
         ),
         pytest.param(
+            NodeProfile.GATE_OPERATOR,
+            CoverDeviceClass.GATE,
+            id="gate-operator",
+        ),
+        pytest.param(
             NodeProfile.SHUTTER_POSITION_SWITCH,
             CoverDeviceClass.SHUTTER,
             id="shutter-position-switch",

@@ -14,6 +14,7 @@ from ..utils.logger import LOGGER
 from .decorators import (
     marketplace_command,
     send_marketplace_error,
+    send_repository_busy,
     send_repository_not_found,
     send_translated_error,
 )
@@ -329,6 +330,11 @@ async def marketplace_repositories_remove(
     repository = marketplace.repositories.get_by_id(msg["repository"])
     if repository is None:
         send_repository_not_found(connection, msg["id"], msg["repository"])
+        return
+
+    # The install would finish for a repository that is no longer listed
+    if repository.installing:
+        send_repository_busy(connection, msg["id"], repository.data.full_name)
         return
 
     # Forgetting it would leave its files running, without updates

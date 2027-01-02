@@ -2,15 +2,13 @@
 
 from typing import override
 
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
-from .coordinator import JustNimbusCoordinator
+from .coordinator import JustNimbusBaseCoordinator, JustNimbusModelData
 
 
-class JustNimbusEntity(
-    CoordinatorEntity[JustNimbusCoordinator],
+class JustNimbusEntity[_DataT: JustNimbusModelData](
+    CoordinatorEntity[JustNimbusBaseCoordinator[_DataT]],
 ):
     """Defines a base JustNimbus entity."""
 
@@ -19,17 +17,11 @@ class JustNimbusEntity(
     def __init__(
         self,
         *,
-        device_id: str,
-        coordinator: JustNimbusCoordinator,
+        coordinator: JustNimbusBaseCoordinator[_DataT],
     ) -> None:
         """Initialize the JustNimbus entity."""
         super().__init__(coordinator=coordinator)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device_id)},
-            name="JustNimbus Sensor",
-            manufacturer="JustNimbus",
-            sw_version=coordinator.data.api_version,
-        )
+        self._attr_device_info = coordinator.device_info
 
     @property
     @override

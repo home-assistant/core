@@ -13,6 +13,7 @@ from hass_nabucasa import (
     LogoutEvent,
     payments_api,
 )
+from hass_nabucasa.alexa_api import AlexaApi
 from hass_nabucasa.auth import AlreadyLoggedIn, CognitoAuth
 from hass_nabucasa.cloudhooks import Cloudhooks
 from hass_nabucasa.const import DEFAULT_SERVERS, DEFAULT_VALUES, STATE_CONNECTED
@@ -86,6 +87,16 @@ async def cloud_fixture() -> AsyncGenerator[MagicMock]:
         mock_cloud.stt_v2 = MagicMock(
             spec=SpeechToTextV2,
             resolve_language=SpeechToTextV2.resolve_language,
+        )
+        mock_cloud.alexa_api = MagicMock(
+            spec=AlexaApi,
+            access_token=AsyncMock(
+                return_value={
+                    "access_token": "mock-token",
+                    "event_endpoint": "http://example.com/alexa_endpoint",
+                    "expires_in": 30,
+                }
+            ),
         )
         mock_cloud.voice = MagicMock(spec=Voice)
         mock_cloud.files = MagicMock(spec=Files)

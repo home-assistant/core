@@ -82,7 +82,10 @@ OVERLOAD_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
     name="Overload",
     translation_key="overload",
     device_class=BinarySensorDeviceClass.PROBLEM,
-    on_value="Warming",
+    # Documented as a boolean.
+    value_fn=lambda data: (
+        data.get("overload") is True or data.get("overload") == "Warming"
+    ),
 )
 
 OVERTEMPERATURE_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
@@ -90,7 +93,10 @@ OVERTEMPERATURE_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
     name="Overtemperature",
     translation_key="over_temperature",
     device_class=BinarySensorDeviceClass.PROBLEM,
-    on_value="Warming",
+    # Documented as a boolean.
+    value_fn=lambda data: (
+        data.get("overTemperature") is True or data.get("overTemperature") == "Warming"
+    ),
 )
 
 

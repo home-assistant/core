@@ -652,6 +652,7 @@
           "monitoring_moving": "Going to the starting point",
           "monitoring_positioning": "Setting Home Guard start point",
           "night_dry": "Night dry",
+          "normal": "[%key:common::state::normal%]",
           "oven_setting": "Cooktop connected",
           "pause": "[%key:common::state::paused%]",
           "paused": "[%key:common::state::paused%]",

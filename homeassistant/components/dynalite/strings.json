@@ -37,6 +37,12 @@
     "gateway_not_found": {
       "message": "No loaded Dynalite gateway has host {host}."
     },
+    "invalid_packet_checksum": {
+      "message": "Packet checksum {checksum} is wrong; expected {expected}."
+    },
+    "invalid_packet_sync": {
+      "message": "Packet sync byte {sync} is not supported; use 28 (0x1C, logical) or 92 (0x5C, device)."
+    },
     "no_gateway_loaded": {
       "message": "No Dynalite gateway is loaded."
     }
@@ -77,6 +83,20 @@
         }
       },
       "name": "Request channel level"
+    },
+    "send_packet": {
+      "description": "Sends a raw DyNet packet to the Dynalite network.",
+      "fields": {
+        "host": {
+          "description": "[%key:component::dynalite::services::request_area_preset::fields::host::description%]",
+          "name": "[%key:common::config_flow::data::host%]"
+        },
+        "packet": {
+          "description": "List of 7 bytes (the checksum is added) or 8 bytes (the checksum is checked), each 0-255. The first byte is the sync byte: 28 (0x1C) for logical or 92 (0x5C) for device packets.",
+          "name": "Packet"
+        }
+      },
+      "name": "Send packet"
     }
   }
 }

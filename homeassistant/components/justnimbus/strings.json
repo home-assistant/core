@@ -9,10 +9,43 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
-      "user": {
+      "cloud": {
         "data": {
           "client_id": "Client ID",
           "zip_code": "ZIP code"
+        }
+      },
+      "local": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "host": "The IP address or hostname of your JustNimbus controller on your local network.",
+          "port": "The local MQTT broker port on your JustNimbus controller."
+        }
+      },
+      "reconfigure_cloud": {
+        "data": {
+          "zip_code": "[%key:component::justnimbus::config::step::cloud::data::zip_code%]"
+        },
+        "description": "Update the ZIP code for JustNimbus client {client_id}."
+      },
+      "reconfigure_local": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "host": "[%key:component::justnimbus::config::step::local::data_description::host%]",
+          "port": "[%key:component::justnimbus::config::step::local::data_description::port%]"
+        }
+      },
+      "user": {
+        "description": "Select how to connect to your JustNimbus system.",
+        "menu_options": {
+          "cloud": "Cloud",
+          "local": "Local (preferred)"
         }
       }
     }
@@ -21,6 +54,18 @@
     "sensor": {
       "pump_pressure": {
         "name": "Pump pressure"
+      },
+      "pump_starts_24h": {
+        "name": "Pump starts last 24 hours"
+      },
+      "pump_starts_hour": {
+        "name": "Pump starts last hour"
+      },
+      "pump_starts_total": {
+        "name": "Total pump starts"
+      },
+      "pump_total_minutes": {
+        "name": "Total pump runtime"
       },
       "pump_type": {
         "name": "Pump type"
@@ -34,12 +79,62 @@
       "reservoir_temperature": {
         "name": "Reservoir temperature"
       },
+      "system_error": {
+        "name": "System error"
+      },
+      "system_mode": {
+        "name": "System mode"
+      },
+      "system_status": {
+        "name": "System status"
+      },
+      "water_added_24h": {
+        "name": "Water added last 24 hours"
+      },
+      "water_added_hour": {
+        "name": "Water added last hour"
+      },
+      "water_added_total": {
+        "name": "Total water added"
+      },
+      "water_height": {
+        "name": "Water height"
+      },
+      "water_pressure": {
+        "name": "Water pressure"
+      },
       "water_saved": {
         "name": "Total saved"
       },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
       "water_used": {
         "name": "Total use"
+      },
+      "water_used_24h": {
+        "name": "Water used last 24 hours"
+      },
+      "water_used_hour": {
+        "name": "Water used last hour"
+      },
+      "water_used_total": {
+        "name": "Total water used"
+      },
+      "water_volume": {
+        "name": "Water volume"
+      },
+      "waterflow_in": {
+        "name": "Water flow in"
+      },
+      "waterflow_out": {
+        "name": "Water flow out"
       }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Failed to connect to JustNimbus device at {host}:{port}"
     }
   }
 }

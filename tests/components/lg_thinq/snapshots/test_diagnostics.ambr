@@ -96,6 +96,18 @@
             }),
             'status': 'COOL',
           }),
+          'current_state': dict({
+            'profile': dict({
+              'r': list([
+                'NORMAL',
+                'ERROR',
+              ]),
+              'type': 'enum',
+              'w': list([
+              ]),
+            }),
+            'status': 'NORMAL',
+          }),
           'current_temperature_c': dict({
             'profile': dict({
               'r': True,

@@ -144,6 +144,7 @@
       'total': 3,
     }),
     'entity': dict({
+      'incomplete': "Only 5 of 7 results. If the request is about all of them, first call this tool again with type 'entity' and offset 5.",
       'next_offset': 5,
       'results': list([
         list([
@@ -169,7 +170,6 @@
       ]),
       'total': 7,
     }),
-    'instructions': 'Each type shows at most 5 results. To get the next results of one type, call this tool again with the same query, set type to that type, and set offset to its next_offset.',
     'label': dict({
       'results': list([
         list([
@@ -360,6 +360,7 @@
 # name: test_search[one_type]
   dict({
     'entity': dict({
+      'incomplete': "Only 5 of 7 results. If the request is about all of them, first call this tool again with type 'entity' and offset 5.",
       'next_offset': 5,
       'results': list([
         list([
