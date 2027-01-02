@@ -23,6 +23,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import bootstrap, config as config_util, core, loader, runner
+from homeassistant.components.zeroconf import HaAsyncZeroconf, async_get_async_zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import BASE_PLATFORMS, CONF_DEBUG
 from homeassistant.core import CoreState, HomeAssistant, async_get_hass, callback
@@ -1158,6 +1159,62 @@ async def test_setup_recovery_mode_if_no_frontend(
     assert hass.config.skip_pip
     assert hass.config.internal_url == "http://192.168.1.100:8123"
     assert hass.config.external_url == "https://abcdef.ui.nabu.casa"
+
+
+@pytest.mark.parametrize(
+    "hass_config",
+    [{"cloud": {}, "frontend": {"invalid": True}}],
+)
+@pytest.mark.usefixtures(
+    "mock_hass_config",
+    "mock_enable_logging",
+    "mock_ensure_config_exists",
+    "mock_process_ha_config_upgrade",
+    "disable_mock_zeroconf_resolver",
+)
+async def test_recovery_mode_gets_its_own_zeroconf(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test recovery mode does not reuse the closed Zeroconf of the first hass."""
+    created: list[object] = []
+
+    # Stands in for zeroconf.Zeroconf so the multiple zeroconf catcher wraps this class
+    # instead of the real one, which would leak into other tests
+    class NoSocketZeroconf:
+        """Zeroconf that does not open sockets."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            """Record the instance."""
+            created.append(self)
+
+    class NoSocketHaZeroconf(NoSocketZeroconf):
+        """HaZeroconf that does not open sockets."""
+
+    with (
+        patch("zeroconf.Zeroconf", NoSocketZeroconf),
+        patch("homeassistant.components.zeroconf.HaZeroconf", NoSocketHaZeroconf),
+        patch.object(HaAsyncZeroconf, "ha_async_close", AsyncMock()),
+    ):
+        hass = await bootstrap.async_setup_hass(
+            runner.RuntimeConfig(
+                config_dir=get_test_config_dir(),
+                verbose=False,
+                log_rotate_days=10,
+                log_file="",
+                log_no_color=False,
+                skip_pip=True,
+                recovery_mode=False,
+            ),
+        )
+        recovery_zeroconf = async_get_async_zeroconf(hass).zeroconf
+        # Stop while the close is still mocked
+        await hass.async_stop(force=True)
+
+    assert hass.config.recovery_mode
+    assert len(created) == 2
+    assert created[0] is not created[1]
+    assert recovery_zeroconf is created[1]
+    assert "attempted to create another Zeroconf instance" not in caplog.text
 
 
 @pytest.mark.parametrize("load_registries", [False])

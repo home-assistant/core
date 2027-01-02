@@ -98,10 +98,12 @@ def _async_get_instance(hass: HomeAssistant) -> HaAsyncZeroconf:
     zeroconf = HaZeroconf(**_async_get_zc_args(hass))
     aio_zc = HaAsyncZeroconf(zc=zeroconf)
 
-    install_multiple_zeroconf_catcher(zeroconf)
+    disable_catcher = install_multiple_zeroconf_catcher(zeroconf)
 
     async def _async_stop_zeroconf(_event: Event) -> None:
         """Stop Zeroconf."""
+        # A later hass instance in this process (recovery mode) needs its own Zeroconf
+        disable_catcher()
         await aio_zc.ha_async_close()
 
     # Wait to the close event to shutdown zeroconf to give
