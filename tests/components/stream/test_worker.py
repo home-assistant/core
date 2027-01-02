@@ -698,6 +698,21 @@ async def test_no_video_stream(hass: HomeAssistant) -> None:
     assert len(decoded_stream.audio_packets) == 0
 
 
+async def test_audio_without_codec_context(hass: HomeAssistant) -> None:
+    """Keep video playing when PyAV cannot identify the audio codec."""
+    py_av = MockPyAv()
+    py_av.container.streams.audio = [
+        MagicMock(spec=["codec_context"], codec_context=None)
+    ]
+
+    decoded_stream = await async_decode_stream(
+        hass, PacketSequence(TEST_SEQUENCE_LENGTH), py_av=py_av
+    )
+
+    assert len(decoded_stream.video_packets) == TEST_SEQUENCE_LENGTH
+    assert not decoded_stream.audio_packets
+
+
 async def test_audio_packets_not_found(hass: HomeAssistant) -> None:
     """Set up an audio stream, but no audio packets are found."""
     py_av = MockPyAv(audio=True)
