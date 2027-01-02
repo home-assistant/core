@@ -5,12 +5,20 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import sensor
 from homeassistant.components.mold_indicator.const import (
+    CONF_CALIBRATION_FACTOR,
+    CONF_INDOOR_HUMIDITY,
+    CONF_INDOOR_TEMP,
+    CONF_OUTDOOR_TEMP,
+    DEFAULT_NAME,
+    DOMAIN,
     MoldIndicatorEntityStateAttribute,
 )
 from homeassistant.const import (
+    CONF_NAME,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityCapabilityAttribute,
     EntityStateAttribute,
     UnitOfTemperature,
 )
@@ -113,6 +121,54 @@ async def test_setup_from_config_entry(
     moldind = hass.states.get("sensor.mold_indicator")
     assert moldind
     assert moldind.attributes.get("unit_of_measurement") == PERCENTAGE
+
+
+async def test_setup_from_config_entry_with_registry_ids(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test sources stored as entity registry IDs are resolved to entity IDs."""
+    indoor_humidity = entity_registry.async_get_or_create(
+        "sensor", "test", "indoor_humidity", suggested_object_id="indoor_humidity"
+    )
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            CONF_NAME: DEFAULT_NAME,
+            CONF_INDOOR_TEMP: "sensor.indoor_temp",
+            CONF_INDOOR_HUMIDITY: indoor_humidity.id,
+            CONF_OUTDOOR_TEMP: "sensor.outdoor_temp",
+            CONF_CALIBRATION_FACTOR: 2.0,
+        },
+        title=DEFAULT_NAME,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.states.async_set(
+        "sensor.indoor_temp",
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+    )
+    hass.states.async_set(
+        "sensor.outdoor_temp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+    )
+    hass.states.async_set(
+        "sensor.indoor_humidity",
+        "50",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.mold_indicator").state != STATE_UNAVAILABLE
+    entity_entry = entity_registry.async_get("sensor.mold_indicator")
+    assert entity_entry.capabilities[EntityCapabilityAttribute.SOURCE_ENTITIES] == [
+        "sensor.indoor_temp",
+        "sensor.outdoor_temp",
+        "sensor.indoor_humidity",
+    ]
 
 
 async def test_invalidcalib(hass: HomeAssistant) -> None:
