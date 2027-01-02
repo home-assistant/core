@@ -96,7 +96,14 @@ async def async_get_backup_agents(
 ) -> list[BackupAgent]:
     """Return a backup agent for every loaded iCloud account."""
     entries: list[IcloudConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
-    return [IcloudBackupAgent(hass, entry) for entry in entries]
+    agents: list[BackupAgent] = []
+    for entry in entries:
+        account = entry.runtime_data
+        # Kept while the entry is loaded, so a denied consent is remembered
+        if account.backup_agent is None:
+            account.backup_agent = IcloudBackupAgent(hass, entry)
+        agents.append(account.backup_agent)
+    return agents
 
 
 @callback
@@ -142,7 +149,8 @@ class IcloudBackupAgent(BackupAgent):
         self.unique_id = entry.entry_id
         # Listing, deleting and the steps around an upload run one at a time
         self._lock = asyncio.Lock()
-        self._cache: dict[str, _StoredBackup] = {}
+        # A backup has more than one copy if a replaced upload was not deleted
+        self._cache: dict[str, list[_StoredBackup]] = {}
         self._cache_expiration = 0.0
         self._pcs_unavailable = False
 
@@ -172,7 +180,9 @@ class IcloudBackupAgent(BackupAgent):
             translation_key = "agent_operation_failed"
             if _is_auth_failure(err):
                 translation_key = "agent_authentication_failed"
-                self._entry.async_start_reauth(self._hass)
+                await self._hass.async_add_executor_job(
+                    self._account.ask_to_authenticate, err
+                )
             raise BackupAgentError(
                 translation_domain=BACKUP_DOMAIN, translation_key=translation_key
             ) from err
@@ -208,7 +218,7 @@ class IcloudBackupAgent(BackupAgent):
             raise ValueError("The backup folder could not be created")
         return folder
 
-    def _stored_backups(self) -> dict[str, _StoredBackup]:
+    def _stored_backups(self) -> dict[str, list[_StoredBackup]]:
         """Read the metadata of every complete backup in the folder."""
         if (folder := self._find_folder(self._root())) is None:
             return {}
@@ -217,7 +227,7 @@ class IcloudBackupAgent(BackupAgent):
             for node in folder.get_children(force=True)
             if node.type == "file"
         }
-        stored: dict[str, _StoredBackup] = {}
+        stored: dict[str, list[_StoredBackup]] = {}
         for name, node in nodes.items():
             if not name.endswith(METADATA_SUFFIX):
                 continue
@@ -232,10 +242,12 @@ class IcloudBackupAgent(BackupAgent):
             except KeyError, TypeError, ValueError:
                 _LOGGER.warning("Ignoring invalid backup metadata in %s", name)
                 continue
-            stored[backup.backup_id] = _StoredBackup(backup, archive, node)
+            stored.setdefault(backup.backup_id, []).append(
+                _StoredBackup(backup, archive, node)
+            )
         return stored
 
-    async def _async_stored_backups(self) -> dict[str, _StoredBackup]:
+    async def _async_stored_backups(self) -> dict[str, list[_StoredBackup]]:
         """Return the backups, from the cache while it is fresh.
 
         The caller holds the lock.
@@ -247,8 +259,8 @@ class IcloudBackupAgent(BackupAgent):
             self._cache_expiration = monotonic() + CACHE_TTL
         return self._cache
 
-    async def _async_stored_backup(self, backup_id: str) -> _StoredBackup:
-        """Return a backup. The caller holds the lock."""
+    async def _async_stored_backup(self, backup_id: str) -> list[_StoredBackup]:
+        """Return the copies of a backup. The caller holds the lock."""
         stored = await self._async_stored_backups()
         if backup_id not in stored:
             raise BackupNotFound(f"Backup {backup_id} not found")
@@ -274,46 +286,55 @@ class IcloudBackupAgent(BackupAgent):
         on_progress: Callable[[int], None],
     ) -> None:
         """Upload the archive and then the metadata that makes it a backup."""
-        names = (base_name + ARCHIVE_SUFFIX, base_name + METADATA_SUFFIX)
         metadata = json_bytes(backup.as_dict())
+        folder.upload_stream(
+            reader,
+            base_name + ARCHIVE_SUFFIX,
+            backup.size,
+            on_progress=on_progress,
+            timeout=REQUEST_TIMEOUT,
+        )
+        folder.upload_stream(
+            io.BytesIO(metadata),
+            base_name + METADATA_SUFFIX,
+            len(metadata),
+            timeout=REQUEST_TIMEOUT,
+        )
+
+    async def _async_remove_incomplete_upload(
+        self, folder: DriveNode, base_name: str
+    ) -> None:
+        """Remove the files of an upload that failed.
+
+        An archive without metadata is not listed and would never be deleted.
+        """
+        names = (base_name + ARCHIVE_SUFFIX, base_name + METADATA_SUFFIX)
         try:
-            folder.upload_stream(
-                reader,
-                names[0],
-                backup.size,
-                on_progress=on_progress,
-                timeout=REQUEST_TIMEOUT,
-            )
-            folder.upload_stream(
-                io.BytesIO(metadata), names[1], len(metadata), timeout=REQUEST_TIMEOUT
-            )
-        except Exception:
-            # An archive without metadata is not listed and would never be deleted
-            try:
-                _delete_files(folder, names)
-            except PyiCloudException, RequestException, KeyError, ValueError:
-                _LOGGER.warning("Could not remove the incomplete upload %s", names[0])
-            raise
+            async with self._lock:
+                await self._async_call(OPERATION_TIMEOUT, _delete_files, folder, names)
+        except BackupAgentError:
+            _LOGGER.warning("Could not remove the incomplete upload %s", names[0])
 
     @staticmethod
-    def _delete(stored: _StoredBackup) -> None:
-        """Delete both files of a backup, the archive first.
+    def _delete(copies: list[_StoredBackup]) -> None:
+        """Delete both files of every copy of a backup, the archive first.
 
         A delete that is interrupted then leaves the small metadata file behind
         instead of an archive that is not listed and would never be deleted.
         """
-        stored.archive.delete()
-        stored.metadata.delete()
+        for stored in copies:
+            stored.archive.delete()
+            stored.metadata.delete()
 
-    async def _async_delete(self, stored: _StoredBackup) -> None:
-        """Delete a backup. The caller holds the lock."""
+    async def _async_delete(self, backup_id: str, copies: list[_StoredBackup]) -> None:
+        """Delete the copies of a backup. The caller holds the lock."""
         try:
-            await self._async_call(OPERATION_TIMEOUT, self._delete, stored)
+            await self._async_call(OPERATION_TIMEOUT, self._delete, copies)
         except BackupAgentError:
             self._cache_expiration = 0.0
             raise
-        if self._cache.get(stored.backup.backup_id) is stored:
-            del self._cache[stored.backup.backup_id]
+        if self._cache.get(backup_id) is copies:
+            del self._cache[backup_id]
 
     @override
     async def async_download_backup(
@@ -327,7 +348,7 @@ class IcloudBackupAgent(BackupAgent):
         :return: An async iterator that yields bytes.
         """
         async with self._lock:
-            stored = await self._async_stored_backup(backup_id)
+            stored = (await self._async_stored_backup(backup_id))[0]
         response = await self._async_call(OPERATION_TIMEOUT, self._open, stored.archive)
         chunks = response.iter_content(DOWNLOAD_CHUNK_SIZE)
         lock = threading.Lock()
@@ -369,26 +390,30 @@ class IcloudBackupAgent(BackupAgent):
             previous = (await self._async_stored_backups()).get(backup.backup_id)
             folder = await self._async_call(OPERATION_TIMEOUT, self._create_folder)
 
+        base_name = _base_name(backup)
+        uploaded = False
         reader = AsyncIteratorReader(self._hass.loop, await open_stream())
         try:
             # Every request of the upload has a timeout of its own
             await self._async_call(
-                None,
-                self._upload,
-                folder,
-                _base_name(backup),
-                backup,
-                reader,
-                report_progress,
+                None, self._upload, folder, base_name, backup, reader, report_progress
             )
+            uploaded = True
         finally:
             # Also stops the upload in the executor if this task is cancelled
             await reader.aclose()
             self._cache_expiration = 0.0
+            if not uploaded:
+                # In the background, so a slow cleanup does not hold back the error
+                self._entry.async_create_background_task(
+                    self._hass,
+                    self._async_remove_incomplete_upload(folder, base_name),
+                    "icloud_backup_remove_incomplete_upload",
+                )
 
         if previous is not None:
             async with self._lock:
-                await self._async_delete(previous)
+                await self._async_delete(backup.backup_id, previous)
                 self._cache_expiration = 0.0
 
     @override
@@ -402,14 +427,16 @@ class IcloudBackupAgent(BackupAgent):
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         """
         async with self._lock:
-            await self._async_delete(await self._async_stored_backup(backup_id))
+            await self._async_delete(
+                backup_id, await self._async_stored_backup(backup_id)
+            )
 
     @override
     async def async_list_backups(self, **kwargs: Any) -> list[AgentBackup]:
         """List backups."""
         async with self._lock:
             stored = await self._async_stored_backups()
-            return [item.backup for item in stored.values()]
+            return [copies[0].backup for copies in stored.values()]
 
     @override
     async def async_get_backup(
@@ -419,4 +446,4 @@ class IcloudBackupAgent(BackupAgent):
     ) -> AgentBackup:
         """Return a backup."""
         async with self._lock:
-            return (await self._async_stored_backup(backup_id)).backup
+            return (await self._async_stored_backup(backup_id))[0].backup

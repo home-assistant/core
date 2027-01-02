@@ -89,6 +89,7 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from .backup import IcloudBackupAgent
     from .coordinator import (
         IcloudCalendarCoordinator,
         IcloudRemindersCoordinator,
@@ -305,6 +306,8 @@ class IcloudAccount:
 
         self.photo_cache: PhotoCache | None = None
 
+        self.backup_agent: IcloudBackupAgent | None = None
+
     def setup(self) -> None:
         """Set up an iCloud account, leaving it with a fetch scheduled.
 
@@ -316,7 +319,7 @@ class IcloudAccount:
         except PyiCloudAPIResponseException as err:
             if not is_auth_error(err):
                 raise
-            self._ask_to_authenticate(err)
+            self.ask_to_authenticate(err)
         except (
             PyiCloud2FARequiredException,
             PyiCloudFailedLoginException,
@@ -326,7 +329,7 @@ class IcloudAccount:
             # Refreshing the devices can reject a session that logging in
             # accepted. The entry still loads: the user is asked to act on it,
             # and the timer below keeps polling so it recovers once they have.
-            self._ask_to_authenticate(err)
+            self.ask_to_authenticate(err)
 
         if self._unsub_fetch is None:
             self._fetch_interval = self._max_interval
@@ -786,7 +789,7 @@ class IcloudAccount:
             # device goes.
             device_registry.async_remove_device(device_entry.id)
 
-    def _ask_to_authenticate(self, err: Exception) -> None:
+    def ask_to_authenticate(self, err: Exception) -> None:
         """Ask the user to log in again after iCloud rejected the session.
 
         A verification challenge keeps its session and its forced flag even
@@ -1070,7 +1073,7 @@ class IcloudAccount:
             self._poll_devices()
         except PyiCloudAPIResponseException as err:
             if is_auth_error(err):
-                self._ask_to_authenticate(err)
+                self.ask_to_authenticate(err)
                 self._fetch_interval = self._max_interval
             else:
                 # Not an authentication failure: credentials are not at fault,
@@ -1085,7 +1088,7 @@ class IcloudAccount:
         ) as err:
             # None of these comes back on its own, so ask the user instead of
             # retrying every couple of minutes forever.
-            self._ask_to_authenticate(err)
+            self.ask_to_authenticate(err)
             self._fetch_interval = self._max_interval
         except Exception:
             # update_devices() reschedules itself on the errors it handles;

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from pyicloud.base import PCS_ACCESS_ERROR
 from pyicloud.exceptions import (
+    PyiCloud2FARequiredException,
     PyiCloudAPIResponseException,
     PyiCloudUploadSizeException,
 )
@@ -398,12 +399,14 @@ async def test_agents_failed_upload_keeps_existing_backup(
 
     assert resp.status == 201
     assert "Backup operation failed" in caplog.text
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert backup_folder.names() == [METADATA_NAME, ARCHIVE_NAME]
     result = await _async_backup_info(hass, hass_ws_client)
     assert [backup["backup_id"] for backup in result["backups"]] == ["23e64aec"]
 
 
 async def test_agents_failed_upload_that_cannot_be_removed(
+    hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     backup_folder: MockDriveNode,
     agent_id: str,
@@ -419,8 +422,9 @@ async def test_agents_failed_upload_that_cannot_be_removed(
     )
 
     assert resp.status == 201
-    assert "Could not remove the incomplete upload" in caplog.text
     assert "Backup operation failed" in caplog.text
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "Could not remove the incomplete upload" in caplog.text
     assert UPLOADED_ARCHIVE_NAME in backup_folder.names()
 
 
@@ -551,6 +555,22 @@ async def test_agents_delete(
     assert backup_folder.names() == ["other.tar"]
 
 
+async def test_agents_delete_removes_every_copy(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    backup_folder: MockDriveNode,
+) -> None:
+    """Test a backup whose replaced upload was left behind is deleted entirely."""
+    backup_folder.add(UPLOADED_ARCHIVE_NAME, BACKUP_DATA)
+    backup_folder.add(UPLOADED_METADATA_NAME, json_bytes(BACKUP_METADATA))
+
+    result = await _async_backup_info(hass, hass_ws_client)
+    assert [backup["backup_id"] for backup in result["backups"]] == ["23e64aec"]
+
+    assert await _async_delete_backup(hass, hass_ws_client) == {}
+    assert backup_folder.names() == []
+
+
 async def test_agents_delete_not_found(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, drive_root: MockDriveNode
 ) -> None:
@@ -559,26 +579,44 @@ async def test_agents_delete_not_found(
 
 
 @pytest.mark.parametrize(
-    ("error", "message", "reauth_flows"),
+    ("error", "message", "reauth_flows", "has_session", "requires_code"),
     [
-        (PyiCloudAPIResponseException("Gone", 503), "Backup operation failed", 0),
-        (RequestsConnectionError(), "Backup operation failed", 0),
-        (KeyError("items"), "Backup operation failed", 0),
+        (
+            PyiCloudAPIResponseException("Gone", 503),
+            "Backup operation failed",
+            0,
+            True,
+            False,
+        ),
+        (RequestsConnectionError(), "Backup operation failed", 0, True, False),
+        (KeyError("items"), "Backup operation failed", 0, True, False),
         (
             PyiCloudAPIResponseException("Expired", 421),
             "Authentication with the backup location failed",
             1,
+            False,
+            False,
+        ),
+        (
+            PyiCloud2FARequiredException("user", Response()),
+            "Authentication with the backup location failed",
+            1,
+            True,
+            True,
         ),
     ],
 )
 async def test_agents_errors(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
+    devices_config_entry: MockConfigEntry,
     backup_folder: MockDriveNode,
     agent_id: str,
     error: Exception,
     message: str,
     reauth_flows: int,
+    has_session: bool,
+    requires_code: bool,
 ) -> None:
     """Test errors of iCloud are reported, and a rejected session starts a reauth."""
     backup_folder.error = error
@@ -592,6 +630,9 @@ async def test_agents_errors(
     assert [flow["context"]["source"] for flow in flows] == [
         SOURCE_REAUTH
     ] * reauth_flows
+    account = devices_config_entry.runtime_data
+    assert (account.api is not None) is has_session
+    assert account.requires_verification_code is requires_code
 
 
 async def test_agents_denied_consent_is_not_requested_again(
@@ -604,6 +645,11 @@ async def test_agents_denied_consent_is_not_requested_again(
     backup_folder.error = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
     result = await _async_backup_info(hass, hass_ws_client)
     assert result["agent_errors"] == {agent_id: "Backup operation failed"}
+
+    # The backup manager asks for the agents again when any account changes
+    for listener in hass.data[DATA_BACKUP_AGENT_LISTENERS]:
+        listener()
+    await hass.async_block_till_done()
 
     backup_folder.error = None
     result = await _async_backup_info(hass, hass_ws_client)
