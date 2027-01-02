@@ -4,15 +4,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
+from eheimdigital.autofeeder import EheimDigitalAutofeeder
 from eheimdigital.classic_vario import EheimDigitalClassicVario
 from eheimdigital.device import EheimDigitalDevice
 from eheimdigital.filter import EheimDigitalFilter
-from eheimdigital.types import FilterErrorCode
+from eheimdigital.types import FeederDrumState, FilterErrorCode
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfFrequency, UnitOfTime
 from homeassistant.core import HomeAssistant
@@ -33,6 +35,25 @@ class EheimDigitalSensorDescription[_DeviceT: EheimDigitalDevice](
 
     value_fn: Callable[[_DeviceT], float | str | None]
 
+
+AUTOFEEDER_DESCRIPTIONS: tuple[
+    EheimDigitalSensorDescription[EheimDigitalAutofeeder], ...
+] = (
+    EheimDigitalSensorDescription[EheimDigitalAutofeeder](
+        key="food_level",
+        translation_key="food_level",
+        value_fn=lambda device: device.level[0],
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+    ),
+    EheimDigitalSensorDescription[EheimDigitalAutofeeder](
+        key="drum_state",
+        translation_key="drum_state",
+        value_fn=lambda device: device.level[1].name.lower(),
+        device_class=SensorDeviceClass.ENUM,
+        options=[name.lower() for name in FeederDrumState.__members__],
+    ),
+)
 
 FILTER_DESCRIPTIONS: tuple[EheimDigitalSensorDescription[EheimDigitalFilter], ...] = (
     EheimDigitalSensorDescription[EheimDigitalFilter](
@@ -98,6 +119,13 @@ async def async_setup_entry(
         """Set up the light entities for one or multiple devices."""
         entities: list[EheimDigitalSensor[Any]] = []
         for device in device_address.values():
+            if isinstance(device, EheimDigitalAutofeeder):
+                entities += [
+                    EheimDigitalSensor[EheimDigitalAutofeeder](
+                        coordinator, device, description
+                    )
+                    for description in AUTOFEEDER_DESCRIPTIONS
+                ]
             if isinstance(device, EheimDigitalFilter):
                 entities += [
                     EheimDigitalSensor[EheimDigitalFilter](

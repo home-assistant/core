@@ -41,11 +41,17 @@
       "current_speed": {
         "default": "mdi:pump"
       },
+      "drum_state": {
+        "default": "mdi:traffic-light"
+      },
       "error_code": {
         "default": "mdi:alert-octagon",
         "state": {
           "no_error": "mdi:check-circle"
         }
+      },
+      "food_level": {
+        "default": "mdi:cup"
       },
       "service_hours": {
         "default": "mdi:wrench-clock"

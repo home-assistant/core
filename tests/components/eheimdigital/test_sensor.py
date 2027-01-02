@@ -2,7 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from eheimdigital.types import FilterErrorCode
+from eheimdigital.types import FeederDrumState, FilterErrorCode
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -49,6 +49,25 @@ async def test_setup(
 @pytest.mark.parametrize(
     ("device_name", "entity_list"),
     [
+        (
+            "autofeeder_mock",
+            [
+                (
+                    "sensor.mock_aquarium_mock_autofeeder_food_level",
+                    "feeder_data",
+                    "level",
+                    [12, int(FeederDrumState.RED)],
+                    "12",
+                ),
+                (
+                    "sensor.mock_aquarium_mock_autofeeder_drum_state",
+                    "feeder_data",
+                    "level",
+                    [40, int(FeederDrumState.YELLOW)],
+                    "yellow",
+                ),
+            ],
+        ),
         (
             "classic_vario_mock",
             [
