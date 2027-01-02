@@ -6,6 +6,7 @@ import threading
 from typing import Any
 from unittest.mock import patch
 
+from pyicloud.base import PCS_ACCESS_ERROR
 from pyicloud.exceptions import (
     PyiCloudAPIResponseException,
     PyiCloudUploadSizeException,
@@ -21,12 +22,12 @@ from requests import Response
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.backup import DOMAIN as BACKUP_DOMAIN, AgentBackup
-from homeassistant.components.icloud.backup import async_register_backup_agents_listener
-from homeassistant.components.icloud.const import (
+from homeassistant.components.icloud.backup import (
     BACKUP_FOLDER,
-    DATA_BACKUP_AGENT_LISTENERS,
-    DOMAIN,
+    async_register_backup_agents_listener,
 )
+from homeassistant.components.icloud.const import DATA_BACKUP_AGENT_LISTENERS, DOMAIN
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.json import json_bytes
 from homeassistant.setup import async_setup_component
@@ -50,6 +51,9 @@ BACKUP_METADATA: dict[str, Any] = {
 BACKUP_BASE_NAME = "Automatic_backup_2025.2.1_2025-02-10_17.47_22727189"
 ARCHIVE_NAME = f"{BACKUP_BASE_NAME}.tar"
 METADATA_NAME = f"{BACKUP_BASE_NAME}.metadata.json"
+UPLOAD_TOKEN = "0a1b2c3d"
+UPLOADED_ARCHIVE_NAME = f"{BACKUP_BASE_NAME}_{UPLOAD_TOKEN}.tar"
+UPLOADED_METADATA_NAME = f"{BACKUP_BASE_NAME}_{UPLOAD_TOKEN}.metadata.json"
 
 
 class MockDriveNode:
@@ -72,6 +76,9 @@ class MockDriveNode:
         self.error: Exception | None = None
         self.progress: tuple[int, ...] = ()
         self.status_code = 200
+        self.failing_upload = 0
+        self.failing_listing = 0
+        self.uploads = 0
         self.response: Response | None = None
 
     def _raise_error(self) -> None:
@@ -93,6 +100,8 @@ class MockDriveNode:
         """List the children."""
         self._raise_error()
         self.listings += 1
+        if self.listings == self.failing_listing:
+            raise RequestsConnectionError
         return list(self.children)
 
     def mkdir(self, folder: str) -> None:
@@ -127,8 +136,13 @@ class MockDriveNode:
         content = bytearray()
         while chunk := stream.read(4):
             content += chunk
+        self.uploads += 1
         if len(content) != size:
             raise PyiCloudUploadSizeException("Size differs")
+        if self.uploads == self.failing_upload:
+            # The file can exist although the request failed
+            self.add(name, bytes(content))
+            raise RequestsConnectionError
         if on_progress is not None:
             for progress in self.progress:
                 on_progress(progress)
@@ -171,6 +185,10 @@ async def setup_backup_integration(
         patch("homeassistant.components.backup.is_hassio", return_value=False),
         patch("homeassistant.components.backup.store.STORE_DELAY_SAVE", 0),
         patch("homeassistant.components.icloud.PLATFORMS", []),
+        patch(
+            "homeassistant.components.icloud.backup.secrets.token_hex",
+            return_value=UPLOAD_TOKEN,
+        ),
     ):
         assert await async_setup_component(hass, BACKUP_DOMAIN, {})
         devices_config_entry.add_to_hass(hass)
@@ -293,7 +311,7 @@ async def test_agents_list_backups_is_cached(
     hass_ws_client: WebSocketGenerator,
     backup_folder: MockDriveNode,
 ) -> None:
-    """Test the folder is read again only after a change."""
+    """Test the folder is not read for every request, nor after a delete."""
     client = await hass_ws_client(hass)
     for _ in range(2):
         await client.send_json_auto_id(
@@ -311,7 +329,7 @@ async def test_agents_list_backups_is_cached(
     )
     response = await client.receive_json()
     assert response["result"]["backup"] is None
-    assert backup_folder.listings == listings + 1
+    assert backup_folder.listings == listings == 1
 
 
 async def test_agents_upload(
@@ -332,18 +350,17 @@ async def test_agents_upload(
     folder = drive_root.children[-1]
     assert (folder.name, folder.type) == (BACKUP_FOLDER, "folder")
     assert {node.name: node.content for node in folder.children} == {
-        ARCHIVE_NAME: BACKUP_DATA,
-        METADATA_NAME: json_bytes(BACKUP_METADATA),
+        UPLOADED_ARCHIVE_NAME: BACKUP_DATA,
+        UPLOADED_METADATA_NAME: json_bytes(BACKUP_METADATA),
     }
     result = await _async_backup_info(hass, hass_ws_client)
     assert [backup["backup_id"] for backup in result["backups"]] == ["23e64aec"]
 
 
-async def test_agents_upload_replaces_existing_files(
+async def test_agents_upload_replaces_existing_backup(
     hass_client: ClientSessionGenerator, backup_folder: MockDriveNode, agent_id: str
 ) -> None:
-    """Test a repeated upload does not leave two files with the same name."""
-    backup_folder.children[0].content = b"old"
+    """Test the files of an earlier upload are deleted once the new one is complete."""
     test_backup = AgentBackup.from_dict(BACKUP_METADATA)
 
     resp = await upload_backup_via_http(
@@ -351,11 +368,96 @@ async def test_agents_upload_replaces_existing_files(
     )
 
     assert resp.status == 201
+    assert backup_folder.names() == [UPLOADED_METADATA_NAME, UPLOADED_ARCHIVE_NAME]
+
+
+@pytest.mark.parametrize(
+    ("failing_upload", "chunks"),
+    [
+        pytest.param(0, (b"short",), id="archive"),
+        pytest.param(2, (BACKUP_DATA,), id="metadata"),
+    ],
+)
+async def test_agents_failed_upload_keeps_existing_backup(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    backup_folder: MockDriveNode,
+    agent_id: str,
+    caplog: pytest.LogCaptureFixture,
+    failing_upload: int,
+    chunks: tuple[bytes, ...],
+) -> None:
+    """Test a failed upload leaves no file behind and keeps the earlier upload."""
+    test_backup = AgentBackup.from_dict(BACKUP_METADATA)
+    backup_folder.failing_upload = failing_upload
+
+    resp = await upload_backup_via_http(
+        await hass_client(), agent_id, test_backup, chunks
+    )
+
+    assert resp.status == 201
+    assert "Backup operation failed" in caplog.text
     assert backup_folder.names() == [METADATA_NAME, ARCHIVE_NAME]
-    assert {node.content for node in backup_folder.children} == {
-        BACKUP_DATA,
-        json_bytes(BACKUP_METADATA),
-    }
+    result = await _async_backup_info(hass, hass_ws_client)
+    assert [backup["backup_id"] for backup in result["backups"]] == ["23e64aec"]
+
+
+async def test_agents_failed_upload_that_cannot_be_removed(
+    hass_client: ClientSessionGenerator,
+    backup_folder: MockDriveNode,
+    agent_id: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the upload error is reported if the cleanup fails as well."""
+    test_backup = AgentBackup.from_dict(BACKUP_METADATA)
+    backup_folder.failing_upload = 2
+    backup_folder.failing_listing = 2
+
+    resp = await upload_backup_via_http(
+        await hass_client(), agent_id, test_backup, (BACKUP_DATA,)
+    )
+
+    assert resp.status == 201
+    assert "Could not remove the incomplete upload" in caplog.text
+    assert "Backup operation failed" in caplog.text
+    assert UPLOADED_ARCHIVE_NAME in backup_folder.names()
+
+
+async def test_agents_upload_does_not_share_file_names(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    backup_folder: MockDriveNode,
+    agent_id: str,
+) -> None:
+    """Test backups whose names only differ in replaced characters are both kept."""
+    backup_folder.children.clear()
+    client = await hass_client()
+    backups = [
+        AgentBackup.from_dict(BACKUP_METADATA | {"backup_id": backup_id, "name": name})
+        for backup_id, name in (
+            ("first", "Office:Nightly"),
+            ("second", "Office_Nightly"),
+        )
+    ]
+
+    with patch(
+        "homeassistant.components.icloud.backup.secrets.token_hex",
+        side_effect=["00000001", "00000002"],
+    ):
+        resp = await upload_backup_via_http(
+            client, agent_id, backups[0], (BACKUP_DATA,)
+        )
+        assert resp.status == 201
+        resp = await upload_backup_via_http(
+            client, agent_id, backups[1], (BACKUP_DATA,)
+        )
+        assert resp.status == 201
+
+    assert len(backup_folder.children) == 4
+    result = await _async_backup_info(hass, hass_ws_client)
+    assert {backup["backup_id"] for backup in result["backups"]} == {"first", "second"}
 
 
 async def test_agents_upload_sanitizes_file_names(
@@ -369,7 +471,10 @@ async def test_agents_upload_sanitizes_file_names(
     )
 
     assert resp.status == 201
-    assert "Before_1_2__now_2025-02-10_17.47_22727189.tar" in backup_folder.names()
+    assert (
+        f"Before_1_2__now_2025-02-10_17.47_22727189_{UPLOAD_TOKEN}.tar"
+        in backup_folder.names()
+    )
 
 
 @pytest.mark.usefixtures("freezer")
@@ -390,28 +495,6 @@ async def test_agents_upload_emits_progress_events(
 
     assert resp.status == 201
     assert [event.uploaded_bytes for event in events] == [0, 4, test_backup.size]
-
-
-async def test_agents_upload_with_wrong_size(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    hass_ws_client: WebSocketGenerator,
-    backup_folder: MockDriveNode,
-    agent_id: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test an archive that is not complete does not become a backup."""
-    test_backup = AgentBackup.from_dict(BACKUP_METADATA | {"backup_id": "abc123"})
-    backup_folder.children.clear()
-
-    resp = await upload_backup_via_http(
-        await hass_client(), agent_id, test_backup, (b"short",)
-    )
-
-    assert resp.status == 201
-    assert "Backup operation failed" in caplog.text
-    assert backup_folder.children == []
-    assert (await _async_backup_info(hass, hass_ws_client))["backups"] == []
 
 
 async def test_agents_download(
@@ -476,14 +559,15 @@ async def test_agents_delete_not_found(
 
 
 @pytest.mark.parametrize(
-    ("error", "message"),
+    ("error", "message", "reauth_flows"),
     [
-        (PyiCloudAPIResponseException("Gone", 503), "Backup operation failed"),
-        (RequestsConnectionError(), "Backup operation failed"),
-        (KeyError("items"), "Backup operation failed"),
+        (PyiCloudAPIResponseException("Gone", 503), "Backup operation failed", 0),
+        (RequestsConnectionError(), "Backup operation failed", 0),
+        (KeyError("items"), "Backup operation failed", 0),
         (
             PyiCloudAPIResponseException("Expired", 421),
             "Authentication with the backup location failed",
+            1,
         ),
     ],
 )
@@ -494,8 +578,9 @@ async def test_agents_errors(
     agent_id: str,
     error: Exception,
     message: str,
+    reauth_flows: int,
 ) -> None:
-    """Test errors of iCloud are reported as agent errors."""
+    """Test errors of iCloud are reported, and a rejected session starts a reauth."""
     backup_folder.error = error
 
     result = await _async_backup_info(hass, hass_ws_client)
@@ -503,6 +588,47 @@ async def test_agents_errors(
     assert message in result["agent_errors"][agent_id]
 
     assert message in (await _async_delete_backup(hass, hass_ws_client))[agent_id]
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == [
+        SOURCE_REAUTH
+    ] * reauth_flows
+
+
+async def test_agents_denied_consent_is_not_requested_again(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    backup_folder: MockDriveNode,
+    agent_id: str,
+) -> None:
+    """Test iCloud Drive is left alone once access to it was denied."""
+    backup_folder.error = PyiCloudAPIResponseException(PCS_ACCESS_ERROR)
+    result = await _async_backup_info(hass, hass_ws_client)
+    assert result["agent_errors"] == {agent_id: "Backup operation failed"}
+
+    backup_folder.error = None
+    result = await _async_backup_info(hass, hass_ws_client)
+    assert result["agent_errors"] == {agent_id: "Backup operation failed"}
+    assert backup_folder.listings == 0
+
+
+async def test_agents_delete_error(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    backup_folder: MockDriveNode,
+    agent_id: str,
+) -> None:
+    """Test the folder is read again after a delete that failed."""
+    backup_folder.children[0].error = RequestsConnectionError()
+
+    assert await _async_delete_backup(hass, hass_ws_client) == {
+        agent_id: "Backup operation failed"
+    }
+    assert backup_folder.listings == 1
+    assert backup_folder.names() == [METADATA_NAME, ARCHIVE_NAME]
+
+    result = await _async_backup_info(hass, hass_ws_client)
+    assert [backup["backup_id"] for backup in result["backups"]] == ["23e64aec"]
+    assert backup_folder.listings == 2
 
 
 async def test_agents_timeout(

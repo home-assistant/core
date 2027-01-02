@@ -10,8 +10,6 @@ DOMAIN = "icloud"
 DATA_BACKUP_AGENT_LISTENERS: HassKey[list[Callable[[], None]]] = HassKey(
     f"{DOMAIN}.backup_agent_listeners"
 )
-# Folder in iCloud Drive that the backups are stored in
-BACKUP_FOLDER = "Home Assistant backups"
 
 ATTRIBUTION = "Data provided by Apple iCloud"
 

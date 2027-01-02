@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import functools
 import io
 import logging
+import secrets
 import threading
 from time import monotonic
 from typing import Any, override
@@ -30,10 +31,12 @@ from homeassistant.util.async_iterator import AsyncIteratorReader, ResourceChunk
 from homeassistant.util.json import json_loads_object
 
 from .account import IcloudConfigEntry, _is_auth_failure
-from .const import BACKUP_FOLDER, DATA_BACKUP_AGENT_LISTENERS, DOMAIN
+from .const import DATA_BACKUP_AGENT_LISTENERS, DOMAIN
+from .coordinator import _is_pcs_access_error
 
 _LOGGER = logging.getLogger(__name__)
 
+BACKUP_FOLDER = "Home Assistant backups"
 CACHE_TTL = 300
 DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 # Connect and read timeout of every request. The connect timeout also limits
@@ -57,12 +60,22 @@ class _StoredBackup:
 
 
 def _base_name(backup: AgentBackup) -> str:
-    """Return the file name of a backup without its suffix.
+    """Return a new file name for a backup, without the suffix.
 
     iCloud Drive does not accept a slash in a name and shows a colon as a slash.
+    The token keeps the files of every upload apart, so an upload never has to
+    replace a file.
     """
     name = suggested_filename(backup).removesuffix(ARCHIVE_SUFFIX)
-    return name.replace("/", "_").replace(":", "_")
+    name = name.replace("/", "_").replace(":", "_")
+    return f"{name}_{secrets.token_hex(4)}"
+
+
+def _delete_files(folder: DriveNode, names: tuple[str, ...]) -> None:
+    """Delete the files with the given names from a folder."""
+    for node in folder.get_children(force=True):
+        if node.type == "file" and node.name in names:
+            node.delete()
 
 
 def _read_chunk(lock: threading.Lock, chunks: Iterator[bytes]) -> bytes:
@@ -123,17 +136,15 @@ class IcloudBackupAgent(BackupAgent):
         """Initialize the iCloud backup agent."""
         super().__init__()
         self._hass = hass
+        self._entry = entry
         self._account = entry.runtime_data
         self.name = entry.title
         self.unique_id = entry.entry_id
-        self._cache: dict[str, AgentBackup] = {}
+        # Listing, deleting and the steps around an upload run one at a time
+        self._lock = asyncio.Lock()
+        self._cache: dict[str, _StoredBackup] = {}
         self._cache_expiration = 0.0
-        self._cache_version = 0
-
-    def _invalidate_cache(self) -> None:
-        """Make the next listing read the backup folder again."""
-        self._cache_expiration = 0.0
-        self._cache_version += 1
+        self._pcs_unavailable = False
 
     async def _async_call[*_Ts, _R](
         self, timeout: float | None, func: Callable[[*_Ts], _R], *args: *_Ts
@@ -155,37 +166,51 @@ class IcloudBackupAgent(BackupAgent):
             ) from err
         except (PyiCloudException, RequestException, KeyError, ValueError) as err:
             _LOGGER.debug("iCloud Drive operation failed", exc_info=True)
+            if _is_pcs_access_error(err):
+                # Asking again would prompt the Apple devices of the user again
+                self._pcs_unavailable = True
+            translation_key = "agent_operation_failed"
+            if _is_auth_failure(err):
+                translation_key = "agent_authentication_failed"
+                self._entry.async_start_reauth(self._hass)
             raise BackupAgentError(
-                translation_domain=BACKUP_DOMAIN,
-                translation_key=(
-                    "agent_authentication_failed"
-                    if _is_auth_failure(err)
-                    else "agent_operation_failed"
-                ),
+                translation_domain=BACKUP_DOMAIN, translation_key=translation_key
             ) from err
 
-    def _folder(self, *, create: bool = False) -> DriveNode | None:
-        """Return the backup folder, which only exists after the first upload."""
+    def _root(self) -> DriveNode:
+        """Return the root folder of iCloud Drive."""
         if (api := self._account.api) is None:
             raise BackupAgentError(
                 translation_domain=BACKUP_DOMAIN,
                 translation_key="agent_authentication_failed",
             )
-        root = api.drive.root
-        for attempt in range(2):
-            for node in root.get_children(force=True):
-                if node.type == "folder" and node.name == BACKUP_FOLDER:
-                    return node
-            if not create or attempt:
-                break
-            root.mkdir(BACKUP_FOLDER)
-        if create:
-            raise ValueError("The backup folder could not be created")
+        if self._pcs_unavailable:
+            raise BackupAgentError(
+                translation_domain=BACKUP_DOMAIN,
+                translation_key="agent_operation_failed",
+            )
+        return api.drive.root
+
+    def _find_folder(self, root: DriveNode) -> DriveNode | None:
+        """Return the backup folder, which only exists after the first upload."""
+        for node in root.get_children(force=True):
+            if node.type == "folder" and node.name == BACKUP_FOLDER:
+                return node
         return None
 
-    def _stored_backups(self, folder: DriveNode | None) -> dict[str, _StoredBackup]:
-        """Read the metadata of every complete backup in the folder."""
+    def _create_folder(self) -> DriveNode:
+        """Return the backup folder, after creating it if needed."""
+        root = self._root()
+        if (folder := self._find_folder(root)) is None:
+            root.mkdir(BACKUP_FOLDER)
+            folder = self._find_folder(root)
         if folder is None:
+            raise ValueError("The backup folder could not be created")
+        return folder
+
+    def _stored_backups(self) -> dict[str, _StoredBackup]:
+        """Read the metadata of every complete backup in the folder."""
+        if (folder := self._find_folder(self._root())) is None:
             return {}
         nodes = {
             node.name: node
@@ -199,26 +224,39 @@ class IcloudBackupAgent(BackupAgent):
             archive = nodes.get(name.removesuffix(METADATA_SUFFIX) + ARCHIVE_SUFFIX)
             if archive is None:
                 continue
+            with node.open(timeout=REQUEST_TIMEOUT) as response:
+                response.raise_for_status()
+                content = response.content
             try:
-                with node.open(timeout=REQUEST_TIMEOUT) as response:
-                    response.raise_for_status()
-                    backup = AgentBackup.from_dict(json_loads_object(response.content))
+                backup = AgentBackup.from_dict(json_loads_object(content))
             except KeyError, TypeError, ValueError:
                 _LOGGER.warning("Ignoring invalid backup metadata in %s", name)
                 continue
             stored[backup.backup_id] = _StoredBackup(backup, archive, node)
         return stored
 
-    def _stored_backup(self, backup_id: str) -> _StoredBackup:
-        """Return a backup from a fresh listing of the folder."""
-        stored = self._stored_backups(self._folder())
+    async def _async_stored_backups(self) -> dict[str, _StoredBackup]:
+        """Return the backups, from the cache while it is fresh.
+
+        The caller holds the lock.
+        """
+        if monotonic() >= self._cache_expiration:
+            self._cache = await self._async_call(
+                OPERATION_TIMEOUT, self._stored_backups
+            )
+            self._cache_expiration = monotonic() + CACHE_TTL
+        return self._cache
+
+    async def _async_stored_backup(self, backup_id: str) -> _StoredBackup:
+        """Return a backup. The caller holds the lock."""
+        stored = await self._async_stored_backups()
         if backup_id not in stored:
             raise BackupNotFound(f"Backup {backup_id} not found")
         return stored[backup_id]
 
-    def _open(self, backup_id: str) -> Response:
+    @staticmethod
+    def _open(archive: DriveNode) -> Response:
         """Start the download of an archive."""
-        archive = self._stored_backup(backup_id).archive
         response = archive.open(stream=True, timeout=REQUEST_TIMEOUT)
         try:
             response.raise_for_status()
@@ -227,60 +265,55 @@ class IcloudBackupAgent(BackupAgent):
             raise
         return response
 
-    def _prepare_upload(self, backup: AgentBackup) -> DriveNode:
-        """Return the folder to upload to, without the files of this backup.
-
-        iCloud Drive would keep both files of an upload that is repeated.
-        """
-        folder = self._folder(create=True)
-        assert folder is not None
-        base_name = _base_name(backup)
-        for name in (base_name + METADATA_SUFFIX, base_name + ARCHIVE_SUFFIX):
-            for node in folder.get_children(force=True):
-                if node.type == "file" and node.name == name:
-                    node.delete()
-        return folder
-
+    @staticmethod
     def _upload(
-        self,
         folder: DriveNode,
+        base_name: str,
         backup: AgentBackup,
         reader: AsyncIteratorReader,
         on_progress: Callable[[int], None],
     ) -> None:
         """Upload the archive and then the metadata that makes it a backup."""
-        base_name = _base_name(backup)
-        folder.upload_stream(
-            reader,
-            base_name + ARCHIVE_SUFFIX,
-            backup.size,
-            on_progress=on_progress,
-            timeout=REQUEST_TIMEOUT,
-        )
+        names = (base_name + ARCHIVE_SUFFIX, base_name + METADATA_SUFFIX)
         metadata = json_bytes(backup.as_dict())
-        folder.upload_stream(
-            io.BytesIO(metadata),
-            base_name + METADATA_SUFFIX,
-            len(metadata),
-            timeout=REQUEST_TIMEOUT,
-        )
+        try:
+            folder.upload_stream(
+                reader,
+                names[0],
+                backup.size,
+                on_progress=on_progress,
+                timeout=REQUEST_TIMEOUT,
+            )
+            folder.upload_stream(
+                io.BytesIO(metadata), names[1], len(metadata), timeout=REQUEST_TIMEOUT
+            )
+        except Exception:
+            # An archive without metadata is not listed and would never be deleted
+            try:
+                _delete_files(folder, names)
+            except PyiCloudException, RequestException, KeyError, ValueError:
+                _LOGGER.warning("Could not remove the incomplete upload %s", names[0])
+            raise
 
-    def _delete(self, backup_id: str) -> None:
-        """Delete both files of a backup, the metadata first.
+    @staticmethod
+    def _delete(stored: _StoredBackup) -> None:
+        """Delete both files of a backup, the archive first.
 
-        A delete that is interrupted then leaves an archive that is not listed,
-        instead of a backup that cannot be restored.
+        A delete that is interrupted then leaves the small metadata file behind
+        instead of an archive that is not listed and would never be deleted.
         """
-        stored = self._stored_backup(backup_id)
-        stored.metadata.delete()
         stored.archive.delete()
+        stored.metadata.delete()
 
-    def _list(self) -> dict[str, AgentBackup]:
-        """List the backups in the folder."""
-        return {
-            backup_id: stored.backup
-            for backup_id, stored in self._stored_backups(self._folder()).items()
-        }
+    async def _async_delete(self, stored: _StoredBackup) -> None:
+        """Delete a backup. The caller holds the lock."""
+        try:
+            await self._async_call(OPERATION_TIMEOUT, self._delete, stored)
+        except BackupAgentError:
+            self._cache_expiration = 0.0
+            raise
+        if self._cache.get(stored.backup.backup_id) is stored:
+            del self._cache[stored.backup.backup_id]
 
     @override
     async def async_download_backup(
@@ -293,7 +326,9 @@ class IcloudBackupAgent(BackupAgent):
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         :return: An async iterator that yields bytes.
         """
-        response = await self._async_call(OPERATION_TIMEOUT, self._open, backup_id)
+        async with self._lock:
+            stored = await self._async_stored_backup(backup_id)
+        response = await self._async_call(OPERATION_TIMEOUT, self._open, stored.archive)
         chunks = response.iter_content(DOWNLOAD_CHUNK_SIZE)
         lock = threading.Lock()
         close = functools.partial(
@@ -329,19 +364,32 @@ class IcloudBackupAgent(BackupAgent):
                 functools.partial(on_progress, bytes_uploaded=bytes_uploaded)
             )
 
+        async with self._lock:
+            # Kept until the new upload is complete
+            previous = (await self._async_stored_backups()).get(backup.backup_id)
+            folder = await self._async_call(OPERATION_TIMEOUT, self._create_folder)
+
         reader = AsyncIteratorReader(self._hass.loop, await open_stream())
         try:
-            folder = await self._async_call(
-                OPERATION_TIMEOUT, self._prepare_upload, backup
-            )
             # Every request of the upload has a timeout of its own
             await self._async_call(
-                None, self._upload, folder, backup, reader, report_progress
+                None,
+                self._upload,
+                folder,
+                _base_name(backup),
+                backup,
+                reader,
+                report_progress,
             )
         finally:
             # Also stops the upload in the executor if this task is cancelled
             await reader.aclose()
-            self._invalidate_cache()
+            self._cache_expiration = 0.0
+
+        if previous is not None:
+            async with self._lock:
+                await self._async_delete(previous)
+                self._cache_expiration = 0.0
 
     @override
     async def async_delete_backup(
@@ -353,27 +401,15 @@ class IcloudBackupAgent(BackupAgent):
 
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         """
-        try:
-            await self._async_call(OPERATION_TIMEOUT, self._delete, backup_id)
-        finally:
-            self._invalidate_cache()
+        async with self._lock:
+            await self._async_delete(await self._async_stored_backup(backup_id))
 
     @override
     async def async_list_backups(self, **kwargs: Any) -> list[AgentBackup]:
         """List backups."""
-        return list((await self._async_list_backups()).values())
-
-    async def _async_list_backups(self) -> dict[str, AgentBackup]:
-        """List backups, from the cache while it is fresh."""
-        if monotonic() < self._cache_expiration:
-            return self._cache
-        cache_version = self._cache_version
-        backups = await self._async_call(OPERATION_TIMEOUT, self._list)
-        # Don't cache a listing older than the last upload or delete
-        if cache_version == self._cache_version:
-            self._cache = backups
-            self._cache_expiration = monotonic() + CACHE_TTL
-        return backups
+        async with self._lock:
+            stored = await self._async_stored_backups()
+            return [item.backup for item in stored.values()]
 
     @override
     async def async_get_backup(
@@ -382,7 +418,5 @@ class IcloudBackupAgent(BackupAgent):
         **kwargs: Any,
     ) -> AgentBackup:
         """Return a backup."""
-        backups = await self._async_list_backups()
-        if backup_id not in backups:
-            raise BackupNotFound(f"Backup {backup_id} not found")
-        return backups[backup_id]
+        async with self._lock:
+            return (await self._async_stored_backup(backup_id)).backup
