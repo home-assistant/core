@@ -3,16 +3,18 @@
 from collections.abc import Callable
 from contextlib import suppress
 import dataclasses
+from decimal import Decimal
 import logging
-from math import ceil, floor
+from math import ceil, floor, log10
 from typing import TYPE_CHECKING, Any, Self, final, override
 
 from propcache.api import cached_property
 
-from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfTemperature
+from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.util.unit_conversion import TemperatureDeltaConverter
 
 from .const import (
     AMBIGUOUS_UNITS,
@@ -58,6 +60,21 @@ def floor_decimal(value: float, precision: float = 0) -> float:
     """
     factor = 10**precision
     return floor(value * factor) / factor
+
+
+def _decimals(value: float) -> int:
+    """Return the number of decimals of a value."""
+    return max(0, -int(Decimal(str(value)).normalize().as_tuple().exponent))
+
+
+def _round_step(native_step: float, step: float) -> float:
+    """Round a converted step.
+
+    Round to the decimals of the native step, so 5 °F becomes 3 °C and not
+    2.7777777777777777, but keep one significant digit, so 1 Wh becomes
+    0.001 kWh and not 0.
+    """
+    return round(step, max(_decimals(native_step), -floor(log10(abs(step)))))
 
 
 CACHED_PROPERTIES_WITH_ATTR_ = {
@@ -202,14 +219,72 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
     def _calculate_step(self, min_value: float, max_value: float) -> float:
         """Return the increment/decrement step."""
-        if (native_step := self.native_step) is not None:
-            return native_step
+        if (native_step := self.native_step) is not None and (
+            step := self._convert_step(native_step)
+        ) is not None:
+            return step
         step = DEFAULT_STEP
         value_range = abs(max_value - min_value)
         if value_range != 0:
             while value_range <= step:
                 step /= 10.0
         return step
+
+    def _convert_step(self, native_step: float) -> float | None:
+        """Convert the step in the number's native unit to the configured unit.
+
+        Returns None when the step cannot be converted, because one unit is the
+        inverse of the other or is Beaufort.
+        """
+        if not (step := self._convert_exact_step(native_step)):
+            return step
+        return _round_step(native_step, step)
+
+    def _convert_exact_step(self, native_step: float) -> float | None:
+        """Convert the step to the configured unit without rounding."""
+        if (device_class := self.device_class) not in UNIT_CONVERTERS:
+            return native_step
+
+        native_unit_of_measurement = self.__native_unit_of_measurement_compat
+        unit_of_measurement = self.unit_of_measurement
+        if native_unit_of_measurement == unit_of_measurement:
+            return native_step
+
+        # A step is an interval, which has no offset between temperature scales
+        converter = (
+            TemperatureDeltaConverter
+            if device_class is NumberDeviceClass.TEMPERATURE
+            else UNIT_CONVERTERS[device_class]
+        )
+        # Beaufort is not linear, so it has no constant interval
+        if UnitOfSpeed.BEAUFORT in (
+            native_unit_of_measurement,
+            unit_of_measurement,
+        ) or converter._are_unit_inverses(  # noqa: SLF001
+            native_unit_of_measurement, unit_of_measurement
+        ):
+            return None
+        return converter.convert(
+            native_step, native_unit_of_measurement, unit_of_measurement
+        )
+
+    def _state_precision(self) -> int:
+        """Return the decimals that the converted state needs for the step.
+
+        One step from a shown value must land nearest to the next native step,
+        so 20 Wh shows as 0.020 kWh with a step of 0.001 kWh and not as 0 kWh.
+        """
+        if not (native_step := self.native_step) or not (
+            exact_step := self._convert_exact_step(native_step)
+        ):
+            return 0
+        step = _round_step(native_step, exact_step)
+        precision = _decimals(step)
+        # A shown value is off by up to half its last decimal. Add decimals
+        # until that and the rounding of the step stay within half a native step
+        while abs(step - exact_step) + 10**-precision / 2 > abs(exact_step) / 2:
+            precision += 1
+        return precision
 
     @cached_property
     def mode(self) -> NumberMode:
@@ -347,7 +422,9 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Return the entity value to represent the entity state."""
         if (native_value := self.native_value) is None:
             return native_value
-        return self._convert_to_state_value(native_value, round, self.device_class)
+        return self._convert_to_state_value(
+            native_value, round, self.device_class, self._state_precision()
+        )
 
     def set_native_value(self, value: float) -> None:
         """Set new value."""
@@ -362,6 +439,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         value: float,
         method: Callable[[float, int], float],
         device_class: NumberDeviceClass | None,
+        min_precision: int = 0,
     ) -> float:
         """Convert a value in the number's native unit to the configured unit."""
         # device_class is checked first since most of the time we can avoid
@@ -378,6 +456,7 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
             value_s = str(value)
             prec = len(value_s) - value_s.index(".") - 1 if "." in value_s else 0
+            prec = max(prec, min_precision)
 
             # Suppress ValueError (Could not convert value to float)
             with suppress(ValueError):
