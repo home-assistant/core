@@ -257,6 +257,9 @@
           "verylow": "[%key:common::state::very_low%]"
         }
       },
+      "domestic_hot_water_temperature": {
+        "name": "Domestic hot water temperature"
+      },
       "priority_lock_originator": {
         "state": {
           "external_gateway": "External gateway",
@@ -273,6 +276,9 @@
           "user": "User",
           "wind": "Wind"
         }
+      },
+      "room_temperature": {
+        "name": "Room temperature"
       },
       "sensor_defect": {
         "state": {
