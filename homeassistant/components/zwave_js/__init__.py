@@ -494,6 +494,49 @@ class DriverEvents:
             self.hass.bus.async_listen(EVENT_LOGGING_CHANGED, handle_logging_changed)
         )
 
+        async def handle_node_added(node: ZwaveNode) -> None:
+            """Handle node added event."""
+            provisioning_entry = await controller.async_get_provisioning_entry(
+                node.node_id
+            )
+            # The server library clears the client of a node that was removed
+            if node.client is not controller.client:
+                return
+            await self.controller_events.async_on_node_added(node, provisioning_entry)
+
+        node_added_tasks: set[asyncio.Task[None]] = set()
+
+        @callback
+        def start_node_added_task(event: dict) -> None:
+            """Start the setup of a node that was added to the network."""
+            task = self.hass.async_create_task(
+                handle_node_added(event["node"]), eager_start=False
+            )
+            node_added_tasks.add(task)
+            task.add_done_callback(node_added_tasks.discard)
+
+        @callback
+        def cancel_node_added_tasks() -> None:
+            """Cancel the setups of added nodes that are still running."""
+            for task in node_added_tasks:
+                task.cancel()
+
+        self.config_entry.async_on_unload(cancel_node_added_tasks)
+        # listen for new nodes being added to the mesh
+        self.config_entry.async_on_unload(
+            controller.on("node added", start_node_added_task)
+        )
+        # listen for nodes being removed from the mesh
+        # NOTE: This will not remove nodes that were removed when HA was not running
+        self.config_entry.async_on_unload(
+            controller.on("node removed", self.controller_events.async_on_node_removed)
+        )
+
+        # The node list must be copied before the next await so each node is set up once
+        nodes = [
+            node for node in controller.nodes.values() if node != controller.own_node
+        ]
+
         provisioning_entries = await controller.async_get_provisioning_entries()
         provisioning_entries_by_node_id = {
             node_id: entry
@@ -511,9 +554,6 @@ class DriverEvents:
 
         # run discovery on all other ready nodes
         node_tasks: list[asyncio.Task[None]] = []
-        nodes = [
-            node for node in controller.nodes.values() if node != controller.own_node
-        ]
         try:
             # Start one async_on_node_added call per event loop iteration
             # so other work can run in between
@@ -546,28 +586,6 @@ class DriverEvents:
                     self.config_entry.entry_id
                 ),
             )
-        )
-
-        async def handle_node_added(node: ZwaveNode) -> None:
-            """Handle node added event."""
-            await self.controller_events.async_on_node_added(
-                node, await controller.async_get_provisioning_entry(node.node_id)
-            )
-
-        # listen for new nodes being added to the mesh
-        self.config_entry.async_on_unload(
-            controller.on(
-                "node added",
-                lambda event: self.hass.async_create_task(
-                    handle_node_added(event["node"]),
-                    eager_start=False,
-                ),
-            )
-        )
-        # listen for nodes being removed from the mesh
-        # NOTE: This will not remove nodes that were removed when HA was not running
-        self.config_entry.async_on_unload(
-            controller.on("node removed", self.controller_events.async_on_node_removed)
         )
 
         # listen for identify events for the controller
@@ -818,10 +836,9 @@ class ControllerEvents:
         device = self.dev_reg.async_get_device_by_identifier(
             dev_id, self.config_entry.entry_id
         )
-        # We assert because we know the device exists
-        assert device
         if reason in (RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED):
-            self.discovered_value_ids.pop(device.id, None)
+            if device:
+                self.discovered_value_ids.pop(device.id, None)
 
             async_dispatcher_send(
                 self.hass,
@@ -837,7 +854,9 @@ class ControllerEvents:
             return
 
         if reason == RemoveNodeReason.RESET:
-            device_name = device.name_by_user or device.name or f"Node {node.node_id}"
+            device_name = (
+                device and (device.name_by_user or device.name)
+            ) or f"Node {node.node_id}"
             identifier = get_network_identifier_for_notification(
                 self.hass, self.config_entry, self.driver_events.driver.controller
             )
@@ -863,7 +882,9 @@ class ControllerEvents:
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
         self.node_events.values_to_rediscover.pop(node.node_id, None)
         self.node_events.async_remove_node_listeners(node.node_id)
-        self.remove_node_device(device, dev_id)
+        # A node can be removed before its device is created
+        if device:
+            self.remove_node_device(device, dev_id)
 
     @callback
     def async_on_identify(self, event: dict) -> None:
