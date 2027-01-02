@@ -245,6 +245,13 @@ class WallboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="api_failed"
             ) from wallbox_connection_error
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as wallbox_connection_error:
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="api_failed"
+            ) from wallbox_connection_error
 
     @_require_authentication
     @override

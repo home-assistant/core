@@ -4,6 +4,7 @@ from enum import StrEnum
 
 DOMAIN = "wallbox"
 UPDATE_INTERVAL = 90
+REQUEST_TIMEOUT = 30
 
 BIDIRECTIONAL_MODEL_PREFIXES = ["QS"]
 
