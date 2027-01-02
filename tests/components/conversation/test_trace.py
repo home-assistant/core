@@ -177,7 +177,7 @@ async def test_converation_trace_homeassistant_error(
     (
         "stats",
         "expected_uncached_input_tokens",
-        "expected_total_output_tokens",
+        "expected_response_output_tokens",
         "expected_dict",
     ),
     [
@@ -185,15 +185,15 @@ async def test_converation_trace_homeassistant_error(
             conversation.TokenStats(
                 input_tokens=1000,
                 cached_input_tokens=700,
-                output_tokens=40,
+                output_tokens=100,
                 thought_tokens=60,
             ),
             300,
-            100,
+            40,
             {
                 "input_tokens": 1000,
                 "cached_input_tokens": 700,
-                "output_tokens": 40,
+                "output_tokens": 100,
                 "thought_tokens": 60,
             },
             id="without_cache_creation",
@@ -203,16 +203,16 @@ async def test_converation_trace_homeassistant_error(
                 input_tokens=1000,
                 cached_input_tokens=600,
                 cache_creation_input_tokens=150,
-                output_tokens=25,
+                output_tokens=100,
                 thought_tokens=75,
             ),
             250,
-            100,
+            25,
             {
                 "input_tokens": 1000,
                 "cached_input_tokens": 600,
                 "cache_creation_input_tokens": 150,
-                "output_tokens": 25,
+                "output_tokens": 100,
                 "thought_tokens": 75,
             },
             id="with_cache_creation",
@@ -223,28 +223,28 @@ async def test_converation_trace_homeassistant_error(
                 cached_input_tokens=120,
                 cache_creation_input_tokens=0,
                 output_tokens=10,
-                thought_tokens=0,
+                thought_tokens=15,
             ),
             0,
-            10,
+            0,
             {
                 "input_tokens": 100,
                 "cached_input_tokens": 120,
                 "cache_creation_input_tokens": 0,
                 "output_tokens": 10,
-                "thought_tokens": 0,
+                "thought_tokens": 15,
             },
-            id="clamped_uncached_and_explicit_zero_cache_creation",
+            id="clamped_remainders_and_explicit_zero_cache_creation",
         ),
     ],
 )
 def test_token_stats(
     stats: conversation.TokenStats,
     expected_uncached_input_tokens: int,
-    expected_total_output_tokens: int,
+    expected_response_output_tokens: int,
     expected_dict: dict[str, int],
 ) -> None:
     """Test TokenStats derived properties and trace dictionary serialization."""
     assert stats.uncached_input_tokens == expected_uncached_input_tokens
-    assert stats.total_output_tokens == expected_total_output_tokens
+    assert stats.response_output_tokens == expected_response_output_tokens
     assert stats.as_dict() == expected_dict

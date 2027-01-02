@@ -969,7 +969,7 @@ async def test_conversation_agent_structured_error(
                     "input_tokens": 1000,
                     "cached_input_tokens": 600,
                     "cache_creation_input_tokens": 100,
-                    "output_tokens": 40,
+                    "output_tokens": 120,
                     "thought_tokens": 80,
                 }
             ],
@@ -1116,7 +1116,7 @@ async def test_token_stats_reported_streaming(
         {
             "input_tokens": 800,
             "cached_input_tokens": 500,
-            "output_tokens": 30,
+            "output_tokens": 90,
             "thought_tokens": 60,
         }
     ]

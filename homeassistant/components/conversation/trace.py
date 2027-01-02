@@ -43,10 +43,10 @@ class TokenStats:
     """Subset of input tokens written to a prompt cache, if reported by the provider."""
 
     output_tokens: int = 0
-    """Non-thinking output tokens (visible text and tool calls), excluding thought tokens."""
+    """Total generated output tokens, including internal thinking or reasoning tokens."""
 
     thought_tokens: int = 0
-    """Internal thinking or reasoning tokens, disjoint from output_tokens."""
+    """Subset of output tokens spent on internal thinking or reasoning."""
 
     @property
     def uncached_input_tokens(self) -> int:
@@ -59,9 +59,9 @@ class TokenStats:
         )
 
     @property
-    def total_output_tokens(self) -> int:
-        """Return total generated output tokens (output_tokens + thought_tokens)."""
-        return self.output_tokens + self.thought_tokens
+    def response_output_tokens(self) -> int:
+        """Return non-thinking output tokens (output_tokens minus thought_tokens)."""
+        return max(self.output_tokens - self.thought_tokens, 0)
 
     def as_dict(self) -> dict[str, int]:
         """Return token statistics formatted for conversation trace events."""

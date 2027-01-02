@@ -222,9 +222,6 @@ def _token_stats_from_usage(usage: CompletionUsage) -> conversation.TokenStats:
     """Convert OpenAI-compatible completion usage to normalized TokenStats."""
     prompt_details = usage.prompt_tokens_details
     completion_details = usage.completion_tokens_details
-    thought_tokens = (
-        completion_details.reasoning_tokens or 0 if completion_details else 0
-    )
     return conversation.TokenStats(
         input_tokens=usage.prompt_tokens,
         cached_input_tokens=(
@@ -233,8 +230,10 @@ def _token_stats_from_usage(usage: CompletionUsage) -> conversation.TokenStats:
         cache_creation_input_tokens=(
             prompt_details.cache_write_tokens if prompt_details else None
         ),
-        output_tokens=max(usage.completion_tokens - thought_tokens, 0),
-        thought_tokens=thought_tokens,
+        output_tokens=usage.completion_tokens,
+        thought_tokens=(
+            completion_details.reasoning_tokens or 0 if completion_details else 0
+        ),
     )
 
 

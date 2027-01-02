@@ -282,13 +282,12 @@ def _convert_content_to_param(
 
 def _token_stats_from_usage(usage: ResponseUsage) -> conversation.TokenStats:
     """Convert OpenAI response usage to normalized conversation TokenStats."""
-    thought_tokens = usage.output_tokens_details.reasoning_tokens
     return conversation.TokenStats(
         input_tokens=usage.input_tokens,
         cached_input_tokens=usage.input_tokens_details.cached_tokens,
         cache_creation_input_tokens=usage.input_tokens_details.cache_write_tokens,
-        output_tokens=max(usage.output_tokens - thought_tokens, 0),
-        thought_tokens=thought_tokens,
+        output_tokens=usage.output_tokens,
+        thought_tokens=usage.output_tokens_details.reasoning_tokens,
     )
 
 

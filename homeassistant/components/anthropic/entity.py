@@ -898,7 +898,7 @@ class AnthropicDeltaStream:
             + cached_input_tokens,
             cached_input_tokens=cached_input_tokens,
             cache_creation_input_tokens=cache_creation_input_tokens,
-            output_tokens=max(self._usage["output_tokens"] - thought_tokens, 0),
+            output_tokens=self._usage["output_tokens"],
             thought_tokens=thought_tokens,
         )
         return {
