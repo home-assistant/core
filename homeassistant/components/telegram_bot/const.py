@@ -28,6 +28,7 @@ class TelegramBotService(StrEnum):
     DELETE_MESSAGE = "delete_message"
     LEAVE_CHAT = "leave_chat"
     SET_MESSAGE_REACTION = "set_message_reaction"
+    REMOVE_MESSAGE_REACTION = "remove_message_reaction"
     DOWNLOAD_FILE = "download_file"
     SEND_MESSAGE_DRAFT = "send_message_draft"
 
