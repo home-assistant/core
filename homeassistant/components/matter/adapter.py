@@ -13,7 +13,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import Undefined
 
-from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_SERIAL, LOGGER
+from .const import DOMAIN, ID_TYPE_DEVICE_ID, LOGGER
 from .discovery import async_discover_entities
 from .helpers import (
     MatterConfigEntry,
@@ -152,6 +152,27 @@ def _child_device_endpoint_id(child_device: dr.ChildDeviceEntry) -> int | None:
     return int(endpoint_part) if endpoint_part.isdigit() else None
 
 
+def _get_device_ids(device: dr.DeviceEntry) -> set[str]:
+    """Return the Matter device IDs in the identifiers of a device entry."""
+    prefix = f"{ID_TYPE_DEVICE_ID}_"
+    return {
+        value.removeprefix(prefix)
+        for domain, value in device.identifiers
+        if domain == DOMAIN and value.startswith(prefix)
+    }
+
+
+def _get_device_owner_sort_key(device_id: str) -> tuple[int, int]:
+    """Return a key ordering the Matter devices by their claim to a merged device.
+
+    The highest node ID comes first, as that is usually the node of a device that
+    was commissioned again. A node's device comes before the devices it bridges.
+    """
+    operational_instance_id, _, postfix = device_id.rpartition("-")
+    node_id = int(operational_instance_id.rpartition("-")[2], 16)
+    return (-node_id, int(postfix) if postfix.isdigit() else -1)
+
+
 def get_suggested_area(endpoint: MatterEndpoint) -> str | None:
     """Return the Matter Actions cluster Room name for the endpoint's device.
 
@@ -209,7 +230,9 @@ class MatterAdapter:
 
     async def setup_nodes(self) -> None:
         """Set up all existing nodes and subscribe to new nodes."""
-        for node in self.matter_client.get_nodes():
+        nodes = self.matter_client.get_nodes()
+        self._split_merged_devices(nodes)
+        for node in nodes:
             self._setup_node(node)
 
         def node_added_callback(event: EventType, node: MatterNode) -> None:
@@ -326,6 +349,126 @@ class MatterAdapter:
             )
         )
 
+    def _split_merged_devices(self, nodes: list[MatterNode]) -> None:
+        """Split the device entries that hold more than one Matter device.
+
+        The serial number used to be an identifier, which merged the devices that
+        report the same one. This runs before any node is set up, as a child device
+        can't be moved to another parent.
+        """
+        device_registry = dr.async_get(self.hass)
+        merged_devices = [
+            (device, device_ids)
+            for device in dr.async_entries_for_config_entry(
+                device_registry, self.config_entry.entry_id
+            )
+            if len(device_ids := _get_device_ids(device)) > 1
+        ]
+        if not merged_devices:
+            return
+
+        entity_registry = er.async_get(self.hass)
+        server_info = cast(ServerInfoMessage, self.matter_client.server_info)
+        suggested_areas: dict[str, str | None] = {}
+        unknown_node_prefixes: list[str] = []
+        unavailable_node_prefixes: list[str] = []
+        for node in nodes:
+            node_areas: dict[str, str | None] = {}
+            try:
+                for endpoint_id in sorted(node.endpoints):
+                    endpoint = get_device_endpoint(node.endpoints[endpoint_id])
+                    device_id = get_device_id(server_info, endpoint)
+                    if device_id not in node_areas:
+                        node_areas[device_id] = get_suggested_area(endpoint)
+            except Exception:  # noqa: BLE001
+                # A single bad node must not fail the setup of the others
+                LOGGER.exception("Error reading the devices of node %s", node.node_id)
+                node_areas = {}
+            node_prefix = f"{get_operational_instance_id(server_info, node)}-"
+            if not node_areas:
+                # The server reports a node without attributes until it's initialized
+                unknown_node_prefixes.append(node_prefix)
+                continue
+            suggested_areas.update(node_areas)
+            if not node.available:
+                # Its endpoints can be outdated, so the missing ones are not gone yet
+                unavailable_node_prefixes.append(node_prefix)
+
+        existing_prefixes = (*unknown_node_prefixes, *unavailable_node_prefixes)
+
+        def owner_sort_key(device_id: str) -> tuple[bool, int, int]:
+            """Return the owner sort key, with possibly gone endpoints last."""
+            possibly_gone = device_id not in suggested_areas and device_id.startswith(
+                tuple(unavailable_node_prefixes)
+            )
+            return (possibly_gone, *_get_device_owner_sort_key(device_id))
+
+        for device, device_ids in merged_devices:
+            existing_device_ids = sorted(
+                (
+                    device_id
+                    for device_id in device_ids
+                    if device_id in suggested_areas
+                    or device_id.startswith(existing_prefixes)
+                ),
+                key=owner_sort_key,
+            )
+            if not existing_device_ids:
+                continue
+            owner_id, *split_device_ids = existing_device_ids
+            gone_unique_id_prefixes = tuple(
+                f"{device_id}-"
+                for device_id in device_ids.difference(existing_device_ids)
+            )
+            for entity_entry in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            ):
+                if entity_entry.unique_id.startswith(gone_unique_id_prefixes):
+                    entity_registry.async_remove(entity_entry.entity_id)
+            for child_device in dr.async_entries_for_parent_device(
+                device_registry, device.id
+            ):
+                child_device_id = get_device_id_from_identifiers(child_device)
+                if child_device_id is None or not child_device_id.startswith(
+                    f"{owner_id}-"
+                ):
+                    device_registry.async_remove_device(child_device.id)
+            device_registry.async_update_device(
+                device.id,
+                new_identifiers=device.identifiers
+                - {
+                    (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{device_id}")
+                    for device_id in device_ids - {owner_id}
+                },
+            )
+            entity_entries = er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            )
+            for device_id in split_device_ids:
+                # Only found for a bridged device, a node's own device is new here
+                bridge_device = device_registry.async_get_device_by_identifier(
+                    (
+                        DOMAIN,
+                        f"{ID_TYPE_DEVICE_ID}_{device_id.rpartition('-')[0]}"
+                        "-MatterNodeDevice",
+                    ),
+                    self.config_entry.entry_id,
+                )
+                split_device = device_registry.async_get_or_create(
+                    config_entry_id=self.config_entry.entry_id,
+                    identifiers={(DOMAIN, f"{ID_TYPE_DEVICE_ID}_{device_id}")},
+                    name=device.name,
+                    disabled_by=device.disabled_by,
+                    suggested_area=suggested_areas.get(device_id),
+                    via_device_id=bridge_device.id if bridge_device else None,
+                )
+                # A node that isn't initialized yet has no entities to rediscover
+                for entity_entry in entity_entries:
+                    if entity_entry.unique_id.startswith(f"{device_id}-"):
+                        entity_registry.async_update_entity(
+                            entity_entry.entity_id, device_id=split_device.id
+                        )
+
     def _setup_node(self, node: MatterNode) -> None:
         """Set up an node."""
         LOGGER.debug("Setting up entities for node %s", node.node_id)
@@ -367,52 +510,20 @@ class MatterAdapter:
             return
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         device_registry = dr.async_get(self.hass)
-        entity_registry = er.async_get(self.hass)
         node_prefix = (
             f"{ID_TYPE_DEVICE_ID}_{get_operational_instance_id(server_info, node)}-"
         )
         for device in dr.async_entries_for_config_entry(
             device_registry, self.config_entry.entry_id
         ):
-            gone_identifiers = {
-                (domain, value)
-                for domain, value in device.identifiers
-                if domain == DOMAIN
+            if any(
+                domain == DOMAIN
                 and value.startswith(node_prefix)
                 and (endpoint_id := value.removeprefix(node_prefix)).isdigit()
                 and int(endpoint_id) not in node.endpoints
-            }
-            if not gone_identifiers:
-                continue
-            remaining_identifiers = device.identifiers - gone_identifiers
-            if not any(
-                value.startswith(f"{ID_TYPE_DEVICE_ID}_")
-                for _, value in remaining_identifiers
+                for domain, value in device.identifiers
             ):
                 device_registry.async_remove_device(device.id)
-                continue
-            # Endpoints that report the same serial number share a device, e.g. a
-            # device exposed by two bridges. The device stays, so the entities and
-            # child devices of the gone endpoints are not removed with it.
-            unique_id_prefixes = tuple(
-                f"{value.removeprefix(f'{ID_TYPE_DEVICE_ID}_')}-"
-                for _, value in gone_identifiers
-            )
-            for entity_entry in er.async_entries_for_device(
-                entity_registry, device.id, include_disabled_entities=True
-            ):
-                if entity_entry.unique_id.startswith(unique_id_prefixes):
-                    entity_registry.async_remove(entity_entry.entity_id)
-            for child_device in dr.async_entries_for_parent_device(
-                device_registry, device.id
-            ):
-                if (get_device_id_from_identifiers(child_device) or "").startswith(
-                    unique_id_prefixes
-                ):
-                    device_registry.async_remove_device(child_device.id)
-            device_registry.async_update_device(
-                device.id, new_identifiers=remaining_identifiers
-            )
 
     def _prune_node_child_devices(
         self, node: MatterNode, node_was_set_up: bool
@@ -464,22 +575,11 @@ class MatterAdapter:
         current_unique_id_prefixes = _get_unique_id_prefixes(
             server_info, node, node.endpoints
         )
-        # Nodes that report the same serial number, e.g. two bridges exposing the
-        # same meter, share a parent device.
-        other_node_prefixes = tuple(
-            f"{get_operational_instance_id(server_info, other)}-"
-            for other in self.matter_client.get_nodes()
-            if other.node_id != node.node_id
-        )
         moved_entities = False
         for parent_device, parent_unique_id_prefix in parent_devices.values():
             for child_device in dr.async_entries_for_parent_device(
                 device_registry, parent_device.id
             ):
-                if (get_device_id_from_identifiers(child_device) or "").startswith(
-                    other_node_prefixes
-                ):
-                    continue
                 moved_entities |= self._prune_child_device(
                     node,
                     parent_device,
@@ -718,7 +818,8 @@ class MatterAdapter:
         device_registry = dr.async_get(self.hass)
 
         # handle bridged devices
-        via_device_id: str | Undefined = Undefined
+        # None clears a link left from when the device was merged with a bridged one
+        via_device_id: str | None = None
         if endpoint.is_bridged_device and endpoint.node.endpoints[0] != endpoint:
             bridge_device_id = get_device_id(
                 server_info,
@@ -734,36 +835,19 @@ class MatterAdapter:
             server_info,
             endpoint,
         )
-        node_device_identifier = (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{node_device_id}")
-        identifiers = {node_device_identifier}
+        # the serial number is not unique across devices, so it is no identifier
         serial_number: str | None = None
-        # if available, we also add the serial number as identifier
         if (
             (basic_info_serial_number := basic_info.serialNumber)
             and "test" not in basic_info_serial_number.lower()
-            # some bridges report their own serial number for the devices they bridge,
-            # which would make the identifier resolve to the bridge's device
+            # some bridges report their own serial number for the devices they bridge
             and not (
                 isinstance(basic_info, clusters.BridgedDeviceBasicInformation)
                 and node_info is not None
                 and basic_info_serial_number == node_info.serialNumber
             )
         ):
-            # prefix identifier with 'serial_' to be able to filter it
-            identifiers.add((DOMAIN, f"{ID_TYPE_SERIAL}_{basic_info_serial_number}"))
             serial_number = basic_info_serial_number
-
-        # the bridge's device entry keeps every identifier that was ever merged onto
-        # it, so a bridged device can still resolve to it through one left behind
-        if (
-            via_device_id is not Undefined
-            and (via_device := device_registry.async_get(via_device_id))
-            and (stale_identifiers := via_device.identifiers & identifiers)
-        ):
-            device_registry.async_update_device(
-                via_device.id,
-                new_identifiers=via_device.identifiers - stale_identifiers,
-            )
 
         # Model name is the human readable name of the model/product name
         model_name = (
@@ -785,7 +869,7 @@ class MatterAdapter:
         device_registry.async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             name=name,
-            identifiers=identifiers,
+            identifiers={(DOMAIN, f"{ID_TYPE_DEVICE_ID}_{node_device_id}")},
             hw_version=basic_info.hardwareVersionString,
             sw_version=basic_info.softwareVersionString,
             manufacturer=basic_info.vendorName
