@@ -46,7 +46,7 @@ from .const import (
 )
 from .coordinator import RainMachineDataUpdateCoordinator
 from .services import async_setup_services
-from .util import get_client_controller
+from .util import RUN_STATE_MAP, RunStates, get_client_controller, queue_entry_timing
 
 DEFAULT_SSL = True
 
@@ -76,12 +76,72 @@ COORDINATOR_UPDATE_INTERVAL_MAP = {
 type RainMachineConfigEntry = ConfigEntry[RainMachineData]
 
 
+@dataclass(frozen=True)
+class ZoneRun:
+    """A zone's current run, including any matching queue entry."""
+
+    status: RunStates
+    machine_duration: int | None
+    remaining: int | None
+    entry: dict[str, Any]
+    queue_position: int | None
+
+
 @dataclass
 class RainMachineData:
     """Define an object to be stored in `entry.runtime_data`."""
 
     controller: Controller
     coordinators: dict[str, RainMachineDataUpdateCoordinator]
+
+    def zone_run(self, uid: int) -> ZoneRun:
+        """Prefer a running or queued entry over a stale zone state."""
+        data = self.coordinators[DATA_ZONES].data[uid]
+        status = RUN_STATE_MAP[data["state"]]
+        machine_duration = data.get("machineDuration")
+        remaining = data.get("remaining")
+        queue_coordinator = self.coordinators[DATA_WATERING_QUEUE]
+        queue = (
+            queue_coordinator.data.get("queue")
+            if queue_coordinator.last_update_success
+            else None
+        )
+        queue_position = None
+        entry: dict[str, Any] = {}
+        has_stopped_entry = False
+        for position, candidate in enumerate(queue or (), start=1):
+            if candidate["zid"] != uid:
+                continue
+
+            seconds, stopped = queue_entry_timing(candidate)
+            if stopped:
+                has_stopped_entry = True
+            if seconds is None:
+                continue
+
+            running = candidate.get("running")
+            if not entry or running:
+                entry = candidate
+                queue_position = position
+                machine_duration = candidate.get("machineDuration")
+                remaining = seconds
+            if running:
+                break
+
+        if entry:
+            if (running := entry.get("running")) is not None:
+                status = RunStates.RUNNING if running else RunStates.QUEUED
+        elif has_stopped_entry:
+            status = RunStates.NOT_RUNNING
+
+        return ZoneRun(status, machine_duration, remaining, entry, queue_position)
+
+    def zone_duration(self, uid: int) -> int | None:
+        """Look up the app duration in the controller's zone order."""
+        settings = self.coordinators[DATA_PROVISION_SETTINGS].data
+        durations: list[int] = settings.get("system", {}).get("zoneDuration") or []
+        zones = self.coordinators[DATA_ZONES].data
+        return dict(zip(zones, durations, strict=False)).get(uid)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
