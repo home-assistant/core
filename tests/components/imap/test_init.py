@@ -954,6 +954,29 @@ async def test_last_message_stored_on_stop(
     assert hass_storage[storage_key]["data"] == {"message_id": message_id}
 
 
+@pytest.mark.parametrize("method", ["close", "logout"])
+@pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
+@pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
+@pytest.mark.usefixtures("hass_storage")
+async def test_unload_with_connection_error(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock, method: str
+) -> None:
+    """Test the last message is remembered if closing the connection fails."""
+    events = async_capture_events(hass, "imap_content")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    getattr(mock_imap_protocol, method).side_effect = OSError
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [event.data["initial"] for event in events] == [True, False]
+
+
 @pytest.mark.parametrize("imap_search", [TEST_SEARCH_RESPONSE])
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
 @pytest.mark.usefixtures("mock_imap_protocol", "hass_storage")

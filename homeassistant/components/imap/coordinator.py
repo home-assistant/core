@@ -465,7 +465,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
                 await client.stop_wait_server_push()
                 await client.close()
                 await client.logout()
-            except AioImapException, TimeoutError:
+            except AioImapException, OSError:
                 if log_error:
                     _LOGGER.debug("Error while cleaning up imap connection")
             finally:
@@ -475,10 +475,8 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
 
     async def shutdown(self, *_: Any) -> None:
         """Close resources and store the last message processed."""
-        try:
-            await self._cleanup(log_error=True)
-        finally:
-            self._store.async_delay_save(lambda: {"message_id": self._last_message_id})
+        await self._cleanup(log_error=True)
+        self._store.async_delay_save(lambda: {"message_id": self._last_message_id})
 
     def _update_diagnostics(self, data: dict[str, Any]) -> None:
         """Update the diagnostics."""
