@@ -7,25 +7,19 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KebaHandler
-from .const import DOMAIN
+from . import KebaConfigEntry, KebaHandler
 from .entity import KebaEntity
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: KebaConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the KEBA charging station platform."""
-    if discovery_info is None:
-        return
-
-    keba: KebaHandler = hass.data[DOMAIN]
+    """Set up the entities of a KEBA charging station."""
+    keba = entry.runtime_data
 
     sensors = [
         KebaBinarySensor(

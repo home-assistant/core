@@ -8,10 +8,9 @@ import probatio
 import pytest
 
 from homeassistant.components.keba.const import DOMAIN, KebaService, KebaServiceArgument
-from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 
-from .conftest import HOST, async_seconds_until_poll, async_settle
+from .conftest import async_seconds_until_poll, async_settle
 
 FAILSAFE = {
     KebaServiceArgument.FAILSAFE_TIMEOUT: 30,
@@ -84,9 +83,7 @@ async def test_action(
     assert await async_seconds_until_poll(hass, freezer, setup_keba) == next_poll
 
 
-@pytest.mark.parametrize(
-    "keba_config", [{DOMAIN: {CONF_HOST: HOST, "rfid": "1234ABCD"}}]
-)
+@pytest.mark.parametrize("keba_options", [{"rfid": "1234ABCD"}])
 @pytest.mark.parametrize(
     ("service", "method"),
     [(KebaService.AUTHORIZE, "start"), (KebaService.DEAUTHORIZE, "stop")],
