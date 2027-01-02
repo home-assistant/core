@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, cast, override
 
 import bcrypt
@@ -178,14 +179,18 @@ class Data:
 
         Raises InvalidUsername if the new username is invalid.
         """
-        self._validate_new_username(username)
+        # Checked before hashing, so a taken username costs no hash.
+        self.validate_new_username(username)
+        self.add_hashed_auth(username, self.hash_password(password, True))
 
-        self.users.append(
-            {
-                "username": username,
-                "password": self.hash_password(password, True).decode(),
-            }
-        )
+    def add_hashed_auth(self, username: str, hashed_password: bytes) -> None:
+        """Add a new user with a password hashed for storage.
+
+        Raises InvalidUsername if the new username is invalid.
+        """
+        self.validate_new_username(username)
+
+        self.users.append({"username": username, "password": hashed_password.decode()})
 
     @callback
     def async_remove_auth(self, username: str) -> None:
@@ -218,7 +223,7 @@ class Data:
             raise InvalidUser(translation_key="user_not_found")
 
     @callback
-    def _validate_new_username(self, new_username: str) -> None:
+    def validate_new_username(self, new_username: str) -> None:
         """Validate that username is normalized and unique.
 
         Raises InvalidUsername if the new username is invalid.
@@ -247,7 +252,7 @@ class Data:
         Raises InvalidUsername if the new username is invalid.
         """
         username = self.normalize_username(username)
-        self._validate_new_username(new_username)
+        self.validate_new_username(new_username)
 
         for user in self.users:
             if self.normalize_username(user["username"]) == username:
@@ -274,6 +279,10 @@ class HassAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
+        # Held while a login is added, changed, renamed or removed, so the
+        # rollback of a failed create can't undo another change. Not held when
+        # credentials are removed, as that rollback removes them itself.
+        self.change_lock = asyncio.Lock()
 
     @override
     async def async_initialize(self) -> None:
@@ -342,13 +351,56 @@ class HassAuthProvider(AuthProvider):
 
     async def async_add_auth(self, username: str, password: str) -> None:
         """Call add_auth on data."""
+        async with self.change_lock:
+            # Checked before hashing, so a taken username costs no hash.
+            await self.async_validate_new_username(username)
+            await self.async_add_hashed_auth(
+                username, await self.async_hash_password(password)
+            )
+
+    async def async_hash_password(self, password: str) -> bytes:
+        """Hash a password for storage, without adding it to anything."""
         if self.data is None:
             await self.async_initialize()
             assert self.data is not None
 
-        await self.hass.async_add_executor_job(self.data.add_auth, username, password)
+        return await self.hass.async_add_executor_job(
+            self.data.hash_password, password, True
+        )
+
+    async def async_validate_new_username(self, username: str) -> None:
+        """Raise InvalidUsername if the username can't be added."""
+        if self.data is None:
+            await self.async_initialize()
+            assert self.data is not None
+
+        self.data.validate_new_username(username)
+
+    async def async_add_hashed_auth(
+        self, username: str, hashed_password: bytes
+    ) -> None:
+        """Add a username with a password from async_hash_password.
+
+        Needs the change lock.
+        """
+        if self.data is None:
+            await self.async_initialize()
+            assert self.data is not None
+
+        self.data.add_hashed_auth(username, hashed_password)
         self._async_revoke_new_credentials(username)
-        await self.data.async_save()
+        try:
+            await self.data.async_save()
+        # Also when cancelled, so the password isn't left in memory either.
+        except BaseException:
+            # Removing its user may have removed it already.
+            with suppress(InvalidUser):
+                self.data.async_remove_auth(username)
+            self._async_revoke_new_credentials(username)
+            # An earlier save may have stored it already.
+            with suppress(Exception):
+                await self.data.async_save()
+            raise
 
     async def async_remove_auth(self, username: str) -> None:
         """Call remove_auth on data."""
@@ -362,6 +414,24 @@ class HassAuthProvider(AuthProvider):
 
     async def async_change_password(self, username: str, new_password: str) -> None:
         """Call change_password on data."""
+        if self.data is None:
+            await self.async_initialize()
+            assert self.data is not None
+
+        login = self.data.async_get_login(username)
+        async with self.change_lock:
+            # The username may have been given to another user while waiting.
+            if self.data.async_get_login(username) is not login:
+                raise InvalidUser(translation_key="user_not_found")
+            await self.async_change_password_locked(username, new_password)
+
+    async def async_change_password_locked(
+        self, username: str, new_password: str
+    ) -> None:
+        """Change the password of a username looked up under the change lock.
+
+        Needs the change lock.
+        """
         if self.data is None:
             await self.async_initialize()
             assert self.data is not None
