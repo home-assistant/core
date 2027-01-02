@@ -28,14 +28,8 @@ def mock_temescal() -> Generator[MagicMock]:
     Only the device constructor is mocked so that the real ``functions`` and
     ``equalisers`` lookup tables remain available to the media player.
     """
-    with (
-        patch(
-            "homeassistant.components.lg_soundbar.media_player.temescal.temescal",
-            autospec=True,
-        ) as mock_temescal,
-        patch(
-            "homeassistant.components.lg_soundbar.test_connect",
-            return_value={"name": "LG Soundbar", "uuid": "uuid"},
-        ),
-    ):
+    with patch(
+        "homeassistant.components.lg_soundbar.temescal.temescal",
+        autospec=True,
+    ) as mock_temescal:
         yield mock_temescal
