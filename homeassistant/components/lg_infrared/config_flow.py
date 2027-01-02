@@ -23,10 +23,12 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_DEVICE_TYPE,
+    CONF_FAN_MODES,
     CONF_HVAC_MODES,
     CONF_INFRARED_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DOMAIN,
+    FAN_MODES,
     LGDeviceType,
 )
 
@@ -71,7 +73,7 @@ def _infrared_entity_schema(
 
 @callback
 def _ac_schema(hass: HomeAssistant) -> probatio.Schema:
-    """Return the AC schema: emitter, optional receiver and supported modes."""
+    """Return the AC schema: emitter, optional receiver, modes and fan speeds."""
     return _infrared_entity_schema(hass, emitter_required=True).extend(
         {
             probatio.Required(
@@ -86,7 +88,18 @@ def _ac_schema(hass: HomeAssistant) -> probatio.Schema:
                     )
                 ),
                 probatio.Length(min=1, msg="no_hvac_modes"),
-            )
+            ),
+            probatio.Required(CONF_FAN_MODES, default=FAN_MODES): probatio.All(
+                SelectSelector(
+                    SelectSelectorConfig(
+                        options=FAN_MODES,
+                        translation_key=CONF_FAN_MODES,
+                        mode=SelectSelectorMode.LIST,
+                        multiple=True,
+                    )
+                ),
+                probatio.Length(min=1, msg="no_fan_modes"),
+            ),
         }
     )
 

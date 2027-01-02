@@ -38,18 +38,19 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     CONF_DEVICE_TYPE,
+    CONF_FAN_MODES,
     CONF_HVAC_MODES,
     CONF_INFRARED_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
+    FAN_MEDIUM_HIGH,
+    FAN_MEDIUM_LOW,
+    FAN_MODES,
+    FAN_QUIET,
     LGDeviceType,
 )
 from .entity import LgIrEntity
 
 PARALLEL_UPDATES = 1
-
-FAN_QUIET = "quiet"
-FAN_MEDIUM_LOW = "medium_low"
-FAN_MEDIUM_HIGH = "medium_high"
 
 _HA_FAN_TO_LIB: dict[str, LgAcFanSpeed] = {
     FAN_AUTO: LgAcFanSpeed.AUTO,
@@ -170,15 +171,7 @@ class LgAcClimateEntity(LgIrEntity, InfraredEmitterConsumerEntity, RestoreClimat
     _attr_should_poll = False
     _attr_assumed_state = True
     _attr_translation_key = "lg_ac"
-    _attr_fan_modes = [
-        FAN_AUTO,
-        FAN_QUIET,
-        FAN_LOW,
-        FAN_MEDIUM_LOW,
-        FAN_MEDIUM,
-        FAN_MEDIUM_HIGH,
-        FAN_HIGH,
-    ]
+    _attr_fan_modes: list[str]
     _attr_swing_modes = list(_HA_SWING_TO_LIB)
     _attr_swing_horizontal_modes = list(_HA_SWING_H_TO_LIB)
 
@@ -193,7 +186,10 @@ class LgAcClimateEntity(LgIrEntity, InfraredEmitterConsumerEntity, RestoreClimat
         self._attr_hvac_modes = [HVACMode.OFF] + [HVACMode(m) for m in configured_modes]
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_native_target_temperature = float(MIN_TEMP)
-        self._attr_fan_mode = FAN_AUTO
+        configured_fan_modes = entry.data.get(CONF_FAN_MODES, FAN_MODES)
+        self._attr_fan_modes = [m for m in FAN_MODES if m in configured_fan_modes]
+        # Auto when offered, as it is first in FAN_MODES.
+        self._attr_fan_mode = self._attr_fan_modes[0]
         self._attr_swing_mode = SWING_OFF
         self._attr_swing_horizontal_mode = SWING_OFF
         self._last_on_hvac_mode = self._attr_hvac_modes[1]
@@ -240,7 +236,7 @@ class LgAcClimateEntity(LgIrEntity, InfraredEmitterConsumerEntity, RestoreClimat
                 self._last_on_hvac_mode = self._attr_hvac_mode
         if (
             fan_mode := last_state.attributes.get(ClimateEntityStateAttribute.FAN_MODE)
-        ) in _HA_FAN_TO_LIB:
+        ) in self._attr_fan_modes:
             self._attr_fan_mode = fan_mode
         if (
             climate_data := await self.async_get_last_climate_data(validate_range=True)
@@ -376,8 +372,11 @@ class LgAcClimateWithReceiver(LgAcClimateEntity, InfraredReceiverConsumerEntity)
         self._set_hvac_mode_state(hvac_mode)
 
         # Power-off frames omit fan and temperature, so preserve the last known values.
-        if command.fan is not None:
-            self._attr_fan_mode = _LIB_FAN_TO_HA[command.fan]
+        if (
+            command.fan is not None
+            and (fan_mode := _LIB_FAN_TO_HA[command.fan]) in self._attr_fan_modes
+        ):
+            self._attr_fan_mode = fan_mode
         if command.temperature is not None:
             self._attr_native_target_temperature = float(command.temperature)
 

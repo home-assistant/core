@@ -13,14 +13,16 @@ from pytest_homeassistant.components.infrared.common import (
     MockInfraredReceiverEntity,
 )
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.components.climate import FAN_AUTO, FAN_HIGH, FAN_LOW, HVACMode
 from homeassistant.components.infrared import DATA_COMPONENT as INFRARED_DATA_COMPONENT
 from homeassistant.components.lg_infrared.const import (
     CONF_DEVICE_TYPE,
+    CONF_FAN_MODES,
     CONF_HVAC_MODES,
     CONF_INFRARED_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DOMAIN,
+    FAN_MODES,
     LGDeviceType,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
@@ -212,7 +214,7 @@ async def test_user_flow_tv_title_from_entity_name(
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")
 async def test_user_flow_ac_success(hass: HomeAssistant) -> None:
-    """Test successful AC config flow with default modes (cool + dry)."""
+    """Test successful AC config flow, leaving every fan speed selected."""
     result = await _async_start_flow(hass, LGDeviceType.AC)
 
     assert result["type"] is FlowResultType.FORM
@@ -232,6 +234,7 @@ async def test_user_flow_ac_success(hass: HomeAssistant) -> None:
         CONF_DEVICE_TYPE: LGDeviceType.AC,
         CONF_INFRARED_ENTITY_ID: mock_infrared_emitter_entity_id,
         CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
+        CONF_FAN_MODES: FAN_MODES,
     }
     assert result["result"].unique_id is None
 
@@ -240,7 +243,7 @@ async def test_user_flow_ac_success(hass: HomeAssistant) -> None:
     "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
 )
 async def test_user_flow_ac_with_heat_and_receiver(hass: HomeAssistant) -> None:
-    """Test AC flow with heat mode and optional receiver."""
+    """Test AC flow with heat mode, fewer fan speeds and optional receiver."""
     result = await _async_start_flow(hass, LGDeviceType.AC)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -248,10 +251,12 @@ async def test_user_flow_ac_with_heat_and_receiver(hass: HomeAssistant) -> None:
             CONF_INFRARED_ENTITY_ID: mock_infrared_emitter_entity_id,
             CONF_INFRARED_RECEIVER_ENTITY_ID: mock_infrared_receiver_entity_id,
             CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.HEAT, HVACMode.DRY],
+            CONF_FAN_MODES: [FAN_AUTO, FAN_LOW, FAN_HIGH],
         },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_FAN_MODES] == [FAN_AUTO, FAN_LOW, FAN_HIGH]
     assert result["data"][CONF_HVAC_MODES] == [
         HVACMode.COOL,
         HVACMode.HEAT,
@@ -263,8 +268,19 @@ async def test_user_flow_ac_with_heat_and_receiver(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")
-async def test_user_flow_ac_requires_hvac_mode(hass: HomeAssistant) -> None:
-    """Test AC flow rejects an empty list of supported modes."""
+@pytest.mark.parametrize(
+    ("field", "error", "selection"),
+    [
+        pytest.param(
+            CONF_HVAC_MODES, "no_hvac_modes", [HVACMode.COOL], id="hvac_modes"
+        ),
+        pytest.param(CONF_FAN_MODES, "no_fan_modes", [FAN_AUTO], id="fan_modes"),
+    ],
+)
+async def test_user_flow_ac_requires_selection(
+    hass: HomeAssistant, field: str, error: str, selection: list[str]
+) -> None:
+    """Test AC flow rejects an empty list of supported modes or fan speeds."""
     result = await _async_start_flow(hass, LGDeviceType.AC)
 
     with pytest.raises(InvalidData) as err:
@@ -272,11 +288,22 @@ async def test_user_flow_ac_requires_hvac_mode(hass: HomeAssistant) -> None:
             result["flow_id"],
             user_input={
                 CONF_INFRARED_ENTITY_ID: mock_infrared_emitter_entity_id,
-                CONF_HVAC_MODES: [],
+                field: [],
             },
         )
 
-    assert err.value.schema_errors == {CONF_HVAC_MODES: "no_hvac_modes"}
+    assert err.value.schema_errors == {field: error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_INFRARED_ENTITY_ID: mock_infrared_emitter_entity_id,
+            field: selection,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][field] == selection
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")
@@ -448,6 +475,7 @@ async def test_reconfigure_flow_suggests_current_values(
                 CONF_INFRARED_ENTITY_ID: mock_infrared_emitter_entity_id,
                 CONF_INFRARED_RECEIVER_ENTITY_ID: mock_infrared_receiver_entity_id,
                 CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.HEAT, HVACMode.DRY],
+                CONF_FAN_MODES: FAN_MODES,
             },
             id="ac_add_receiver_and_mode",
         ),
@@ -457,6 +485,7 @@ async def test_reconfigure_flow_suggests_current_values(
             {
                 CONF_INFRARED_ENTITY_ID: SECOND_EMITTER_ENTITY_ID,
                 CONF_HVAC_MODES: [HVACMode.FAN_ONLY],
+                CONF_FAN_MODES: [FAN_LOW, FAN_HIGH],
             },
             id="ac_change_emitter_remove_receiver",
         ),

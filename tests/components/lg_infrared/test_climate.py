@@ -45,12 +45,13 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.infrared import InfraredReceivedSignal
-from homeassistant.components.lg_infrared.climate import (
+from homeassistant.components.lg_infrared.const import (
+    CONF_FAN_MODES,
     FAN_MEDIUM_HIGH,
     FAN_MEDIUM_LOW,
     FAN_QUIET,
+    LGDeviceType,
 )
-from homeassistant.components.lg_infrared.const import LGDeviceType
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -696,6 +697,31 @@ async def test_receiver_ignores_unconfigured_hvac_mode(
 
 
 @pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.parametrize("extra_entry_data", [{CONF_FAN_MODES: [FAN_AUTO, FAN_HIGH]}])
+@pytest.mark.usefixtures("init_integration")
+async def test_receiver_keeps_fan_mode_on_unconfigured_fan_speed(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Test a speed that is not offered still updates the mode and temperature."""
+    for command in (
+        LgAcCommand(mode=LgAcMode.COOL, temperature=24, fan=LgAcFanSpeed.HIGH),
+        LgAcCommand(mode=LgAcMode.OFF),
+        LgAcCommand(mode=LgAcMode.COOL, temperature=20, fan=LgAcFanSpeed.QUIET),
+    ):
+        mock_infrared_receiver_entity._handle_received_signal(
+            InfraredReceivedSignal(timings=command.get_raw_timings())
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.COOL
+    assert state.attributes["fan_mode"] == FAN_HIGH
+    assert float(state.attributes["temperature"]) == 20.0
+
+
+@pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
     "timings",
@@ -825,6 +851,84 @@ async def test_state_restored_on_restart(
     assert (
         state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE]
         == expected_swing_h
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "extra_entry_data",
+        "restored_fan_mode",
+        "expected_fan_modes",
+        "expected_fan_mode",
+        "expected_fan",
+    ),
+    [
+        pytest.param(
+            {CONF_FAN_MODES: [FAN_HIGH, FAN_LOW, FAN_AUTO]},
+            FAN_QUIET,
+            [FAN_AUTO, FAN_LOW, FAN_HIGH],
+            FAN_AUTO,
+            LgAcFanSpeed.AUTO,
+            id="unoffered_speed_falls_back_to_auto",
+        ),
+        pytest.param(
+            {CONF_FAN_MODES: [FAN_HIGH, FAN_LOW]},
+            FAN_QUIET,
+            [FAN_LOW, FAN_HIGH],
+            FAN_LOW,
+            LgAcFanSpeed.LOW,
+            id="unoffered_speed_without_auto",
+        ),
+        pytest.param(
+            {CONF_FAN_MODES: [FAN_LOW, FAN_HIGH]},
+            FAN_HIGH,
+            [FAN_LOW, FAN_HIGH],
+            FAN_HIGH,
+            LgAcFanSpeed.HIGH,
+            id="offered_speed",
+        ),
+    ],
+)
+async def test_configured_fan_modes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    platforms: list[Platform],
+    restored_fan_mode: str,
+    expected_fan_modes: list[str],
+    expected_fan_mode: str,
+    expected_fan: LgAcFanSpeed,
+) -> None:
+    """Test only the configured fan speeds are offered, restored and sent."""
+    mock_restore_cache(
+        hass,
+        [State(_CLIMATE_ENTITY_ID, HVACMode.OFF, {"fan_mode": restored_fan_mode})],
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.lg_infrared.PLATFORMS", platforms):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.attributes["fan_modes"] == expected_fan_modes
+    assert state.attributes["fan_mode"] == expected_fan_mode
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: _CLIMATE_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert len(mock_infrared_emitter_entity.send_command_calls) == 1
+    timings = mock_infrared_emitter_entity.send_command_calls[0].get_raw_timings()
+    assert (
+        timings
+        == LgAcCommand(
+            mode=LgAcMode.COOL, temperature=MIN_TEMP, fan=expected_fan
+        ).get_raw_timings()
     )
 
 
