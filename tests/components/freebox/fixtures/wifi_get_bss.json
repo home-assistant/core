@@ -1,0 +1,72 @@
+[
+  {
+    "id": "00:00:5E:00:53:01",
+    "phy_id": 0,
+    "status": {
+      "state": "active",
+      "band": "2G4",
+      "sta_count": 7,
+      "authorized_sta_count": 7
+    },
+    "use_shared_params": true,
+    "config": {
+      "enabled": true,
+      "ssid": "Freebox-Test",
+      "encryption": "wpa2_psk_ccmp",
+      "hide_ssid": false,
+      "eapol_version": 2,
+      "key": "not-a-real-key"
+    },
+    "bss_params": {
+      "enabled": true,
+      "ssid": "Freebox-Test",
+      "encryption": "wpa2_psk_ccmp",
+      "hide_ssid": false,
+      "eapol_version": 2,
+      "key": "not-a-real-key"
+    },
+    "shared_bss_params": {
+      "enabled": true,
+      "ssid": "Freebox-Test",
+      "encryption": "wpa2_psk_ccmp",
+      "hide_ssid": false,
+      "eapol_version": 2,
+      "key": "not-a-real-key"
+    }
+  },
+  {
+    "id": "00:00:5E:00:53:02",
+    "phy_id": 1,
+    "status": {
+      "state": "active",
+      "band": "5G",
+      "sta_count": 3,
+      "authorized_sta_count": 3
+    },
+    "use_shared_params": true,
+    "config": {
+      "enabled": true,
+      "ssid": "Freebox-Test",
+      "encryption": "wpa2_psk_ccmp",
+      "hide_ssid": false,
+      "eapol_version": 2,
+      "key": "not-a-real-key"
+    },
+    "bss_params": {
+      "enabled": true,
+      "ssid": "Freebox-Test",
+      "encryption": "wpa2_psk_ccmp",
+      "hide_ssid": false,
+      "eapol_version": 2,
+      "key": "not-a-real-key"
+    },
+    "shared_bss_params": {
+      "enabled": true,
+      "ssid": "Freebox-Test",
+      "encryption": "wpa2_psk_ccmp",
+      "hide_ssid": false,
+      "eapol_version": 2,
+      "key": "not-a-real-key"
+    }
+  }
+]
