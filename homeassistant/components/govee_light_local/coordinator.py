@@ -34,6 +34,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# A scan ends once no lamp has answered for this long after the first reply.
+SCAN_SETTLE_TIME = 1
+
 
 class NoListeningAddressesError(HomeAssistantError):
     """No enabled network adapter has an IPv4 address to listen on."""
@@ -178,7 +181,8 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
         self._controller.set_device_discovered_callback(self._async_device_discovered)
         self._rebind_lock = asyncio.Lock()
         self._unsub_rebind: CALLBACK_TYPE | None = None
-        self._waiters: dict[str, asyncio.Future[GoveeDevice]] = {}
+        self._waiters: dict[str, asyncio.Future[GoveeDevice | None]] = {}
+        self._scans: set[asyncio.Event] = set()
         self._entries: dict[str, GoveeLocalConfigEntry] = {}
         self.ref_count = 0
         # Set once it lost every endpoint and its entries were sent to reload.
@@ -218,9 +222,18 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
     @callback
     def _async_device_discovered(self, device: GoveeDevice, is_new: bool) -> bool:
         """Handle a scan reply; return whether the lamp is to be tracked."""
+        for heard in self._scans:
+            heard.set()
+
         fingerprint = device.fingerprint
-        if (waiter := self._waiters.get(fingerprint)) is not None and not waiter.done():
-            waiter.set_result(device)
+        probed = False
+        for key in (fingerprint, device.ip):
+            if (waiter := self._waiters.get(key)) is None:
+                continue
+            # Resolved by an earlier reply its owner has yet to pick up.
+            if not waiter.done():
+                waiter.set_result(device)
+            probed = probed or key == device.ip
 
         entry = self.hass.config_entries.async_entry_for_domain_unique_id(
             DOMAIN, fingerprint
@@ -229,6 +242,9 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
         if owner is not None and (owner.source == SOURCE_IGNORE or owner.disabled_by):
             # Left untracked, so it counts as new once that entry is removed.
             self._controller.remove_device(device)
+            return False
+        if is_new and probed and entry is None:
+            # Left untracked, so the address is dequeued once the probe ends.
             return False
         if entry is None or entry.state not in (
             ConfigEntryState.LOADED,
@@ -268,29 +284,65 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
             device := self._controller.get_device_by_fingerprint(fingerprint)
         ) is not None:
             return device
+        return await self._async_wait_for_reply(fingerprint, ip)
 
-        waiter = self._waiters[fingerprint] = self.hass.loop.create_future()
+    async def async_probe(self, ip: str) -> GoveeDevice | None:
+        """Return the lamp that answers a scan sent to the address."""
+        return await self._async_wait_for_reply(ip, ip)
+
+    async def _async_wait_for_reply(
+        self, key: str, ip: str | None
+    ) -> GoveeDevice | None:
+        """Scan, also at the address, and wait for the reply of a lamp or an address."""
+        if (pending := self._waiters.get(key)) is not None:
+            # Its owner resolves it, with None once it gives up.
+            return await asyncio.shield(pending)
+        waiter = self._waiters[key] = self.hass.loop.create_future()
         try:
-            if ip is not None:
+            # The library already scans the address of a lamp it found through the queue.
+            if ip is not None and not self._is_manual_address(ip):
                 self._controller.add_device_to_discovery_queue(ip)
             # Queueing alone waits for the next discovery interval.
             self._controller.send_discovery_message()
             async with asyncio.timeout(DISCOVERY_TIMEOUT):
-                return await waiter
-        except OSError, TimeoutError:
+                # Shielded, so the timeout does not cancel it for those who joined.
+                return await asyncio.shield(waiter)
+        except TimeoutError:
+            # The reply can arrive in the same loop pass as the timeout.
+            return waiter.result() if waiter.done() else None
+        except OSError:
             return None
         finally:
-            del self._waiters[fingerprint]
-            # Dequeueing an address also makes the library forget a lamp
-            # tracked there, which could be another entry's.
-            if ip is not None and self._controller.get_device_by_ip(ip) is None:
+            del self._waiters[key]
+            if not waiter.done():
+                waiter.set_result(None)
+            # Dequeueing an address also makes the library forget a lamp it
+            # found there through the queue, which could be another entry's.
+            if ip is not None and not self._is_manual_address(ip):
                 self._controller.remove_device_from_discovery_queue(ip)
+
+    def _is_manual_address(self, ip: str) -> bool:
+        """Return if the lamp tracked at the address was found through the queue."""
+        return (
+            device := self._controller.get_device_by_ip(ip)
+        ) is not None and device.is_manual
 
     async def async_scan(self) -> list[GoveeDevice]:
         """Scan and return the answering lamps that have no config entry."""
         started = dt_util.utcnow()
-        self._controller.send_discovery_message()
-        await asyncio.sleep(DISCOVERY_TIMEOUT)
+        heard = asyncio.Event()
+        self._scans.add(heard)
+        try:
+            self._controller.send_discovery_message()
+            async with asyncio.timeout(DISCOVERY_TIMEOUT):
+                await heard.wait()
+                while heard.is_set():
+                    heard.clear()
+                    await asyncio.sleep(SCAN_SETTLE_TIME)
+        except TimeoutError:
+            pass
+        finally:
+            self._scans.discard(heard)
         configured = {
             entry.unique_id for entry in self.hass.config_entries.async_entries(DOMAIN)
         }
