@@ -20,7 +20,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import Platform, TargetKey, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -214,6 +214,35 @@ async def test_ed_number_entities(
         salt_entry.entity_id,
         30,
         [("set_attribute", "salt_setting", 30)],
+        device,
+    )
+
+
+async def test_set_value_custom_unit(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+) -> None:
+    """Test the value is rounded to the device's step when the unit is changed."""
+    device = _ed_device()
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.NUMBER]):
+        await setup_integration(hass, config_entry, device)
+
+    entity_id = entity_entries(hass, config_entry)[
+        f"{TEST_DEVICE_ID}_leak_water_protection_value"
+    ].entity_id
+    entity_registry.async_update_entity_options(
+        entity_id, NUMBER_DOMAIN, {"unit_of_measurement": UnitOfVolume.GALLONS}
+    )
+    await hass.async_block_till_done()
+
+    # 145.3 gal is 550.02 L
+    await _assert_service_call(
+        hass,
+        entity_id,
+        145.3,
+        [("set_attribute", "leak_water_protection_value", 550)],
         device,
     )
 

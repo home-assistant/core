@@ -1,6 +1,7 @@
 """Test Home Assistant unit conversion utility functions."""
 
 import inspect
+import itertools
 
 import pytest
 
@@ -1370,6 +1371,17 @@ def get_unit_floored_log_ratio(
     ratio = converter.get_unit_floored_log_ratio(from_unit, to_unit)
     assert ratio == expected
     assert converter.get_unit_floored_log_ratio(to_unit, from_unit) == 1 / ratio
+
+
+@pytest.mark.parametrize("converter", _ALL_CONVERTERS)
+def test_is_proportional(converter: type[BaseUnitConverter]) -> None:
+    """Test a conversion is proportional if it only multiplies by the unit ratio."""
+    for from_unit, to_unit in itertools.product(_ALL_CONVERTERS[converter], repeat=2):
+        ratio = converter.get_unit_ratio(from_unit, to_unit)
+        only_multiplies = [
+            converter.convert(value, from_unit, to_unit) for value in (3, 40)
+        ] == pytest.approx([3 / ratio, 40 / ratio], rel=1e-9, abs=0)
+        assert converter.is_proportional(from_unit, to_unit) == only_multiplies
 
 
 @pytest.mark.parametrize("converter", _CONVERTED_VALUE)

@@ -186,6 +186,12 @@ class BaseUnitConverter:
 
     @classmethod
     @lru_cache
+    def is_proportional(cls, from_unit: str | None, to_unit: str | None) -> bool:
+        """Return true if converting only multiplies a value by the unit ratio."""
+        return not cls._are_unit_inverses(from_unit, to_unit)
+
+    @classmethod
+    @lru_cache
     def _are_unit_inverses(cls, from_unit: str | None, to_unit: str | None) -> bool:
         """Return true if one unit is an inverse but not the other."""
         return (from_unit in cls._UNIT_INVERSES) != (to_unit in cls._UNIT_INVERSES)
@@ -729,6 +735,13 @@ class SpeedConverter(BaseUnitConverter):
         return lambda value: None if value is None else convert(value)
 
     @classmethod
+    @lru_cache
+    @override
+    def is_proportional(cls, from_unit: str | None, to_unit: str | None) -> bool:
+        """Return true if converting only multiplies a value by the unit ratio."""
+        return from_unit == to_unit or UnitOfSpeed.BEAUFORT not in (from_unit, to_unit)
+
+    @classmethod
     def _converter_factory(
         cls, from_unit: str | None, to_unit: str | None
     ) -> Callable[[float], float]:
@@ -827,6 +840,13 @@ class TemperatureConverter(BaseUnitConverter):
             return lambda value: value
         convert = cls._converter_factory(from_unit, to_unit)
         return lambda value: None if value is None else convert(value)
+
+    @classmethod
+    @lru_cache
+    @override
+    def is_proportional(cls, from_unit: str | None, to_unit: str | None) -> bool:
+        """Return true if converting only multiplies a value by the unit ratio."""
+        return from_unit == to_unit
 
     @classmethod
     def _converter_factory(

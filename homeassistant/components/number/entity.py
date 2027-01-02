@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 import dataclasses
 import logging
-from math import ceil, floor
+from math import ceil, floor, isclose, log10, remainder
 from typing import TYPE_CHECKING, Any, Self, final, override
 
 from propcache.api import cached_property
@@ -58,6 +58,19 @@ def floor_decimal(value: float, precision: float = 0) -> float:
     """
     factor = 10**precision
     return floor(value * factor) / factor
+
+
+def _drop_noise(value: float) -> float:
+    """Drop floating point noise, like in 2.2 * 100 = 220.00000000000003.
+
+    Returns the nearest whole number, or else the number with 12 digits, if only
+    noise separates the value from it.
+    """
+    for rounded in (float(f"{value:.0f}"), float(f"{value:.12g}")):
+        # A unit conversion is off by less than 1e-15
+        if isclose(rounded, value, rel_tol=2e-15):
+            return rounded
+    return value
 
 
 CACHED_PROPERTIES_WITH_ATTR_ = {
@@ -115,11 +128,15 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         max_value = self._convert_to_state_value(
             self.native_max_value, ceil_decimal, device_class
         )
+        if self.native_step and (ratio := self._get_state_ratio(device_class)):
+            # Sliders count their steps from the shown min, so it is not rounded.
+            # The rounded one is still accepted.
+            min_value = max(min_value, _drop_noise(self.native_min_value * ratio))
         return {
             NumberEntityCapabilityAttribute.MIN: min_value,
             NumberEntityCapabilityAttribute.MAX: max_value,
             NumberEntityCapabilityAttribute.STEP: self._calculate_step(
-                min_value, max_value
+                min_value, max_value, device_class
             ),
             NumberEntityCapabilityAttribute.MODE: self.mode,
         }
@@ -198,12 +215,19 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @final
     def step(self) -> float:
         """Return the increment/decrement step."""
-        return self._calculate_step(self.min_value, self.max_value)
+        return self._calculate_step(self.min_value, self.max_value, self.device_class)
 
-    def _calculate_step(self, min_value: float, max_value: float) -> float:
+    def _calculate_step(
+        self,
+        min_value: float,
+        max_value: float,
+        device_class: NumberDeviceClass | None,
+    ) -> float:
         """Return the increment/decrement step."""
         if (native_step := self.native_step) is not None:
-            return native_step
+            if (ratio := self._get_state_ratio(device_class)) is None:
+                return native_step
+            return _drop_noise(native_step * ratio)
         step = DEFAULT_STEP
         value_range = abs(max_value - min_value)
         if value_range != 0:
@@ -378,6 +402,14 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
             value_s = str(value)
             prec = len(value_s) - value_s.index(".") - 1 if "." in value_s else 0
+            # Min and max stay coarse, so a max of 360 days can be set as 52 weeks
+            if (
+                method is round
+                and (native_step := self.native_step or 0) > 0
+                and (ratio := self._get_state_ratio(device_class))
+            ):
+                # Round to a quarter of a step or less, so no step is rounded away
+                prec = max(prec, ceil(log10(4 / (native_step * ratio))))
 
             # Suppress ValueError (Could not convert value to float)
             with suppress(ValueError):
@@ -390,6 +422,30 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 return method(value_new, prec)
 
         return value
+
+    def _get_state_ratio(self, device_class: NumberDeviceClass | None) -> float | None:
+        """Return the factor to convert from the native to the configured unit.
+
+        Returns None if both units are the same or the conversion is not a plain
+        multiplication, like between °C and °F.
+        """
+        # device_class is checked first since most of the time we can avoid
+        # the unit conversion
+        if device_class not in UNIT_CONVERTERS:
+            return None
+
+        native_unit_of_measurement = self.__native_unit_of_measurement_compat
+        unit_of_measurement = self.unit_of_measurement
+        converter = UNIT_CONVERTERS[device_class]
+        if (
+            native_unit_of_measurement == unit_of_measurement
+            or not converter.is_proportional(
+                native_unit_of_measurement, unit_of_measurement
+            )
+        ):
+            return None
+
+        return converter.get_unit_ratio(unit_of_measurement, native_unit_of_measurement)
 
     def convert_to_native_value(self, value: float) -> float:
         """Convert a value to the number's native unit."""
@@ -405,10 +461,26 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 assert native_unit_of_measurement
                 assert unit_of_measurement
 
-            return UNIT_CONVERTERS[device_class].converter_factory(
+            native_value: float = UNIT_CONVERTERS[device_class].converter_factory(
                 unit_of_measurement,
                 native_unit_of_measurement,
             )(value)
+            # Other conversions, like between °C and °F, are left as they are
+            if not self._get_state_ratio(device_class):
+                return native_value
+
+            native_value = _drop_noise(native_value)
+            if (native_step := self.native_step or 0) > 0:
+                # The state is rounded: 3660 s is shown as 1.017 h, which is 3661.2 s.
+                # Browsers send up to 15 digits, like 1.14285714285714 weeks for 8 days.
+                # Set the nearest multiple of the step in both cases.
+                offset = remainder(native_value, native_step)
+                nearest = _drop_noise(native_value - offset)
+                if abs(offset) < native_step / 1e6 or (
+                    value == self._convert_to_state_value(nearest, round, device_class)
+                ):
+                    return nearest
+            return native_value
 
         return value
 
