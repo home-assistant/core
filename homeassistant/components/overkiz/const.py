@@ -35,6 +35,18 @@ from homeassistant.const import (
 DOMAIN: Final = "overkiz"
 LOGGER: logging.Logger = logging.getLogger(__package__)
 
+# Seconds to wait before each retry of a command that did not reach its device,
+# backing off so short interference is caught early and longer ones ridden out
+COMMAND_RETRY_DELAYS: Final = (5, 10, 20, 40, 90)
+# Spread retries so devices that failed together don't all transmit at once
+COMMAND_RETRY_JITTER: Final = 0.2
+# No retry is sent later than this many seconds after the original command
+COMMAND_RETRY_TIMEOUT: Final = 300
+# Failed commands in a row before a cover flagged on the local API is unavailable
+MAX_COMMAND_FAILURES: Final = len(COMMAND_RETRY_DELAYS) + 1
+# A position change beyond this while a retry waits means the cover was moved
+COMMAND_RETRY_POSITION_TOLERANCE: Final = 5
+
 CONF_API_TYPE: Final = "api_type"
 CONF_HUB: Final = "hub"
 CONF_GATEWAY_ID: Final = "gateway_id"
