@@ -211,6 +211,10 @@
     "service_calls_not_allowed": {
       "description": "The ESPHome device attempted to perform a Home Assistant action, but this functionality is not enabled.\n\nIf you trust this device and want to allow it to perform Home Assistant action, you can enable this functionality in the options flow.",
       "title": "{name} is not permitted to perform Home Assistant actions"
+    },
+    "voice_assistant_speaker_deprecated": {
+      "description": "The voice assistant on {name} plays its responses on a speaker (`speaker:` under `voice_assistant:` in its ESPHome configuration), and Home Assistant streams the responses to it. This is deprecated, and {name} will stop playing voice assistant responses when support for it is removed.\n\nIf {name} runs firmware made by someone else, update it to the latest version. If you made its ESPHome configuration yourself, add a media player with the `speaker` platform, replace `speaker:` under `voice_assistant:` with `media_player:` set to that media player, and install the new firmware on {name}.",
+      "title": "Use a media player for the voice assistant on {name}"
     }
   },
   "options": {
