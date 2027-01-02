@@ -132,6 +132,37 @@
 # ---
 # name: test_tool_exposure
   dict({
+    'marketplace__add_custom_repository': dict({
+      'annotations': dict({
+        'destructive': False,
+        'idempotent': False,
+        'open_world': True,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'category': dict({
+            'description': 'The category of the content',
+            'enum': list([
+              'integration',
+              'plugin',
+              'template',
+              'theme',
+            ]),
+            'type': 'string',
+          }),
+          'repository': dict({
+            'description': "The GitHub address or the 'owner/name' of the repository",
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository',
+        ]),
+        'type': 'object',
+      }),
+    }),
     'marketplace__get_info': dict({
       'annotations': dict({
         'destructive': False,
@@ -267,6 +298,27 @@
             'type': 'string',
           }),
         }),
+        'type': 'object',
+      }),
+    }),
+    'marketplace__remove_custom_repository': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': False,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'repository_id': dict({
+            'description': 'The ID of the repository',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository_id',
+        ]),
         'type': 'object',
       }),
     }),
