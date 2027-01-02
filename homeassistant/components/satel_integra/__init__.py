@@ -28,6 +28,7 @@ from .const import (
 )
 from .coordinator import (
     SatelConfigEntry,
+    SatelIntegraClockCoordinator,
     SatelIntegraData,
     SatelIntegraOutputsCoordinator,
     SatelIntegraPartitionsCoordinator,
@@ -65,6 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SatelConfigEntry) -> Non
     coordinator_partitions = SatelIntegraPartitionsCoordinator(hass, entry, client)
     coordinator_system_status = SatelIntegraSystemStatusCoordinator(hass, entry, client)
     coordinator_temperatures = SatelIntegraTemperaturesCoordinator(hass, entry, client)
+    coordinator_clock = SatelIntegraClockCoordinator(hass, entry, client)
 
     for coordinator in (
         coordinator_zones,
@@ -72,6 +74,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SatelConfigEntry) -> Non
         coordinator_partitions,
         coordinator_system_status,
         coordinator_temperatures,
+        coordinator_clock,
     ):
         coordinator.setup()
 
@@ -92,6 +95,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SatelConfigEntry) -> Non
         coordinator_partitions=coordinator_partitions,
         coordinator_system_status=coordinator_system_status,
         coordinator_temperatures=coordinator_temperatures,
+        coordinator_clock=coordinator_clock,
     )
 
     async def async_close_connection(event: Event) -> None:
