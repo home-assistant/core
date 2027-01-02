@@ -1048,16 +1048,22 @@ async def _test_capabilities(
     expected_stream_types_with_webrtc_provider: set[StreamType],
     expected_two_way_audio: bool = False,
     expected_two_way_audio_with_webrtc_provider: bool = False,
+    expected_full_duplex_audio: bool = False,
+    expected_full_duplex_audio_with_webrtc_provider: bool = False,
 ) -> None:
     """Test camera capabilities."""
     await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    async def test(expected_types: set[StreamType], two_way_audio: bool) -> None:
+    async def test(
+        expected_types: set[StreamType], two_way_audio: bool, full_duplex: bool
+    ) -> None:
         camera_obj = get_camera_from_entity_id(hass, entity_id)
         capabilities = camera_obj.camera_capabilities
         assert capabilities == camera.CameraCapabilities(
-            expected_types, two_way_audio=two_way_audio
+            expected_types,
+            two_way_audio=two_way_audio,
+            full_duplex_audio=full_duplex,
         )
 
         # Request capabilities through WebSocket
@@ -1073,16 +1079,20 @@ async def _test_capabilities(
         assert msg["result"] == {
             "frontend_stream_types": ANY,
             "two_way_audio": two_way_audio,
+            "full_duplex_audio": full_duplex,
         }
         assert sorted(msg["result"]["frontend_stream_types"]) == sorted(expected_types)
 
-    await test(expected_stream_types, expected_two_way_audio)
+    await test(
+        expected_stream_types, expected_two_way_audio, expected_full_duplex_audio
+    )
 
     # Test with WebRTC provider
     await _register_test_webrtc_provider(hass)
     await test(
         expected_stream_types_with_webrtc_provider,
         expected_two_way_audio_with_webrtc_provider,
+        expected_full_duplex_audio_with_webrtc_provider,
     )
 
 
@@ -1202,6 +1212,71 @@ async def test_camera_capabilities_two_way_audio_preview_feature_toggled(
         hass, DOMAIN, PREVIEW_FEATURE_TWO_WAY_AUDIO, False
     )
     assert not cam.camera_capabilities.two_way_audio
+
+
+@pytest.mark.parametrize(
+    (
+        "declared",
+        "preview_feature_enabled",
+        "expected_two_way_audio",
+        "expected_full_duplex",
+    ),
+    [
+        pytest.param(
+            {"two_way_audio": True, "full_duplex_audio": True},
+            True,
+            True,
+            True,
+            id="full_duplex",
+        ),
+        pytest.param(
+            {"two_way_audio": True, "full_duplex_audio": True},
+            False,
+            False,
+            False,
+            id="full_duplex_preview_disabled",
+        ),
+        pytest.param(
+            {"two_way_audio": True},
+            True,
+            True,
+            False,
+            id="half_duplex",
+        ),
+        pytest.param(
+            {"full_duplex_audio": True},
+            True,
+            False,
+            False,
+            id="full_duplex_without_two_way_audio",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_test_webrtc_cameras")
+async def test_camera_capabilities_full_duplex_audio(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    declared: dict[str, bool],
+    preview_feature_enabled: bool,
+    expected_two_way_audio: bool,
+    expected_full_duplex: bool,
+) -> None:
+    """Test full duplex resolves only with declared two-way audio and labs."""
+    await _async_set_two_way_audio_preview_feature(hass, preview_feature_enabled)
+    cam = get_camera_from_entity_id(hass, "camera.async")
+    cam._attr_camera_entity_capabilities = camera.CameraEntityCapabilities(**declared)
+
+    await _test_capabilities(
+        hass,
+        hass_ws_client,
+        cam.entity_id,
+        {StreamType.WEB_RTC},
+        {StreamType.WEB_RTC},
+        expected_two_way_audio=expected_two_way_audio,
+        expected_two_way_audio_with_webrtc_provider=expected_two_way_audio,
+        expected_full_duplex_audio=expected_full_duplex,
+        expected_full_duplex_audio_with_webrtc_provider=expected_full_duplex,
+    )
 
 
 @pytest.mark.usefixtures("mock_test_webrtc_cameras", "register_test_provider")

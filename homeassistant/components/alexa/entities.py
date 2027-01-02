@@ -1243,30 +1243,29 @@ class CameraCapabilities(AlexaEntity):
             EntityStateAttribute.SUPPORTED_FEATURES, 0
         )
         if supported & camera.CameraEntityFeature.STREAM:
-            if self._supports_webrtc():
-                yield AlexaRTCSessionController(self.entity)
+            # Evaluated at discovery time only. A WebRTC provider such as
+            # go2rtc that registers later is not picked up until Alexa
+            # discovers devices again.
+            if (
+                camera_entity := async_get_camera_entity(self.hass, self.entity_id)
+            ) is None:
+                _LOGGER.debug(
+                    "%s not found for AlexaRTCSessionController", self.entity_id
+                )
+            elif (
+                camera.StreamType.WEB_RTC
+                in (
+                    capabilities := camera_entity.camera_capabilities
+                ).frontend_stream_types
+            ):
+                yield AlexaRTCSessionController(
+                    self.entity, full_duplex=capabilities.full_duplex_audio
+                )
             if self._check_requirements() and self._supports_hls():
                 yield AlexaCameraStreamController(self.entity)
 
         yield AlexaEndpointHealth(self.hass, self.entity)
         yield Alexa(self.entity)
-
-    def _supports_webrtc(self) -> bool:
-        """Check if the camera can negotiate a WebRTC stream.
-
-        Evaluated at discovery time only. A WebRTC provider such as go2rtc that
-        registers later is not picked up until Alexa discovers devices again.
-        """
-        if (
-            camera_entity := async_get_camera_entity(self.hass, self.entity_id)
-        ) is None:
-            _LOGGER.debug("%s not found for AlexaRTCSessionController", self.entity_id)
-            return False
-
-        return (
-            camera.StreamType.WEB_RTC
-            in camera_entity.camera_capabilities.frontend_stream_types
-        )
 
     def _supports_hls(self) -> bool:
         """Check if the camera can play an HLS stream.
