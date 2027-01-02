@@ -437,12 +437,13 @@ async def test_failed_login_attempts_counter(
     app.middlewares.append(mock_auth)
 
     client = await aiohttp_client(app)
+    invalid_auth_headers = {"Authorization": "Bearer invalid"}
 
-    resp = await client.get("/auth_false")
+    resp = await client.get("/auth_false", headers=invalid_auth_headers)
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert app[KEY_FAILED_LOGIN_ATTEMPTS][remote_ip] == 1
 
-    resp = await client.get("/auth_false")
+    resp = await client.get("/auth_false", headers=invalid_auth_headers)
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert app[KEY_FAILED_LOGIN_ATTEMPTS][remote_ip] == 2
 
@@ -456,13 +457,72 @@ async def test_failed_login_attempts_counter(
     assert resp.status == HTTPStatus.OK
     assert app[KEY_FAILED_LOGIN_ATTEMPTS][remote_ip] == 0
 
-    resp = await client.get("/auth_false")
+    resp = await client.get("/auth_false", headers=invalid_auth_headers)
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert app[KEY_FAILED_LOGIN_ATTEMPTS][remote_ip] == 1
 
-    resp = await client.get("/auth_false")
+    resp = await client.get("/auth_false", headers=invalid_auth_headers)
     assert resp.status == HTTPStatus.UNAUTHORIZED
     assert app[KEY_FAILED_LOGIN_ATTEMPTS][remote_ip] == 2
+
+
+@pytest.mark.parametrize(
+    ("path", "headers", "expected_status"),
+    [
+        pytest.param("/api/", {}, HTTPStatus.UNAUTHORIZED, id="no_credentials"),
+        pytest.param(
+            "/api/?next=authSig", {}, HTTPStatus.UNAUTHORIZED, id="authsig_as_value"
+        ),
+        pytest.param(
+            "/api/",
+            {"Authorization": "Bearer invalid"},
+            HTTPStatus.FORBIDDEN,
+            id="invalid_token",
+        ),
+        pytest.param(
+            "/api/",
+            {"Authorization": "invalid"},
+            HTTPStatus.FORBIDDEN,
+            id="malformed_header",
+        ),
+        pytest.param(
+            "/api/?authSig=invalid", {}, HTTPStatus.FORBIDDEN, id="invalid_signature"
+        ),
+    ],
+)
+async def test_only_requests_with_credentials_are_banned(
+    hass: HomeAssistant,
+    aiohttp_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    headers: dict[str, str],
+    expected_status: HTTPStatus,
+) -> None:
+    """Test requests without credentials are reported but do not lead to a ban."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                http.CONF_IP_BAN_ENABLED: True,
+                http.CONF_LOGIN_ATTEMPTS_THRESHOLD: 2,
+            }
+        },
+    )
+    assert await async_setup_component(hass, "api", {})
+    mock_real_ip(hass.http.app)("200.201.202.204")
+
+    with patch("homeassistant.components.http.ban.open", mock_open(), create=True):
+        client = await aiohttp_client(hass.http.app)
+        for _ in range(2):
+            resp = await client.get(path, headers=headers)
+            assert resp.status == HTTPStatus.UNAUTHORIZED
+
+        resp = await client.get(path, headers=headers)
+
+    assert resp.status == expected_status
+    assert "Login attempt or request with invalid authentication" in caplog.text
+    assert "http-login" in async_get_persistent_notifications(hass)
 
 
 @pytest.mark.parametrize(
