@@ -18,13 +18,16 @@ from homeassistant.components.marketplace.const import (
     DOMAIN,
     SIGNAL_REPOSITORY_INSTALLED,
 )
+from homeassistant.components.marketplace.critical import (
+    async_create_critical_repository_issue,
+)
 from homeassistant.components.marketplace.enums import RepositoryCategory
 from homeassistant.components.marketplace.exceptions import MarketplaceError
 from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.components.marketplace.utils.storage import async_save_to_storage
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import llm
+from homeassistant.helpers import issue_registry as ir, llm
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 
@@ -46,6 +49,7 @@ INSTALL_REPOSITORY_TOOL = "marketplace__install_repository"
 UNINSTALL_REPOSITORY_TOOL = "marketplace__uninstall_repository"
 ADD_CUSTOM_REPOSITORY_TOOL = "marketplace__add_custom_repository"
 REMOVE_CUSTOM_REPOSITORY_TOOL = "marketplace__remove_custom_repository"
+ACKNOWLEDGE_CRITICAL_REPOSITORY_TOOL = "marketplace__acknowledge_critical_repository"
 
 REPOSITORY_CUSTOM = "hacs-test-org/integration-basic-custom"
 REPOSITORY_OLD_NAME = "hacs-test-org/old-name"
@@ -124,6 +128,7 @@ async def test_tool_exposure(
         UNINSTALL_REPOSITORY_TOOL,
         ADD_CUSTOM_REPOSITORY_TOOL,
         REMOVE_CUSTOM_REPOSITORY_TOOL,
+        ACKNOWLEDGE_CRITICAL_REPOSITORY_TOOL,
     ]
     assert {
         tool.name: {
@@ -953,6 +958,45 @@ async def test_remove_custom_repository_from_the_catalog(
     assert marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID) is not None
 
 
+@pytest.mark.usefixtures("init_integration")
+async def test_acknowledge_critical_repository(
+    hass: HomeAssistant, hass_admin_user: MockUser, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test acknowledging the removal of a critical repository."""
+    await async_save_to_storage(hass, "critical", [CRITICAL_REPOSITORY])
+    async_create_critical_repository_issue(hass, CRITICAL_REPOSITORY)
+    issue_id = "critical_repository_critical/repository"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    result = await _async_call_tool(
+        hass,
+        hass_admin_user.id,
+        ACKNOWLEDGE_CRITICAL_REPOSITORY_TOOL,
+        {"repository": "critical/repository"},
+    )
+
+    assert result == {"critical": [CRITICAL_REPOSITORY | {"acknowledged": True}]}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_acknowledge_critical_repository_unknown(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test a repository that is not critical."""
+    await async_save_to_storage(hass, "critical", [CRITICAL_REPOSITORY])
+
+    with pytest.raises(
+        HomeAssistantError, match="is not in the list of critical repositories"
+    ):
+        await _async_call_tool(
+            hass,
+            hass_admin_user.id,
+            ACKNOWLEDGE_CRITICAL_REPOSITORY_TOOL,
+            {"repository": "other/repository"},
+        )
+
+
 @pytest.mark.parametrize(
     ("tool_name", "args"),
     [
@@ -974,6 +1018,11 @@ async def test_remove_custom_repository_from_the_catalog(
             id="add_category",
         ),
         pytest.param(REMOVE_CUSTOM_REPOSITORY_TOOL, {}, id="remove_without_id"),
+        pytest.param(
+            ACKNOWLEDGE_CRITICAL_REPOSITORY_TOOL,
+            {},
+            id="acknowledge_without_repository",
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")

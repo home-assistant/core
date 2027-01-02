@@ -127,6 +127,9 @@
     "core_repository": {
       "message": "The integrations of Home Assistant itself come with Home Assistant, there is nothing to add."
     },
+    "critical_repository_not_found": {
+      "message": "{repository} is not in the list of critical repositories."
+    },
     "device_of_the_marketplace": {
       "message": "Cannot remove the service of the Marketplace itself."
     },

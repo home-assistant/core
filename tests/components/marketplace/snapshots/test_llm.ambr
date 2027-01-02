@@ -132,6 +132,27 @@
 # ---
 # name: test_tool_exposure
   dict({
+    'marketplace__acknowledge_critical_repository': dict({
+      'annotations': dict({
+        'destructive': True,
+        'idempotent': True,
+        'open_world': False,
+        'read_only': False,
+      }),
+      'parameters': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'repository': dict({
+            'description': "The 'owner/name' of the critical repository",
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'repository',
+        ]),
+        'type': 'object',
+      }),
+    }),
     'marketplace__add_custom_repository': dict({
       'annotations': dict({
         'destructive': False,

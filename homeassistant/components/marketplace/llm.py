@@ -22,6 +22,7 @@ from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .base import MarketplaceManager, async_get_marketplace
 from .const import DOMAIN, SIGNAL_REPOSITORY_INSTALLED
+from .critical import async_acknowledge_critical_repository
 from .enums import RepositoryCategory
 from .exceptions import MarketplaceError, RepositoryBusyError, RepositoryExistsError
 from .repositories.base import Repository
@@ -746,6 +747,56 @@ class RemoveCustomRepositoryTool(Tool):
         )
 
 
+class AcknowledgeCriticalRepositoryTool(Tool):
+    """LLM Tool to acknowledge the removal of a critical repository."""
+
+    name = "marketplace__acknowledge_critical_repository"
+    title = "Acknowledge critical Marketplace repository"
+    description = (
+        "Store that the user has seen that the Marketplace removed a "
+        "repository for a critical reason. 'repository' is the name from "
+        "'critical' of marketplace__list_removed_repositories. This also "
+        "removes the repair issue of the removal. First tell the user the "
+        "reason and the link of the removal, and only call this after the "
+        "user confirmed that they have seen it. It returns the critical "
+        "repositories after the change."
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "repository",
+                description="The 'owner/name' of the critical repository",
+            ): str,
+        }
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+    integration = DOMAIN
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Acknowledge the removal and return the critical repositories."""
+        async_get_marketplace(hass)
+        repository = self.parameters(tool_input.tool_args)["repository"]
+        critical = await async_load_from_storage(hass, "critical") or []
+        if all(stored["repository"] != repository for stored in critical):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="critical_repository_not_found",
+                translation_placeholders={"repository": repository},
+            )
+        return ToolResult(
+            data={
+                "critical": list[JsonValueType](
+                    await async_acknowledge_critical_repository(hass, repository)
+                )
+            }
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -765,5 +816,6 @@ def async_get_tools(
             UninstallRepositoryTool(),
             AddCustomRepositoryTool(),
             RemoveCustomRepositoryTool(),
+            AcknowledgeCriticalRepositoryTool(),
         ]
     )
