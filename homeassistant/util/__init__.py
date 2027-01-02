@@ -15,6 +15,7 @@ import slugify as unicode_slug
 from .dt import as_local, utcnow
 
 RE_SANITIZE_FILENAME = re.compile(r"(~|\.\.|/|\\)")
+# Match "~" anywhere or a path segment consisting only of two or more dots
 RE_SANITIZE_PATH = re.compile(r"(~|(?:\A|(?<=[/\\]))\.{2,}(?=\Z|[/\\]))")
 
 
