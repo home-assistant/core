@@ -2,8 +2,10 @@
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from functools import partial
 import logging
 import time
 from typing import Any, override
@@ -18,6 +20,7 @@ from bosch_shc_camera_client.cameras import (
 )
 from bosch_shc_camera_client.client import BoschCameraClient
 from bosch_shc_camera_client.cloud import cloud_set_camera_light
+from bosch_shc_camera_client.live_sessions import LiveSessions
 from bosch_shc_camera_client.settings import (
     DEFAULT_WHITE_BALANCE,
     AudioSettings,
@@ -36,7 +39,7 @@ from bosch_shc_camera_client.states import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -44,7 +47,9 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
     OAuth2Session,
     async_get_config_entry_implementation,
 )
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.ssl import create_no_verify_ssl_context
 
 from .const import DOMAIN
 
@@ -100,6 +105,60 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         self._motion_unreachable: set[str] = set()
         self._snapshots: dict[str, tuple[float, bytes | None]] = {}
         self._snapshot_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._stream_listeners: dict[
+            str,
+            tuple[Callable[[str | None], None], Callable[[], Awaitable[None]]],
+        ] = {}
+        # Cameras with an entity that the last camera list no longer had.
+        self.delisted_ids: set[str] = set()
+        self.live_sessions = LiveSessions(
+            async_get_clientsession(hass),
+            self.async_get_access_token,
+            create_task=self._create_live_task,
+            call_later=self._call_later,
+            # Building the context reads the CA store, which blocks.
+            create_ssl_context=partial(
+                hass.async_add_executor_job, create_no_verify_ssl_context
+            ),
+            on_auth_error=partial(config_entry.async_start_reauth_if_available, hass),
+            token_errors=(HomeAssistantError,),
+        )
+
+    @callback
+    def async_add_stream_listener(
+        self,
+        camera_id: str,
+        session_changed: Callable[[str | None], None],
+        stop_stream: Callable[[], Awaitable[None]],
+    ) -> CALLBACK_TYPE:
+        """Register the camera entity that owns the stream of a camera."""
+        self._stream_listeners[camera_id] = (session_changed, stop_stream)
+
+        @callback
+        def remove() -> None:
+            self._stream_listeners.pop(camera_id, None)
+
+        return remove
+
+    @callback
+    def async_session_changed(self, camera_id: str, url: str | None) -> None:
+        """Tell the camera entity about a renewed or ended session."""
+        if listener := self._stream_listeners.get(camera_id):
+            listener[0](url)
+
+    def _create_live_task[_T](
+        self, coroutine: Coroutine[Any, Any, _T], name: str
+    ) -> asyncio.Task[_T]:
+        return self.config_entry.async_create_background_task(
+            self.hass, coroutine, f"{DOMAIN} {name}"
+        )
+
+    def _call_later(self, delay: float, action: Callable[[], None]) -> CALLBACK_TYPE:
+        @callback
+        def run(_now: datetime) -> None:
+            action()
+
+        return async_call_later(self.hass, delay, run)
 
     @override
     async def _async_setup(self) -> None:
@@ -120,11 +179,27 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         return str(self._oauth_session.token[CONF_ACCESS_TOKEN])
 
     @override
+    async def async_shutdown(self) -> None:
+        """Close the live sessions and stop updating."""
+        await super().async_shutdown()
+        await self.live_sessions.async_close_all()
+
+    @override
     async def _async_update_data(self) -> dict[str, Camera]:
         """Fetch the camera list."""
         started = self._write_seq
         try:
             cameras = await self._client.list_cameras()
+            # Closed before the states call, whose failure would skip it.
+            listed_ids = {camera.id for camera in cameras}
+            # A preloaded worker would otherwise keep retrying the closed proxy.
+            # Marked first: no new stream may open while the old one stops.
+            self.delisted_ids = self._stream_listeners.keys() - listed_ids
+            for camera_id in self.delisted_ids:
+                if listener := self._stream_listeners.get(camera_id):
+                    await listener[1]()
+            for camera_id in self.live_sessions.camera_ids - listed_ids:
+                await self.live_sessions.async_close(camera_id)
             states = await self._client.get_camera_account_states()
         except BoschCameraAuthError as err:
             raise ConfigEntryAuthFailed(

@@ -9,6 +9,7 @@
   "documentation": "https://www.home-assistant.io/integrations/bosch_smart_camera",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
+  "loggers": ["bosch_shc_camera_client"],
   "quality_scale": "bronze",
   "requirements": ["bosch-shc-camera-client==0.8.4"]
 }
