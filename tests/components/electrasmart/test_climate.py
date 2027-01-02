@@ -1,6 +1,8 @@
 """Tests for the Electra Smart climate entity."""
 
 from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from electrasmart.api import ElectraApiError, WriteResult
@@ -16,6 +18,7 @@ from homeassistant.components.climate import (
     SWING_HORIZONTAL,
     SWING_OFF,
     SWING_VERTICAL,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -23,13 +26,16 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.electrasmart.climate import ATTR_LAST_MODE
 from homeassistant.components.electrasmart.const import (
+    DOMAIN,
     PRESET_NONE,
     PRESET_SHABAT,
     SCAN_INTERVAL_SEC,
 )
-from homeassistant.const import STATE_UNAVAILABLE, TargetKey
+from homeassistant.components.electrasmart.store import ATTR_MACS, SAVE_DELAY
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity_registry import EntityRegistry, RegistryEntryDisabler
 
 from . import async_advance_to_next_poll
 
@@ -195,6 +201,409 @@ async def test_set_preset_mode(
 
     mock_device.set_shabat_mode.assert_called_once_with(shabat)
     mock_api.set_state.assert_awaited_once_with(mock_device)
+
+
+async def _async_setup_climate(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_api: Mock,
+) -> None:
+    """Set up the integration with the climate platform only.
+
+    Used where the device the entity is built on has to be arranged before the
+    entry is set up: the setup telemetry is what says whether the unit reports
+    the Shabat flag, so it cannot be changed after a fixture has loaded it.
+    """
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_a_preset_the_unit_does_not_report_is_refused(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A request for a flag the unit does not report is refused.
+
+    A flag that is not reported has nothing to switch: the preset is not offered
+    (see the preset-list test) and the core refuses a request that names it.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    mock_device.set_shabat_mode = Mock()
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    with pytest.raises(
+        ServiceValidationError,
+        match="Preset mode Shabat is not valid",
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: PRESET_SHABAT,
+            },
+            blocking=True,
+        )
+
+    mock_device.set_shabat_mode.assert_not_called()
+    mock_api.set_state.assert_not_awaited()
+
+
+async def test_a_preset_off_is_not_refused_for_a_unit_without_the_flag(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Turning the preset off on a unit without the flag is a no-op.
+
+    Such a unit never had Shabat on, and the library leaves a flag the unit does
+    not report where it found it, so this request changes nothing instead of
+    failing: only asking for Shabat on a unit that has no Shabat is refused.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    mock_device.set_shabat_mode = Mock()
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
+        },
+        blocking=True,
+    )
+
+    mock_device.set_shabat_mode.assert_called_once_with(False)
+    mock_api.set_state.assert_awaited_once_with(mock_device)
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == PRESET_NONE
+    )
+
+
+async def test_the_shabat_preset_is_offered_once_the_unit_reports_it(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: EntityRegistry,
+) -> None:
+    """A unit is offered the preset once it reports the flag.
+
+    A unit that does not report the Shabat flag has nothing to switch, so the
+    preset is not offered - and a later poll that reports it adds it.
+    """
+    shabat: dict[str, Any] = {"value": None}
+    mock_device.get_shabat_mode = Mock(side_effect=lambda: shabat["value"])
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE]
+
+    shabat["value"] = False
+    await async_advance_to_next_poll(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+    # The registry holds the preset too, so registering the entity with it does
+    # not need a second update to add it.
+    assert entity_registry.async_get(ENTITY_ID).capabilities[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+
+async def test_a_poll_that_stops_reporting_the_flag_keeps_the_preset_offered(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The offered preset is not retracted by telemetry that omits the flag.
+
+    A capability that appears and disappears with the telemetry would churn the
+    entity registry, and a unit does not lose the flag it reported, so it stays
+    offered - a request made while the telemetry carries no flag is refused by
+    the check the command runs.
+    """
+    shabat: dict[str, Any] = {"value": False}
+    mock_device.get_shabat_mode = Mock(side_effect=lambda: shabat["value"])
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+    shabat["value"] = None
+    await async_advance_to_next_poll(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+
+async def test_a_preset_the_flag_stopped_being_reported_is_refused(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A unit that no longer carries the flag it reported refuses the preset.
+
+    The preset stays offered once the unit has reported the flag, but telemetry
+    can stop carrying it, and a unit with no flag has no Shabat to switch: the
+    request is refused rather than written into a state that does not carry it.
+    """
+    shabat: dict[str, Any] = {"value": False}
+    mock_device.get_shabat_mode = Mock(side_effect=lambda: shabat["value"])
+    mock_device.set_shabat_mode = Mock()
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+    shabat["value"] = None
+    await async_advance_to_next_poll(hass, freezer)
+
+    with pytest.raises(
+        ServiceValidationError,
+        match="The air conditioner Living Room does not report the Shabat mode",
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_PRESET_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: PRESET_SHABAT,
+            },
+            blocking=True,
+        )
+
+    mock_device.set_shabat_mode.assert_not_called()
+    mock_api.set_state.assert_not_awaited()
+
+
+async def test_a_reported_flag_keeps_the_preset_across_a_reload(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """The Shabat flag the unit reported is stored and restored.
+
+    A unit does not lose the flag it reported, and a reload whose telemetry
+    omits it must not take the preset away: the flag comes back from what the
+    entity stored rather than being learned again from one poll.
+    """
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+    # The telemetry stops carrying the flag the unit had reported.
+    mock_device.get_shabat_mode = Mock(return_value=None)
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+
+async def test_an_upgrade_does_not_inherit_the_preset_from_the_old_capability(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    entity_registry: EntityRegistry,
+) -> None:
+    """An upgraded installation keeps the preset only where it was reported.
+
+    The version before this one offered the Shabat preset to every unit, so the
+    registry of an installation coming from it advertises a capability its unit
+    may never have reported. What counts is the flag this entity stored, never
+    what the entry it is rebuilt from says.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    entity_registry.async_get_or_create(
+        CLIMATE_DOMAIN,
+        DOMAIN,
+        mock_device.mac,
+        suggested_object_id="living_room",
+        capabilities={
+            ClimateEntityCapabilityAttribute.PRESET_MODES: [PRESET_NONE, PRESET_SHABAT]
+        },
+    )
+
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert hass.states.get(ENTITY_ID).attributes[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE]
+    assert entity_registry.async_get(ENTITY_ID).capabilities[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE]
+
+
+async def test_a_flag_first_reported_while_the_entity_is_disabled_is_kept(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    entity_registry: EntityRegistry,
+) -> None:
+    """A flag first reported while the entity is disabled is still recorded.
+
+    A disabled entity is never added, so an observation taken once the entity is
+    added would never be taken at all. It is taken before registration instead,
+    and the preset is offered again when the entity comes back: the unit
+    reported it, whatever its entity happens to be doing.
+    """
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    # The unit starts reporting the flag, but the entity is disabled, so the
+    # setup that would store the observation never adds it.
+    mock_device.get_shabat_mode = Mock(return_value=True)
+    entity_registry.async_update_entity(
+        ENTITY_ID, disabled_by=RegistryEntryDisabler.USER
+    )
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+    assert entity_registry.async_get(ENTITY_ID).capabilities[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+
+async def test_the_reported_flag_is_kept_where_it_does_not_expire(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The flag the unit reported is kept outside the expiring restore state.
+
+    Stored restore state stops being saved for an entity that has not been added
+    for a week, so a unit left disabled for longer than that would lose the flag
+    on the next restart. The record is the integration's own storage instead.
+    """
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass_storage[f"electrasmart.shabat.{config_entry.entry_id}"]["data"] == {
+        ATTR_MACS: [mock_device.mac]
+    }
+
+
+async def test_a_unit_with_nothing_stored_keeps_its_mode_unset(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A unit with no mode to report and nothing stored keeps none.
+
+    A legacy unit reports the mode it was running in only while it runs, so a
+    unit that is off and idle has no mode in its telemetry, and an entity with
+    nothing stored has none to fall back on - across a reload as well.
+    """
+    mock_device.current_mode = None
+    mock_device.get_last_mode = Mock(return_value=None)
+
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert mock_device.current_mode is None
+    assert ATTR_LAST_MODE not in hass.states.get(ENTITY_ID).attributes
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_device.current_mode is None
+    assert ATTR_LAST_MODE not in hass.states.get(ENTITY_ID).attributes
+
+
+async def test_a_disabled_entity_keeps_the_preset_in_its_registry_entry(
+    hass: HomeAssistant,
+    mock_api: Mock,
+    mock_device: Mock,
+    config_entry: MockConfigEntry,
+    entity_registry: EntityRegistry,
+) -> None:
+    """A disabled entity keeps the preset the unit reported in the registry.
+
+    A disabled entity is never added, so a flag read once it has been added
+    cannot put the preset back: its registry entry is written before that, and
+    it is the only write a disabled entity ever gets.
+    """
+    await _async_setup_climate(hass, config_entry, mock_api)
+
+    assert entity_registry.async_get(ENTITY_ID).capabilities[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
+
+    # The unit comes back reporting nothing, and the entity is not added again.
+    mock_device.get_shabat_mode = Mock(return_value=None)
+    entity_registry.async_update_entity(
+        ENTITY_ID, disabled_by=RegistryEntryDisabler.USER
+    )
+
+    with (
+        patch(
+            "homeassistant.components.electrasmart.ElectraAPI", return_value=mock_api
+        ),
+        patch("homeassistant.components.electrasmart.PLATFORMS", [Platform.CLIMATE]),
+    ):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entity_registry.async_get(ENTITY_ID).capabilities[
+        ClimateEntityCapabilityAttribute.PRESET_MODES
+    ] == [PRESET_NONE, PRESET_SHABAT]
 
 
 @pytest.mark.usefixtures("setup_integration")

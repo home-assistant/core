@@ -50,5 +50,10 @@
         "name": "Wi-Fi signal"
       }
     }
+  },
+  "exceptions": {
+    "shabat_unsupported": {
+      "message": "The air conditioner {name} does not report the Shabat mode, so it cannot be set."
+    }
   }
 }

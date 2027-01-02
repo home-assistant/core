@@ -24,13 +24,14 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import PRESET_NONE, PRESET_SHABAT
+from .const import DOMAIN, PRESET_NONE, PRESET_SHABAT
 from .coordinator import ElectraSmartConfigEntry, ElectraSmartCoordinator
 from .entity import ElectraEntity
+from .store import ElectraShabatStore
 
 FAN_ELECTRA_TO_HASS = {
     OperationMode.FAN_SPEED_AUTO: FAN_AUTO,
@@ -101,10 +102,13 @@ async def async_setup_entry(
 ) -> None:
     """Add Electra AC devices."""
     coordinator = entry.runtime_data
+    shabat_store = ElectraShabatStore(hass, entry)
+    await shabat_store.async_load()
 
     _LOGGER.debug("Discovered %i Electra devices", len(coordinator.api.devices))
     async_add_entities(
-        ElectraClimateEntity(coordinator, device) for device in coordinator.api.devices
+        ElectraClimateEntity(coordinator, device, shabat_store)
+        for device in coordinator.api.devices
     )
 
 
@@ -120,10 +124,14 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     _attr_name = None
 
     def __init__(
-        self, coordinator: ElectraSmartCoordinator, device: ElectraAirConditioner
+        self,
+        coordinator: ElectraSmartCoordinator,
+        device: ElectraAirConditioner,
+        shabat_store: ElectraShabatStore,
     ) -> None:
         """Initialize Electra climate entity."""
         super().__init__(coordinator, device)
+        self._shabat_store = shabat_store
         self._attr_unique_id = device.mac
         self._attr_supported_features = (
             ClimateEntityFeature.TARGET_TEMPERATURE
@@ -146,14 +154,32 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             self._attr_swing_modes = swing_modes
             self._attr_supported_features |= ClimateEntityFeature.SWING_MODE
 
-        self._attr_preset_modes = [
-            PRESET_NONE,
-            PRESET_SHABAT,
-        ]
+        # What an earlier run recorded; this setup's own telemetry is taken in
+        # async_prepare_to_add_to_hass, before the registry entry is written.
+        self._shabat_reported = shabat_store.reports(device.mac)
+        self._attr_preset_modes = (
+            [PRESET_NONE, PRESET_SHABAT] if self._shabat_reported else [PRESET_NONE]
+        )
 
         self._was_available = True
 
         _LOGGER.debug("Added %s Electra AC device", device.name)
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Offer the preset wherever the unit has been seen to report it.
+
+        The observation is taken here, before registration, rather than once
+        the entity is added: a disabled entity is never added, and the registry
+        entry is written before ``async_added_to_hass`` runs.
+        """
+        if self._device.get_shabat_mode() is not None:
+            self._shabat_store.remember(self._device.mac)
+
+        self._shabat_reported = self._shabat_store.reports(self._device.mac)
+        self._attr_preset_modes = (
+            [PRESET_NONE, PRESET_SHABAT] if self._shabat_reported else [PRESET_NONE]
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -287,6 +313,16 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
             PRESET_SHABAT if self._device.get_shabat_mode() else PRESET_NONE
         )
 
+        if self._device.get_shabat_mode() is not None:
+            # Once reported - by the unit or by an earlier run - the flag stays
+            # offered: a poll that omits it is telemetry, not a capability lost.
+            self._shabat_reported = True
+            self._shabat_store.remember(self._device.mac)
+
+        self._attr_preset_modes = (
+            [PRESET_NONE, PRESET_SHABAT] if self._shabat_reported else [PRESET_NONE]
+        )
+
         # ``hvac_mode`` is ``off`` while the unit is off, which hides the mode
         # it will turn back on to. That mode is not in the cloud payload once
         # the unit is off and idle, so report the one the entity last saw, and
@@ -335,6 +371,13 @@ class ElectraClimateEntity(ElectraEntity, ClimateEntity, RestoreEntity):
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set Preset mode."""
+        if preset_mode == PRESET_SHABAT and self._device.get_shabat_mode() is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="shabat_unsupported",
+                translation_placeholders={"name": self._device.name},
+            )
+
         if preset_mode == PRESET_SHABAT:
             self._device.set_shabat_mode(True)
         else:
