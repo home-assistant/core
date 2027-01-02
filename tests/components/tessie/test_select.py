@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from syrupy.assertion import SnapshotAssertion
 from tesla_fleet_api.const import EnergyExportMode, EnergyOperationMode
-from tesla_fleet_api.exceptions import UnsupportedVehicle
+from tesla_fleet_api.exceptions import InvalidRequest, UnsupportedVehicle
 
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .common import ERROR_UNKNOWN, TEST_RESPONSE, assert_entities, setup_platform
+from .common import TEST_RESPONSE, assert_entities, setup_platform
 
 
 async def test_select(
@@ -36,7 +36,7 @@ async def test_select(
     # Test changing select
     entity_id = "select.test_seat_heater_left"
     with patch(
-        "homeassistant.components.tessie.select.set_seat_heat",
+        "tesla_fleet_api.tessie.Vehicle.set_seat_heat",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -48,9 +48,7 @@ async def test_select(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
-    assert mock_set.call_args[1]["seat"] == "front_left"
-    assert mock_set.call_args[1]["level"] == 1
+        mock_set.assert_awaited_once_with(seat="front_left", level=1)
     assert hass.states.get(entity_id) == snapshot(name=SelectService.SELECT_OPTION)
 
     # Test site operation mode
@@ -94,7 +92,7 @@ async def test_select(
     # Test changing select
     entity_id = "select.test_seat_cooler_left"
     with patch(
-        "homeassistant.components.tessie.select.set_seat_cool",
+        "tesla_fleet_api.tessie.Vehicle.set_seat_cool",
         return_value=TEST_RESPONSE,
     ) as mock_set:
         await hass.services.async_call(
@@ -106,21 +104,19 @@ async def test_select(
             },
             blocking=True,
         )
-        mock_set.assert_called_once()
-    assert mock_set.call_args[1]["seat"] == "front_left"
-    assert mock_set.call_args[1]["level"] == 1
+        mock_set.assert_awaited_once_with(seat="front_left", level=1)
 
 
 async def test_errors(hass: HomeAssistant) -> None:
-    """Tests unknown error is handled."""
+    """Test vehicle and energy select command errors."""
 
     await setup_platform(hass, [Platform.SELECT])
 
-    # Test changing vehicle select with unknown error
+    invalid_request = InvalidRequest()
     with (
         patch(
-            "homeassistant.components.tessie.select.set_seat_heat",
-            side_effect=ERROR_UNKNOWN,
+            "tesla_fleet_api.tessie.Vehicle.set_seat_heat",
+            side_effect=invalid_request,
         ) as mock_set,
         pytest.raises(HomeAssistantError) as error,
     ):
@@ -133,10 +129,10 @@ async def test_errors(hass: HomeAssistant) -> None:
             },
             blocking=True,
         )
-    mock_set.assert_called_once()
-    assert error.value.__cause__ == ERROR_UNKNOWN
+    mock_set.assert_awaited_once_with(seat="front_left", level=1)
+    assert error.value.__cause__ == invalid_request
     assert error.value.translation_domain == "tessie"
-    assert error.value.translation_key == "cannot_connect"
+    assert error.value.translation_key == "command_failed"
 
     # Test changing energy select with unknown error
     with (

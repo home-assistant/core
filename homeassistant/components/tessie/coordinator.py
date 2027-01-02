@@ -12,7 +12,6 @@ from tesla_fleet_api.tessie import EnergySite, Vehicle
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -52,8 +51,6 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hass: HomeAssistant,
         config_entry: TessieConfigEntry,
         api: Vehicle,
-        api_key: str,
-        vin: str,
         data: dict[str, Any],
     ) -> None:
         """Initialize Tessie Data Update Coordinator."""
@@ -65,9 +62,6 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=TESSIE_SYNC_INTERVAL),
         )
         self.api = api
-        self.api_key = api_key
-        self.vin = vin
-        self.session = async_get_clientsession(hass)
         self.data = flatten(data)
 
     @override

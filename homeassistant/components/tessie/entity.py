@@ -1,8 +1,7 @@
 """Tessie parent entity class."""
 
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable
-from inspect import isawaitable
+from collections.abc import Awaitable
 from typing import Any, override
 
 from homeassistant.core import callback
@@ -82,9 +81,6 @@ class TessieEntity(TessieBaseEntity):
     ) -> None:
         """Initialize common aspects of a Tessie vehicle entity."""
         self.api = vehicle.api
-        self.vin = vehicle.vin
-        self._session = vehicle.data_coordinator.session
-        self._api_key = vehicle.data_coordinator.api_key
         self._attr_unique_id = f"{vehicle.vin}-{key}"
         self._attr_device_info = vehicle.device
 
@@ -96,19 +92,8 @@ class TessieEntity(TessieBaseEntity):
             self.coordinator.data[key] = value
         self.async_write_ha_state()
 
-    async def run(
-        self,
-        command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
-        **kargs: Any,
-    ) -> None:
-        """Run a legacy tessie_api command function or awaitable Vehicle command."""
-        if not isawaitable(command):
-            command = command(
-                session=self._session,
-                vin=self.vin,
-                api_key=self._api_key,
-                **kargs,
-            )
+    async def run(self, command: Awaitable[dict[str, Any]]) -> None:
+        """Run a vehicle command."""
         await handle_vehicle_command(
             command, self.name if isinstance(self.name, str) else self.entity_id
         )
