@@ -173,10 +173,6 @@ class ContentDetails:
     container: Container | None = None
     message_id: str | None = None
 
-    def has_content(self) -> bool:
-        """Check if there is any text content."""
-        return any(detail.length > 0 for detail in self.citation_details)
-
     def __bool__(self) -> bool:
         """Check if there is any native metadata."""
         return (
@@ -608,7 +604,7 @@ class AnthropicDeltaStream:
             )
             return
         if isinstance(content_block, TextBlock):
-            self.on_text_block(content_block.text, content_block.citations)
+            self.on_text_block(content_block.text)
             return
         if isinstance(content_block, ThinkingBlock):
             self.on_thinking_block(content_block.thinking, content_block.signature)
@@ -656,17 +652,9 @@ class AnthropicDeltaStream:
         )
         self._current_tool_args = ""
 
-    def on_text_block(self, text: str, citations: list[TextCitation] | None) -> None:
+    def on_text_block(self, text: str) -> None:
         """Handle TextBlock."""
-        if (  # Do not start a new assistant content just for
-            # citations, concatenate consecutive blocks instead.
-            self._first_block
-            or (
-                not self._content_details.has_citations()
-                and citations is None
-                and self._content_details.has_content()
-            )
-        ):
+        if self._first_block:
             if self._content_details:
                 self._content_details.delete_empty()
                 self._buffer.append({"native": self._content_details})

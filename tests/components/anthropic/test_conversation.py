@@ -2730,6 +2730,91 @@ async def test_web_search_dynamic_filtering(
     assert mock_create_stream.call_args.kwargs["messages"] == snapshot
 
 
+@pytest.mark.usefixtures("mock_init_component")
+async def test_web_search_multiple_text_blocks(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """Test server-side text blocks are combined into a single assistant response."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        next(iter(mock_config_entry.subentries.values())),
+        data={
+            CONF_CHAT_MODEL: "claude-opus-4-7",
+            CONF_CODE_EXECUTION: True,
+            CONF_WEB_SEARCH: True,
+        },
+    )
+    await hass.async_block_till_done()
+
+    expected_speech = (
+        "The Pitt season 3 premieres January 7, 2027,"
+        " on HBO Max, with new episodes weekly."
+    )
+    mock_create_stream.return_value = [
+        (
+            *create_server_tool_use_block(
+                0,
+                "srvtoolu_test",
+                "web_search",
+                ['{"query": "The Pitt season 3 premiere"}'],
+            ),
+            *create_web_search_result_block(
+                1,
+                "srvtoolu_test",
+                [
+                    WebSearchResultBlock(
+                        type="web_search_result",
+                        title="The Pitt",
+                        url="https://www.example.com/the-pitt",
+                        encrypted_content="test",
+                    )
+                ],
+            ),
+            *create_content_block(2, ["The Pitt season ", "3 "]),
+            *create_content_block(3, ["premieres January ", "7, 2027"]),
+            *create_content_block(
+                4,
+                [", on HBO Max,"],
+                citations=[
+                    CitationsWebSearchResultLocation(
+                        type="web_search_result_location",
+                        cited_text="The Pitt returns on HBO Max",
+                        encrypted_index="AAA==",
+                        title="The Pitt",
+                        url="https://www.example.com/the-pitt",
+                    )
+                ],
+            ),
+            *create_content_block(5, [" with new episodes weekly", "."]),
+        )
+    ]
+
+    result = await conversation.async_converse(
+        hass,
+        "When does The Pitt season 3 premiere?",
+        None,
+        Context(),
+        agent_id=ENTITY_ID,
+    )
+
+    tools = mock_create_stream.call_args.kwargs["tools"]
+    assert [tool["type"] for tool in tools] == ["web_search_20260209"]
+    assert result.response.speech["plain"]["speech"] == expected_speech
+    chat_log = hass.data[conversation.chat_log.DATA_CHAT_LOGS][result.conversation_id]
+    assert len(chat_log.content) == 5
+    last_content = chat_log.content[-1]
+    assert isinstance(last_content, conversation.AssistantContent)
+    assert last_content.content == expected_speech
+    assert isinstance(last_content.native, ContentDetails)
+    citation_details = last_content.native.citation_details
+    assert len(citation_details) == 1
+    assert citation_details[0].index == 43
+    assert citation_details[0].length == 13
+    assert len(citation_details[0].citations) == 1
+
+
 @freeze_time("2025-10-31 12:00:00")
 @pytest.mark.usefixtures("mock_init_component")
 async def test_bash_code_execution(
