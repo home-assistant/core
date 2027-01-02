@@ -622,3 +622,21 @@ async def test_report_integration_domain(
             **{behavior: frame.ReportBehavior.ERROR},
             integration_domain=integration_domain,
         )
+
+
+@pytest.mark.usefixtures("hass", "mock_integration_frame")
+async def test_report_usage_skips_sys_modules_scan_when_already_reported(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test report_usage only scans sys.modules on the first report."""
+    with (
+        patch.object(frame, "_REPORTED_INTEGRATIONS", set()),
+        patch(
+            "homeassistant.helpers.frame._find_module_by_filename",
+            wraps=frame._find_module_by_filename,
+        ) as mock_find_module,
+    ):
+        for _ in range(3):
+            frame.report_usage("already_reported_usage")
+
+    assert mock_find_module.call_count == 1

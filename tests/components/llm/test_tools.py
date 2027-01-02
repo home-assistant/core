@@ -46,6 +46,7 @@ def _llm_context() -> llm.LLMContext:
 
 async def test_get_datetime_tool(hass: HomeAssistant) -> None:
     """Test the llm__GetDateTime tool is always offered and returns the current time."""
+    await hass.config.async_set_time_zone("America/New_York")
     llm_context = _llm_context()
     result = await llm_component.async_get_tools(hass, llm_context, "assist")
     tool = next(
@@ -60,9 +61,10 @@ async def test_get_datetime_tool(hass: HomeAssistant) -> None:
 
     assert response == llm.ToolResult(
         data={
+            "datetime": "2025-09-17T09:00:00-04:00",
             "date": "2025-09-17",
-            "time": "13:00:00",
-            "timezone": "UTC",
+            "time": "09:00:00",
+            "timezone": "EDT",
             "weekday": "Wednesday",
         }
     )

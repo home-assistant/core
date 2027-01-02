@@ -690,7 +690,7 @@ def get_media(
         parts = item_id.rstrip("/").split("/")
         parent_folder = "/".join(parts[:-1])
         matches = media_library.browse_by_idstring(
-            search_type, parent_folder, full_album_art_uri=True
+            search_type, parent_folder, full_album_art_uri=True, max_items=0
         )
         result = next(
             (item for item in matches if (item_id == item.item_id)),
@@ -710,7 +710,7 @@ def get_media(
         title = urllib.parse.unquote(splits[2]) if len(splits) > 2 else None
         browse_id_string = splits[0] + "/" + splits[1]
         matches = media_library.browse_by_idstring(
-            search_type, browse_id_string, full_album_art_uri=True
+            search_type, browse_id_string, full_album_art_uri=True, max_items=0
         )
         if title:
             result = next(

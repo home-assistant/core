@@ -87,8 +87,14 @@
     "invalid_part_index": {
       "message": "Invalid part index."
     },
+    "message_not_found": {
+      "message": "No message was found with UID {uid}."
+    },
     "seen_failed": {
       "message": "Marking message as seen failed with \"{error}\"."
+    },
+    "uid_validity_changed": {
+      "message": "The UID is no longer valid, because the IMAP server changed the UIDs of the messages in the folder."
     }
   },
   "options": {

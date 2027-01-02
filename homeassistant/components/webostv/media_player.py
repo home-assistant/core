@@ -5,8 +5,6 @@ from contextlib import suppress
 from http import HTTPStatus
 from typing import Any, cast, override
 
-from aiowebostv import WebOsTvWakeError
-
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
@@ -31,7 +29,6 @@ from .const import (
 )
 from .coordinator import WebOsTvConfigEntry
 from .entity import WebOsTvEntity, cmd
-from .triggers.turn_on import async_get_turn_on_trigger
 
 SUPPORT_WEBOSTV = (
     MediaPlayerEntityFeature.TURN_OFF
@@ -89,9 +86,7 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
 
         if (entry := self.registry_entry) and entry.device_id:
             self.async_on_remove(
-                self.coordinator.turn_on.async_register(
-                    self.hass, async_get_turn_on_trigger(entry.device_id)
-                )
+                self.coordinator.async_register_turn_on(entry.device_id)
             )
 
         if (
@@ -269,21 +264,7 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
     @override
     async def async_turn_on(self) -> None:
         """Turn on media player."""
-        if self.coordinator.turn_on:
-            await self.coordinator.turn_on.async_run(self.hass, self._context)
-        elif macs := self.coordinator.mac_addresses:
-            try:
-                if broadcast_address := self.coordinator.broadcast_address:
-                    await self._client.turn_on(
-                        macs, broadcast_address=broadcast_address
-                    )
-                else:
-                    await self._client.turn_on(macs)
-            except WebOsTvWakeError as error:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="wake_failed",
-                ) from error
+        await self.coordinator.async_wake(self._context)
 
     @cmd
     @override

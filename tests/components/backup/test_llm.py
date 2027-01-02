@@ -197,9 +197,9 @@ async def test_get_config(
                 "last_attempted_automatic_backup": "2024-11-13T04:45:00+01:00",
                 "last_completed_automatic_backup": "2024-11-12T04:45:00+01:00",
                 "last_completed_automatic_backup_size": 1024,
-                "last_attempted_manual_backup": None,
-                "last_completed_manual_backup": None,
-                "last_completed_manual_backup_size": None,
+                "last_attempted_manual_backup": "2024-11-14T02:00:00+01:00",
+                "last_completed_manual_backup": "2024-11-13T02:00:00+01:00",
+                "last_completed_manual_backup_size": 2048,
                 "schedule": {
                     "days": ["mon", "thu"],
                     "recurrence": "custom_days",

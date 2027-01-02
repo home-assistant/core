@@ -54,6 +54,8 @@ from .const import (
     BSH_OPERATION_STATE_PAUSE,
     BSH_OPERATION_STATE_READY,
     DOMAIN,
+    FAILED_REFRESH_RETRY_INITIAL_INTERVAL,
+    FAILED_REFRESH_RETRY_MAX_INTERVAL,
     FAVORITE_PROGRAMS,
     PROGRAM_PROGRESS_EVENT_KEYS,
     UNKNOWN_APPLIANCE_RETRY_AFTER,
@@ -752,8 +754,21 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             listener()
 
     @override
+    @callback
+    def _async_refresh_finished(self) -> None:
+        """Update the entities also after repeated failures.
+
+        An event can have made them available again after the previous failure.
+        """
+        if not self.last_update_success:
+            self.async_update_listeners()
+
+    @override
     async def _async_update_data(self) -> HomeConnectApplianceData:
         """Fetch data from Home Connect."""
+        # Events keep the data up to date, so only a failed refresh is retried
+        retry_interval = self.update_interval
+        self.update_interval = None
         while True:
             try:
                 try:
@@ -783,6 +798,12 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     translation_placeholders=get_dict_from_home_connect_error(error),
                 ) from error
             except HomeConnectError as error:
+                if not self._config_entry.pref_disable_polling:
+                    self.update_interval = (
+                        min(retry_interval * 2, FAILED_REFRESH_RETRY_MAX_INTERVAL)
+                        if retry_interval
+                        else FAILED_REFRESH_RETRY_INITIAL_INTERVAL
+                    )
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="fetch_api_error",

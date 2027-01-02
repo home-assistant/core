@@ -34,6 +34,13 @@ from .services import async_setup_services
 CONFIG_SCHEMA = cv.config_entry_only_config_schema("switchbot_cloud")
 
 _LOGGER = getLogger(__name__)
+
+# Devices whose webhook events only contain part of the status.
+PARTIAL_WEBHOOK_DEVICE_TYPES = {
+    "Plug Mini (EU)",
+    "Plug Mini (IT)",
+    ROBOT_VACUUM_K11_PRO,
+}
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
@@ -500,8 +507,8 @@ def _create_handle_webhook(
         coordinator = coordinators_by_id[device_mac]
         coordinator.webhook_subscription_listener(True)
         context = data["context"]
-        if context["deviceType"] == ROBOT_VACUUM_K11_PRO:
-            # Keep the last battery reading when an event only reports activity.
+        if context["deviceType"] in PARTIAL_WEBHOOK_DEVICE_TYPES:
+            # Keep the last readings that the event leaves out.
             context = (coordinator.data or {}) | context
         coordinator.async_set_webhook_data(context)
 

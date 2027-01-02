@@ -18,7 +18,6 @@ class ValloxEntity(CoordinatorEntity[ValloxDataUpdateCoordinator]):
         super().__init__(coordinator)
 
         self._device_uuid = self.coordinator.data.uuid
-        assert self.coordinator.config_entry is not None
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, str(self._device_uuid))},
             manufacturer=DEFAULT_NAME,

@@ -138,7 +138,6 @@
         "data": {
           "consider_home": "Seconds to wait before considering a device away",
           "dnsmasq": "The location of the dnsmasq.leases file in the router",
-          "interface": "The interface that you want statistics from (e.g. eth0, eth1 etc)",
           "require_ip": "Devices must have IP (for access point mode)",
           "track_unknown": "Track unknown / unnamed devices"
         }
