@@ -1,5 +1,31 @@
 {
   "entity": {
+    "binary_sensor": {
+      "overflow": {
+        "default": "mdi:water-check",
+        "state": {
+          "on": "mdi:water-alert"
+        }
+      },
+      "pump_active": {
+        "default": "mdi:water-pump-off",
+        "state": {
+          "on": "mdi:water-pump"
+        }
+      },
+      "valve_in_active": {
+        "default": "mdi:valve-closed",
+        "state": {
+          "on": "mdi:valve-open"
+        }
+      },
+      "valve_out_active": {
+        "default": "mdi:valve-closed",
+        "state": {
+          "on": "mdi:valve-open"
+        }
+      }
+    },
     "sensor": {
       "pump_pressure": {
         "default": "mdi:water-pump"
