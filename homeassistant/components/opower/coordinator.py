@@ -63,6 +63,7 @@ INTERVAL_COST_LOOKBACK = timedelta(days=60)
 # utilities with realtime usage support.
 FULL_UPDATE_INTERVAL = timedelta(hours=12)
 REALTIME_UPDATE_INTERVAL = timedelta(hours=1)
+RETRY_AFTER_CANNOT_CONNECT = timedelta(hours=1)
 
 type OpowerConfigEntry = ConfigEntry[OpowerCoordinator]
 
@@ -235,6 +236,7 @@ class OpowerData:
 @contextmanager
 def _handle_opower_errors(
     cannot_connect_key: str = "api_error",
+    retry_after: float | None = None,
 ) -> Iterator[None]:
     """Translate Opower auth and connection errors into coordinator exceptions."""
     try:
@@ -245,6 +247,7 @@ def _handle_opower_errors(
         raise UpdateFailed(
             translation_domain=DOMAIN,
             translation_key=cannot_connect_key,
+            retry_after=retry_after,
         ) from err
 
 
@@ -306,14 +309,19 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         self,
     ) -> dict[str, OpowerData]:
         """Fetch data from API endpoint."""
-        with _handle_opower_errors("login_error"):
+        retry_after = (
+            RETRY_AFTER_CANNOT_CONNECT.total_seconds()
+            if self.data is not None
+            else None
+        )
+        with _handle_opower_errors("login_error", retry_after=retry_after):
             # Login expires after a few minutes.
             # Given the infrequent updating (every 1h for realtime utilities,
             # every 12h otherwise) assume previous session has expired and
             # re-login.
             await self.api.async_login()
 
-        with _handle_opower_errors():
+        with _handle_opower_errors(retry_after=retry_after):
             try:
                 accounts = await self.api.async_get_accounts()
             except ApiException as err:
