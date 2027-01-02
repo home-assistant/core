@@ -16,6 +16,7 @@ ATTR_VAPID_PRV_KEY = "vapid_prv_key"
 ATTR_VAPID_EMAIL = "vapid_email"
 
 REGISTRATIONS_FILE = "html5_push_registrations.conf"
+SIGNAL_REGISTRATION_UPDATED = f"{DOMAIN}_registration_updated"
 DATA_REGISTRATIONS: HassKey[dict[str, Registration]] = HassKey(
     f"{DOMAIN}_registrations"
 )

@@ -31,6 +31,7 @@ from .const import (
     ATTR_TARGET,
     DATA_REGISTRATIONS_LOCK,
     DOMAIN,
+    SIGNAL_REGISTRATION_UPDATED,
 )
 from .entity import Registration
 from .issue import deprecated_event_bus
@@ -145,6 +146,7 @@ class HTML5PushRegistrationView(HomeAssistantView):
                     "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR
                 )
 
+        async_dispatcher_send(hass, SIGNAL_REGISTRATION_UPDATED, name)
         return self.json_message("Push notification subscriber registered.")
 
     def find_registration_name(
@@ -195,6 +197,7 @@ class HTML5PushRegistrationView(HomeAssistantView):
                     "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR
                 )
 
+        async_dispatcher_send(hass, SIGNAL_REGISTRATION_UPDATED, found)
         return self.json_message("Push notification subscriber unregistered.")
 
 
