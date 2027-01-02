@@ -150,6 +150,12 @@
     },
     "todo_update_item_failed": {
       "message": "Failed to update item {name} to Bring! list"
+    },
+    "item_label_match": {
+      "message": "Expected one open Bring! item named {item}."
+    },
+    "item_label_failed": {
+      "message": "Could not verify the Bring! item label."
     }
   },
   "selector": {
@@ -159,6 +165,13 @@
         "going_shopping": "I'm going shopping! - Last chance for adjustments",
         "shopping_done": "The shopping is done - Our fridge is well stocked",
         "urgent_message": "Attention! Attention! - We still urgently need: [Items]"
+      }
+    },
+    "bring_item_label": {
+      "options": {
+        "urgent": "Urgent",
+        "convenient": "If convenient",
+        "discounted": "On offer"
       }
     }
   },
@@ -190,6 +203,24 @@
         }
       },
       "name": "Send reaction"
+    },
+    "set_item_label": {
+      "name": "Set item label",
+      "description": "Sets or clears a label on an open item while preserving its other labels.",
+      "fields": {
+        "item": {
+          "name": "Item",
+          "description": "Exact name of the open item."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Purchase condition to change."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Whether to set or clear the label."
+        }
+      }
     }
   }
 }

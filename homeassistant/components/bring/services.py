@@ -130,3 +130,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
         },
         func="async_send_message",
     )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "set_item_label",
+        entity_domain=TODO_DOMAIN,
+        schema={
+            probatio.Required("item"): cv.string,
+            probatio.Required("label"): probatio.In(
+                ("urgent", "convenient", "discounted")
+            ),
+            probatio.Required("enabled"): cv.boolean,
+        },
+        func="async_set_item_label",
+    )
