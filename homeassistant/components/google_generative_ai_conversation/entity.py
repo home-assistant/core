@@ -333,7 +333,10 @@ def _format_schema(
             if schema.get("type") not in ("string", "number", "integer"):
                 continue
         elif key == "enum":
+            # Gemini rejects None enum values; nullable already covers null.
             val = [item for item in val if item is not None]
+            if not val:
+                continue
         elif key == "items":
             val = _format_schema(val, allow_undefined_objects=allow_undefined_objects)
         elif key == "properties":
