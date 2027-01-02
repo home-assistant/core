@@ -15,7 +15,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_DHCP_SOFTWARE, DOMAIN
+from .const import CONF_DHCP_SOFTWARE, CONF_SCOPE, DOMAIN, Scope
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator, async_get_ubus_data
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -110,6 +110,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
         data = {k: v for k, v in entry.data.items() if k != CONF_DHCP_SOFTWARE}
         hass.config_entries.async_update_entry(
             entry, data=data, version=2, minor_version=1
+        )
+    if entry.minor_version < 2:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_SCOPE: Scope.WIFI}, minor_version=2
         )
 
 

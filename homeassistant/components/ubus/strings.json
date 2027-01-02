@@ -5,9 +5,29 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "lan_acl_denied": "[%key:component::ubus::exceptions::lan_acl_denied::message%]",
+      "lan_error": "[%key:component::ubus::exceptions::lan_error::message%]",
+      "lan_not_installed": "[%key:component::ubus::exceptions::lan_not_installed::message%]",
+      "no_access_points": "[%key:component::ubus::exceptions::no_access_points::message%]",
+      "wifi_acl_denied": "[%key:component::ubus::exceptions::wifi_acl_denied::message%]",
+      "wifi_error": "[%key:component::ubus::exceptions::wifi_error::message%]",
+      "wifi_not_installed": "[%key:component::ubus::exceptions::wifi_not_installed::message%]"
     },
     "step": {
+      "no_arp_scan": {
+        "description": "The account can't use `arp-scan` on the router at {host}. Without it, only devices that recently exchanged data with the router or are connected to its own Wi-Fi are found. Many idle devices are reported as away while they are home.\n\nYou can continue and set up `arp-scan` on the router later. It is then used automatically.",
+        "title": "Continue without arp-scan?"
+      },
+      "scope": {
+        "data": {
+          "scope": "Devices to track"
+        },
+        "data_description": {
+          "scope": "Choose the whole network on your main router. Choose Wi-Fi only on an access point."
+        },
+        "description": "Choose which devices the router at {host} reports."
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
@@ -24,6 +44,15 @@
     }
   },
   "exceptions": {
+    "lan_acl_denied": {
+      "message": "The account used for the router at {host} is not allowed to read the clients on its network."
+    },
+    "lan_error": {
+      "message": "The router at {host} returned an error while reading the clients on its network."
+    },
+    "lan_not_installed": {
+      "message": "The router at {host} is missing the `rpcd-mod-file` or `rpcd-mod-luci` package, which are needed to read the clients on its network."
+    },
     "no_access_points": {
       "message": "The router at {host} has no enabled Wi-Fi access point."
     },
@@ -32,6 +61,9 @@
     },
     "wifi_error": {
       "message": "The router at {host} returned an error while reading its Wi-Fi clients."
+    },
+    "wifi_not_installed": {
+      "message": "The router at {host} is missing the `rpcd-mod-iwinfo` package, which is needed to read its Wi-Fi clients."
     }
   },
   "issues": {
@@ -42,6 +74,14 @@
     "yaml_import_invalid_auth": {
       "description": "The YAML configuration for OpenWrt (ubus) at `{host}` could not be imported because the credentials were rejected.\n\nPlease check the username and password in your `configuration.yaml`, then restart Home Assistant.",
       "title": "YAML import failed: invalid authentication"
+    }
+  },
+  "selector": {
+    "scope": {
+      "options": {
+        "lan": "All devices on the network",
+        "wifi": "Only devices connected to this device's Wi-Fi"
+      }
     }
   }
 }

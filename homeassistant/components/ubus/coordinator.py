@@ -7,7 +7,14 @@ from ipaddress import ip_address
 import logging
 from typing import Any, override
 
-from aioubus import CapabilityReason, PresenceSource, UbusClient, UbusError
+from aioubus import (
+    Capabilities,
+    CapabilityReason,
+    PresenceInput,
+    PresenceSource,
+    UbusClient,
+    UbusError,
+)
 from yarl import URL
 
 from homeassistant.config_entries import ConfigEntry
@@ -24,14 +31,26 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN, SIGNAL_CLIENTS_UPDATED
+from .const import (
+    CONF_SCOPE,
+    DEFAULT_SSL,
+    DEFAULT_VERIFY_SSL,
+    DOMAIN,
+    SIGNAL_CLIENTS_UPDATED,
+    Scope,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = timedelta(seconds=30)
-WIFI_ERRORS = {
-    CapabilityReason.NOT_APPLICABLE: "no_access_points",
-    CapabilityReason.ACL_DENIED: "wifi_acl_denied",
+SCOPE_SOURCES = {
+    Scope.WIFI: frozenset({PresenceSource.WIFI}),
+    Scope.LAN: frozenset(PresenceSource),
+}
+# Without this source, clients would wrongly be reported as away.
+REQUIRED_SOURCE = {
+    Scope.WIFI: PresenceSource.WIFI,
+    Scope.LAN: PresenceSource.NEIGHBOR,
 }
 
 type UbusConfigEntry = ConfigEntry[UbusDataUpdateCoordinator]
@@ -82,6 +101,20 @@ def async_get_ubus_data(hass: HomeAssistant) -> UbusData:
     return data
 
 
+def get_scope_error(capabilities: Capabilities, scope: Scope) -> str | None:
+    """Return the translation key of why the scope can't be tracked, if so."""
+    status = capabilities.sources[REQUIRED_SOURCE[scope]]
+    if status.usable:
+        return None
+    if status.reason is CapabilityReason.MISSING_DEPENDENCY:
+        status = capabilities.inputs[PresenceInput.NETWORK_DEVICES]
+    if status.reason is CapabilityReason.NOT_APPLICABLE:
+        return "no_access_points"
+    if status.reason in (CapabilityReason.ACL_DENIED, CapabilityReason.NOT_INSTALLED):
+        return f"{scope}_{status.reason}"
+    return f"{scope}_error"
+
+
 def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusClient:
     """Create a ubus client for the configured router.
 
@@ -108,13 +141,14 @@ def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusCli
 
 
 class UbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str | None]]):
-    """Fetch the authorized wireless clients from an OpenWrt router over ubus."""
+    """Fetch the clients in the entry's scope from an OpenWrt router over ubus."""
 
     config_entry: UbusConfigEntry
 
     def __init__(self, hass: HomeAssistant, config_entry: UbusConfigEntry) -> None:
         """Initialize the coordinator from a config entry."""
         self.host: str = config_entry.data[CONF_HOST]
+        self.scope = Scope(config_entry.data[CONF_SCOPE])
         self.client = async_create_client(hass, config_entry.data)
         self._names: dict[str, str] = {}
 
@@ -130,14 +164,13 @@ class UbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str | None]]):
     async def _async_update_data(self) -> dict[str, str | None]:
         """Return the currently connected devices keyed by MAC address."""
         try:
-            presence = await self.client.get_presence(sources={PresenceSource.WIFI})
+            presence = await self.client.get_presence(sources=SCOPE_SOURCES[self.scope])
         except UbusError as err:
             raise UpdateFailed(f"Error querying ubus at {self.host}: {err}") from err
-        status = presence.status.sources[PresenceSource.WIFI]
-        if not status.usable:
+        if error := get_scope_error(presence.status, self.scope):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
-                translation_key=WIFI_ERRORS.get(status.reason, "wifi_error"),
+                translation_key=error,
                 translation_placeholders={"host": self.host},
             )
         # A lease can expire while its client stays connected.
