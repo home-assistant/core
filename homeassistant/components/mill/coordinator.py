@@ -4,6 +4,7 @@ import asyncio
 from datetime import timedelta
 from http import HTTPStatus
 import logging
+from random import randint
 from typing import Any, cast, override
 
 from aiohttp import ClientError, ClientResponseError
@@ -116,6 +117,10 @@ class MillHistoricDataUpdateCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize global Mill data updater."""
         self.mill_data_connection = mill_data_connection
+        # Each installation picks its own time between 3 and 11 minutes past
+        # the hour, so that they do not all request statistics from the Mill
+        # API at the same moment, and stay clear of its busy first minutes.
+        self._offset = timedelta(seconds=randint(180, 660))
 
         super().__init__(
             hass,
@@ -128,9 +133,12 @@ class MillHistoricDataUpdateCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Update historic data via API."""
         now = dt_util.utcnow()
-        self.update_interval = (
-            timedelta(hours=1) + now.replace(minute=1, second=0) - now
-        )
+        next_update = now.replace(minute=0, second=0, microsecond=0) + self._offset
+        # A scheduled refresh can run up to a second early, so a time that is
+        # less than a minute away counts as reached.
+        if next_update - now < timedelta(minutes=1):
+            next_update += timedelta(hours=1)
+        self.update_interval = next_update - now
 
         recoder_instance = get_instance(self.hass)
         for dev_id, heater in self.mill_data_connection.devices.items():

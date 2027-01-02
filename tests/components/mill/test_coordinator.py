@@ -1,17 +1,22 @@
 """Test adding external statistics from Mill."""
 
-from unittest.mock import AsyncMock
+from datetime import timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from mill import Heater, Mill, Sensor
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from homeassistant.components.mill.const import DOMAIN
+from homeassistant.components.mill.const import CLOUD, DOMAIN
 from homeassistant.components.mill.coordinator import MillHistoricDataUpdateCoordinator
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+
+from . import setup_integration
 
 
 async def test_mill_historic_data(recorder_mock: Recorder, hass: HomeAssistant) -> None:
@@ -231,3 +236,63 @@ async def test_mill_historic_data_invalid_data(
 
     assert len(stats) == 1
     assert len(stats[statistic_id]) == 1
+
+
+@pytest.mark.parametrize(
+    ("now", "expected_interval"),
+    [
+        ("2024-12-03T12:05:00+00:00", timedelta(minutes=5)),
+        ("2024-12-03T12:10:00+00:00", timedelta(hours=1)),
+        ("2024-12-03T12:20:30+00:00", timedelta(minutes=49, seconds=30)),
+        # A refresh that runs just before its scheduled time
+        ("2024-12-03T12:09:59.500000+00:00", timedelta(hours=1, milliseconds=500)),
+    ],
+)
+async def test_mill_historic_data_update_time(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    now: str,
+    expected_interval: timedelta,
+) -> None:
+    """Test that historic data is fetched at the installation's own time."""
+    freezer.move_to(now)
+    mill_data_connection = Mill("", "", websession=AsyncMock())
+    mill_data_connection.devices = {}
+
+    with patch("homeassistant.components.mill.coordinator.randint", return_value=600):
+        coordinator = MillHistoricDataUpdateCoordinator(
+            hass,
+            MockConfigEntry(domain=DOMAIN),
+            mill_data_connection=mill_data_connection,
+        )
+    await coordinator._async_update_data()
+
+    assert coordinator.update_interval == expected_interval
+
+
+@pytest.mark.parametrize("connection_type", [CLOUD])
+async def test_mill_historic_data_fetched_once_per_hour(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_mill_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a set up entry fetches statistics once an hour at its own time."""
+    freezer.move_to("2024-12-03T12:00:00+00:00")
+    with patch("homeassistant.components.mill.coordinator.randint", return_value=600):
+        await setup_integration(hass, mock_config_entry)
+    fetch = mock_mill_client.fetch_historic_energy_usage
+    assert fetch.call_count == 1
+
+    for moment, expected_calls in (
+        ("2024-12-03T12:09:00+00:00", 1),
+        ("2024-12-03T12:10:01+00:00", 2),
+        ("2024-12-03T12:40:00+00:00", 2),
+        ("2024-12-03T13:10:01+00:00", 3),
+    ):
+        freezer.move_to(moment)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert fetch.call_count == expected_calls
