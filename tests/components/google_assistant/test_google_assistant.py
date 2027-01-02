@@ -7,6 +7,7 @@ from unittest.mock import patch
 from aiohttp.hdrs import AUTHORIZATION
 from aiohttp.test_utils import TestClient
 import pytest
+from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import core, setup
@@ -87,6 +88,29 @@ async def hass_fixture(hass: core.HomeAssistant) -> core.HomeAssistant:
     await setup.async_setup_component(hass, "demo", {})
 
     return hass
+
+
+async def test_sync_request_impersonated(
+    hass_fixture: core.HomeAssistant,
+    assistant_client: TestClient,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test requests are refused in an impersonation session."""
+    user = MockUser().add_to_hass(hass_fixture)
+    refresh_token = await hass_fixture.auth.async_create_refresh_token(
+        user, "https://example.com/", impersonator=hass_admin_user
+    )
+    access_token = hass_fixture.auth.async_create_access_token(refresh_token)
+
+    result = await assistant_client.post(
+        ga.const.GOOGLE_ASSISTANT_API_ENDPOINT,
+        data=json.dumps(
+            {"requestId": "1", "inputs": [{"intent": "action.devices.SYNC"}]}
+        ),
+        headers={AUTHORIZATION: f"Bearer {access_token}"},
+    )
+
+    assert result.status == HTTPStatus.FORBIDDEN
 
 
 async def test_sync_request(

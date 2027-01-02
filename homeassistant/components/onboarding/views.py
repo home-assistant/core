@@ -337,7 +337,11 @@ class IntegrationOnboardingView(_BaseOnboardingStepView):
                 )
 
             refresh_token = hass.auth.async_get_refresh_token(refresh_token_id)
-            if refresh_token is None or refresh_token.credential is None:
+            if (
+                refresh_token is None
+                or refresh_token.credential is None
+                or refresh_token.impersonator_user_id
+            ):
                 return self.json_message(
                     "Credentials for user not available", HTTPStatus.FORBIDDEN
                 )
