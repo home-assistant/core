@@ -18,6 +18,12 @@ from homeassistant.helpers import entity_registry as er
 from . import setup_integration, snapshot_smartthings_entities
 
 
+@pytest.fixture
+def platforms() -> list[Platform]:
+    """Return the platforms to set up."""
+    return [Platform.SCENE]
+
+
 async def test_all_entities(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,

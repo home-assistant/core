@@ -28,6 +28,12 @@ from . import (
 )
 
 
+@pytest.fixture
+def platforms() -> list[Platform]:
+    """Return the platforms to set up."""
+    return [Platform.VACUUM]
+
+
 async def test_all_entities(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,

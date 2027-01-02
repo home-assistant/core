@@ -22,7 +22,11 @@ from homeassistant.components.application_credentials import (
     ClientCredential,
     async_import_client_credential,
 )
-from homeassistant.components.smartthings import CONF_INSTALLED_APP_ID, OLD_DATA
+from homeassistant.components.smartthings import (
+    CONF_INSTALLED_APP_ID,
+    OLD_DATA,
+    PLATFORMS,
+)
 from homeassistant.components.smartthings.const import (
     CONF_APP_ID,
     CONF_LOCATION_ID,
@@ -30,11 +34,29 @@ from homeassistant.components.smartthings.const import (
     DOMAIN,
     SCOPES,
 )
-from homeassistant.const import CONF_ACCESS_TOKEN, CONF_CLIENT_ID, CONF_CLIENT_SECRET
+from homeassistant.const import (
+    CONF_ACCESS_TOKEN,
+    CONF_CLIENT_ID,
+    CONF_CLIENT_SECRET,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from . import DEVICE_FIXTURES, get_device_response, get_device_status, get_fixture_name
+
+
+@pytest.fixture
+def platforms() -> list[Platform]:
+    """Return the platforms to set up, which a test module can override."""
+    return PLATFORMS
+
+
+@pytest.fixture(autouse=True)
+def mock_platforms(platforms: list[Platform]) -> Generator[None]:
+    """Set up only the given platforms."""
+    with patch("homeassistant.components.smartthings.PLATFORMS", platforms):
+        yield
 
 
 @pytest.fixture
