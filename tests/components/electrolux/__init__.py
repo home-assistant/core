@@ -17,6 +17,7 @@ APPLIANCE_FIXTURES = [
     "pux_oven",
     "peacock_hob",
     "tumble_dryer",
+    "aeg_tumble_dryer",
     "dish_washer",
     "washing_machine",
     "washer_dryer",
