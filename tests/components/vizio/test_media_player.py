@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
-from unittest.mock import call, patch
+from unittest.mock import AsyncMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -560,6 +560,79 @@ async def test_services(
         None,
         RemoteKey.PAUSE,
     )
+
+
+@pytest.mark.parametrize(
+    ("initial_mute", "service", "service_data", "attribute", "expected"),
+    [
+        pytest.param(
+            "Off",
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED,
+            True,
+            id="mute",
+        ),
+        pytest.param(
+            "On",
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED,
+            False,
+            id="unmute",
+        ),
+        pytest.param(
+            "Off",
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.35},
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+            0.35,
+            id="volume_set",
+        ),
+        pytest.param(
+            "Off",
+            MediaPlayerService.VOLUME_UP,
+            {},
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+            0.51,
+            id="volume_up",
+        ),
+        pytest.param(
+            "Off",
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+            0.49,
+            id="volume_down",
+        ),
+    ],
+)
+async def test_volume_commands_update_state(
+    hass: HomeAssistant,
+    mock_tv_config_entry: MockConfigEntry,
+    mock_vizio: AsyncMock,
+    initial_mute: str,
+    service: MediaPlayerService,
+    service_data: dict[str, Any],
+    attribute: MediaPlayerEntityStateAttribute,
+    expected: bool | float,
+) -> None:
+    """Test volume and mute commands update the state without waiting for a poll."""
+    mock_vizio.get_settings.return_value = {
+        "volume": audio_setting("volume", 50),
+        "mute": audio_setting("mute", initial_mute),
+    }
+    await setup_integration(hass, mock_tv_config_entry)
+    assert hass.states.get(ENTITY_ID).attributes[attribute] != expected
+
+    await hass.services.async_call(
+        MP_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+        blocking=True,
+    )
+
+    assert hass.states.get(ENTITY_ID).attributes[attribute] == expected
 
 
 @pytest.mark.usefixtures("vizio_connect", "vizio_update")

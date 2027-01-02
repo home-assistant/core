@@ -366,6 +366,7 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
         else:
             await async_device_command(self._device.unmute())
             self._attr_is_volume_muted = False
+        self.async_write_ha_state()
 
     @override
     async def async_media_previous_track(self) -> None:
@@ -412,6 +413,7 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
             self._attr_volume_level = min(
                 1.0, self._attr_volume_level + self._volume_step / self._max_volume
             )
+            self.async_write_ha_state()
 
     @override
     async def async_volume_down(self) -> None:
@@ -422,6 +424,7 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
             self._attr_volume_level = max(
                 0.0, self._attr_volume_level - self._volume_step / self._max_volume
             )
+            self.async_write_ha_state()
 
     @override
     async def async_set_volume_level(self, volume: float) -> None:
@@ -430,6 +433,7 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
             self._device.set_volume(round(volume * self._max_volume))
         )
         self._attr_volume_level = volume
+        self.async_write_ha_state()
 
     @override
     async def async_media_play(self) -> None:
