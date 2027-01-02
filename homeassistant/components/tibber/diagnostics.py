@@ -19,7 +19,7 @@ async def async_get_config_entry_diagnostics(
             {
                 "last_data_timestamp": home.last_data_timestamp,
                 "has_active_subscription": home.has_active_subscription,
-                "has_real_time_consumption": home.has_real_time_consumption,
+                "has_real_time_consumption": bool(home.live_event_devices),
                 "last_cons_data_timestamp": home.last_cons_data_timestamp,
                 "country": home.country,
             }
