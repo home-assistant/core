@@ -1,6 +1,7 @@
 """Class for integration repositories."""
 
 from collections.abc import Awaitable, Callable
+import contextlib
 from functools import partial
 from pathlib import Path
 import sys
@@ -14,11 +15,14 @@ from homeassistant import components
 from homeassistant.helpers import system_state
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import (
+    MARKETPLACE_MARKER,
     PACKAGE_CUSTOM_COMPONENTS,
     IntegrationNotLoaded,
     async_clear_custom_components_cache,
+    async_forget_marketplace_integration,
     async_get_custom_components,
     async_get_loaded_integration,
+    async_mark_marketplace_integration,
     async_mount_config_dir,
 )
 from homeassistant.util.json import json_loads_object
@@ -32,6 +36,7 @@ from ..exceptions import (
 )
 from ..utils.decode import decode_content
 from ..utils.decorator import concurrent
+from ..utils.file_system import async_run_to_completion
 from ..utils.filters import get_first_directory_in_directory
 from ..utils.logger import LOGGER
 from ..utils.url import github_raw_file, ref_version
@@ -124,6 +129,24 @@ def _check_loadable_manifest(directory: Path, domain: str | None) -> None:
         )
 
 
+def write_marketplace_marker(custom_components: str, domain: str) -> bool:
+    """Mark the integration as installed from the Marketplace.
+
+    Returns False when what is there was not installed by the Marketplace.
+
+    The domain can come from storage, so it is validated again. What a symlink
+    points at, another integration for one, is not what was installed.
+    """
+    directory = Path(custom_components, _validated_domain(domain))
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+
+    # Only ever creates the file, which does not follow a symlink in its place
+    with contextlib.suppress(FileExistsError):
+        (directory / MARKETPLACE_MARKER).touch(exist_ok=False)
+    return True
+
+
 class IntegrationRepository(Repository):
     """Integration repository."""
 
@@ -192,6 +215,7 @@ class IntegrationRepository(Repository):
     async def async_post_installation(self) -> None:
         """Run post installation steps."""
         self.pending_restart = True
+        async_mark_marketplace_integration(self.marketplace.hass, str(self.data.domain))
         try:
             found = await self.reload_custom_components()
             if self.data.config_flow:
@@ -214,9 +238,18 @@ class IntegrationRepository(Repository):
 
     @override
     async def async_check_written_content(self) -> None:
-        """Refuse an integration the loader would not load."""
+        """Refuse an integration the loader would not load, mark one it would."""
         await self.marketplace.hass.async_add_executor_job(
             _check_loadable_manifest, Path(self.content.path.local), self.data.domain
+        )
+        # Part of the content, the old content comes back when it can not be written
+        await async_run_to_completion(
+            self.marketplace.hass,
+            partial(
+                write_marketplace_marker,
+                f"{self.marketplace.core.config_path}/custom_components",
+                str(self.data.domain),
+            ),
         )
 
     @override
@@ -235,6 +268,10 @@ class IntegrationRepository(Repository):
         # Code this run loaded keeps running until a restart, and so does
         # an integration only set up from YAML
         loaded = self._known_to_the_loader()
+        if self.data.domain:
+            async_forget_marketplace_integration(
+                self.marketplace.hass, self.data.domain
+            )
         await self.reload_custom_components()
         self.pending_restart = loaded or not self.data.config_flow
 

@@ -63,6 +63,7 @@ from homeassistant.components.marketplace.repositories.base import (
 )
 from homeassistant.components.marketplace.repositories.integration import (
     IntegrationRepository,
+    write_marketplace_marker,
 )
 from homeassistant.components.marketplace.repositories.plugin import PluginRepository
 from homeassistant.components.marketplace.repositories.theme import ThemeRepository
@@ -3564,6 +3565,12 @@ async def test_failed_version_lookup_ends_the_progress(
     ] == [10, False]
 
 
+INTEGRATION_FILES = [
+    "custom_components/example/.marketplace",
+    "custom_components/example/manifest.json",
+]
+
+
 def _archive_without_content(repository: str) -> bytes:
     """Return an archive that leaves the content out, like export-ignore does."""
     return _zip_bytes({f"{repository.split('/')[1]}-1.0.0/README.md": ""})
@@ -3577,14 +3584,14 @@ def _archive_without_content(repository: str) -> bytes:
             REPOSITORY_INTEGRATION,
             f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/1.0.0/hacs.json",
             {"status": HTTPStatus.NOT_FOUND},
-            ["custom_components/example/manifest.json"],
+            INTEGRATION_FILES,
             id="no-hacs-json",
         ),
         pytest.param(
             REPOSITORY_INTEGRATION,
             MANIFEST_URL,
             {"status": HTTPStatus.SERVICE_UNAVAILABLE},
-            ["custom_components/example/manifest.json"],
+            INTEGRATION_FILES,
             id="unreadable-hacs-json",
         ),
         pytest.param(
@@ -3592,21 +3599,21 @@ def _archive_without_content(repository: str) -> bytes:
             f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/1.0.0"
             "/custom_components/example/manifest.json",
             {"status": HTTPStatus.NOT_FOUND},
-            ["custom_components/example/manifest.json"],
+            INTEGRATION_FILES,
             id="no-manifest-json",
         ),
         pytest.param(
             REPOSITORY_INTEGRATION,
             f"https://github.com/{REPOSITORY_INTEGRATION}/archive/refs/tags/1.0.0.zip",
             {"content": b"not a zip archive"},
-            ["custom_components/example/manifest.json"],
+            INTEGRATION_FILES,
             id="broken-archive",
         ),
         pytest.param(
             REPOSITORY_INTEGRATION,
             f"https://github.com/{REPOSITORY_INTEGRATION}/archive/refs/tags/1.0.0.zip",
             {"content": _archive_without_content(REPOSITORY_INTEGRATION)},
-            ["custom_components/example/manifest.json"],
+            INTEGRATION_FILES,
             id="integration-not-in-archive",
         ),
         pytest.param(
@@ -3682,7 +3689,7 @@ async def test_install_from_the_catalog_falls_back_after_a_refresh(
     )
     assert (await client.receive_json())["success"]
 
-    assert _installed_files(config_dir) == ["custom_components/example/manifest.json"]
+    assert _installed_files(config_dir) == INTEGRATION_FILES
 
 
 @pytest.mark.parametrize("github_token", [None])
@@ -3709,7 +3716,7 @@ async def test_install_from_the_catalog_archive_too_large(
 
     # The file by file download of the API path is all that is left
     assert github_api_calls(aioclient_mock)
-    assert _installed_files(config_dir) == ["custom_components/example/manifest.json"]
+    assert _installed_files(config_dir) == INTEGRATION_FILES
 
 
 @pytest.mark.parametrize("github_token", [None])
@@ -3870,9 +3877,113 @@ async def test_install_from_the_catalog_zip_release(
 
     assert not github_api_calls(aioclient_mock)
     assert _installed_files(config_dir) == [
+        "custom_components/example/.marketplace",
         "custom_components/example/__init__.py",
         "custom_components/example/manifest.json",
     ]
+
+
+@pytest.mark.parametrize("github_token", [None])
+async def test_install_writes_the_marketplace_marker(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    config_dir: Path,
+) -> None:
+    """Test an installed integration is marked as coming from the Marketplace."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+
+    assert (await _install(hass, hass_ws_client, repository.data.id))["success"]
+
+    assert (config_dir / "custom_components/example/.marketplace").is_file()
+
+
+@pytest.mark.parametrize("github_token", [None])
+async def test_failed_marketplace_marker_restores_the_installed_files(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    config_dir: Path,
+) -> None:
+    """Test the old content comes back when the marker can not be written."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    directory = config_dir / "custom_components/example"
+    directory.mkdir(parents=True)
+    (directory / "__init__.py").write_text("installed")
+
+    with patch(
+        "homeassistant.components.marketplace.repositories.integration"
+        ".write_marketplace_marker",
+        side_effect=OSError(28, "No space left on device"),
+    ):
+        response = await _install(hass, hass_ws_client, repository.data.id)
+
+    assert not response["success"]
+    assert not repository.data.installed
+    assert [path.name for path in directory.iterdir()] == ["__init__.py"]
+    assert (directory / "__init__.py").read_text() == "installed"
+
+
+@pytest.mark.parametrize("domain", ["", ".", "..", "../outside", "/outside"])
+def test_marketplace_marker_refuses_an_invalid_domain(
+    tmp_path: Path, domain: str
+) -> None:
+    """Test a domain that is not a slug does not name where the marker goes."""
+    custom_components = tmp_path / "custom_components"
+    custom_components.mkdir()
+    (tmp_path / "outside").mkdir()
+
+    with pytest.raises(MarketplaceError):
+        write_marketplace_marker(str(custom_components), domain)
+
+    assert not list(tmp_path.rglob(loader.MARKETPLACE_MARKER))
+
+
+@pytest.mark.parametrize("target", ["outside", "custom_components/other"])
+def test_marketplace_marker_skips_a_symlinked_integration(
+    tmp_path: Path, target: str
+) -> None:
+    """Test the marker does not end up in what a symlink points at."""
+    custom_components = tmp_path / "custom_components"
+    custom_components.mkdir()
+    linked = tmp_path / target
+    linked.mkdir()
+    (custom_components / "example").symlink_to(linked, target_is_directory=True)
+
+    assert not write_marketplace_marker(str(custom_components), "example")
+
+    assert not list(linked.iterdir())
+
+
+def test_marketplace_marker_in_symlinked_custom_components(tmp_path: Path) -> None:
+    """Test custom_components itself can be a symlink."""
+    directory = tmp_path / "elsewhere/example"
+    directory.mkdir(parents=True)
+    custom_components = tmp_path / "custom_components"
+    custom_components.symlink_to(directory.parent, target_is_directory=True)
+
+    assert write_marketplace_marker(str(custom_components), "example")
+
+    assert (directory / loader.MARKETPLACE_MARKER).is_file()
+
+
+def test_marketplace_marker_does_not_follow_a_symlink(tmp_path: Path) -> None:
+    """Test a symlink in the place of the marker does not create its target."""
+    directory = tmp_path / "custom_components/example"
+    directory.mkdir(parents=True)
+    target = tmp_path / "target"
+    (directory / loader.MARKETPLACE_MARKER).symlink_to(target)
+
+    write_marketplace_marker(str(tmp_path / "custom_components"), "example")
+
+    assert not target.exists()
+
+
+def test_marketplace_marker_without_the_integration(tmp_path: Path) -> None:
+    """Test no marker is written for an integration that is not there."""
+    assert not write_marketplace_marker(str(tmp_path), "example")
+
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("github_token", [None])

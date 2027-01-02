@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 import gzip
 import math
 import os
@@ -41,6 +42,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
+from homeassistant.loader import async_mark_marketplace_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -92,6 +94,7 @@ from .repositories.base import (
     RepositoryManifest,
     valid_string_list,
 )
+from .repositories.integration import write_marketplace_marker
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
 from .utils.identity import newest_id_per_name
@@ -904,6 +907,8 @@ class MarketplaceManager:
         """Tasks that are started after setup."""
         self.set_stage(MarketplaceStage.STARTUP)
 
+        await self.async_mark_installed_integrations()
+
         # Removals nobody confirmed yet, also those made before the takeover
         for critical in await async_load_from_storage(self.hass, "critical") or []:
             if not critical["acknowledged"]:
@@ -960,6 +965,37 @@ class MarketplaceManager:
         await self.async_process_queue()
 
         self.async_dispatch(MarketplaceSignal.STATUS, {})
+
+    async def async_mark_installed_integrations(self) -> None:
+        """Mark integrations installed before the marker existed."""
+        async with self.filesystem_lock:
+            for repository in self.repositories.list_installed:
+                if (
+                    repository.data.category == RepositoryCategory.INTEGRATION
+                    and repository.data.domain
+                ):
+                    try:
+                        # A reload cancels this, the lock is held until it is written
+                        installed = await async_run_to_completion(
+                            self.hass,
+                            partial(
+                                write_marketplace_marker,
+                                f"{self.core.config_path}/custom_components",
+                                repository.data.domain,
+                            ),
+                        )
+                    except (OSError, MarketplaceError) as err:
+                        LOGGER.warning(
+                            "Could not write Marketplace marker for %s: %s",
+                            repository.data.domain,
+                            err,
+                        )
+                        # Only the file is missing, unless the domain was refused
+                        installed = isinstance(err, OSError)
+                    if installed:
+                        async_mark_marketplace_integration(
+                            self.hass, repository.data.domain
+                        )
 
     async def async_download_file(
         self,

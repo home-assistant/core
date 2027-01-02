@@ -1,9 +1,11 @@
 """Tests for the Marketplace base object."""
 
+import asyncio
 from http import HTTPStatus
 import logging
 from pathlib import Path
 import stat
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -36,6 +38,7 @@ from homeassistant.components.marketplace.exceptions import (
     DownloadFailedError,
     ExecutionInProgressError,
     ExpectedError,
+    MarketplaceError,
 )
 from homeassistant.components.marketplace.repositories.base import (
     Repository,
@@ -944,6 +947,122 @@ async def test_register_refuses_an_unknown_category(
         is None
     )
     assert marketplace.repositories.get_by_full_name("owner/unknown") is None
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("error", "marked"),
+    [
+        pytest.param(OSError("connection error"), True, id="not_writable"),
+        pytest.param(MarketplaceError("connection error"), False, id="refused"),
+    ],
+)
+async def test_mark_installed_integrations_survives_write_error(
+    marketplace: MarketplaceManager,
+    mock_repository: Repository,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    marked: bool,
+) -> None:
+    """Test a marker that can not be written is logged and the flow carries on."""
+    marketplace.repositories = Repositories()
+    mock_repository.data.id = "1337"
+    mock_repository.data.category = RepositoryCategory.INTEGRATION
+    mock_repository.data.domain = "example"
+    mock_repository.data.installed = True
+    marketplace.repositories.register(mock_repository)
+
+    with (
+        patch(
+            "homeassistant.components.marketplace.base.write_marketplace_marker",
+            side_effect=error,
+        ),
+        patch(
+            "homeassistant.components.marketplace.base.async_mark_marketplace_integration"
+        ) as mark,
+    ):
+        await marketplace.async_mark_installed_integrations()
+
+    assert (
+        "Could not write Marketplace marker for example: connection error"
+        in caplog.text
+    )
+    assert mark.called is marked
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("symlinked", [False, True])
+async def test_mark_installed_integrations_skips_a_symlink(
+    marketplace: MarketplaceManager,
+    mock_repository: Repository,
+    config_dir: Path,
+    symlinked: bool,
+) -> None:
+    """Test a local checkout linked in place of an install is not marked."""
+    marketplace.repositories = Repositories()
+    mock_repository.data.id = "1337"
+    mock_repository.data.category = RepositoryCategory.INTEGRATION
+    mock_repository.data.domain = "example"
+    mock_repository.data.installed = True
+    marketplace.repositories.register(mock_repository)
+
+    directory = config_dir / "custom_components/example"
+    directory.parent.mkdir(exist_ok=True)
+    if symlinked:
+        checkout = config_dir / "checkout"
+        checkout.mkdir()
+        directory.symlink_to(checkout, target_is_directory=True)
+    else:
+        directory.mkdir()
+
+    with patch(
+        "homeassistant.components.marketplace.base.async_mark_marketplace_integration"
+    ) as mark:
+        await marketplace.async_mark_installed_integrations()
+
+    assert (directory / ".marketplace").exists() is not symlinked
+    assert mark.called is not symlinked
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_mark_installed_integrations_keeps_the_lock_when_cancelled(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    mock_repository: Repository,
+) -> None:
+    """Test a marker still being written keeps others out of the file system."""
+    marketplace.repositories = Repositories()
+    mock_repository.data.id = "1337"
+    mock_repository.data.category = RepositoryCategory.INTEGRATION
+    mock_repository.data.domain = "example"
+    mock_repository.data.installed = True
+    marketplace.repositories.register(mock_repository)
+
+    started = asyncio.Event()
+    release = threading.Event()
+
+    def _write(custom_components: str, domain: str) -> None:
+        hass.loop.call_soon_threadsafe(started.set)
+        release.wait(10)
+
+    with patch(
+        "homeassistant.components.marketplace.base.write_marketplace_marker", _write
+    ):
+        task = hass.async_create_task(marketplace.async_mark_installed_integrations())
+        try:
+            await started.wait()
+            task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not task.done()
+            assert marketplace.filesystem_lock.locked()
+        finally:
+            release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert not marketplace.filesystem_lock.locked()
 
 
 async def test_saved_card_and_its_gzip_share_the_file_mode(
