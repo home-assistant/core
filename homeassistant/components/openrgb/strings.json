@@ -79,6 +79,9 @@
     "effect_no_color_support": {
       "message": "Effect `{effect}` does not support color control on {device_name}"
     },
+    "migration_storage_error": {
+      "message": "Failed to save OpenRGB slot assignments during migration"
+    },
     "openrgb_error": {
       "message": "An OpenRGB error occurred: {error}"
     },

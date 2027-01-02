@@ -23,7 +23,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('openrgb', '01J0EXAMPLE0CONFIGENTRY00||DRAM||ENE||ENE SMBus Device||none||I2C: PIIX4, address 0x70')]>,
+    'device_id': <DeviceEntry identifiers=[('openrgb', '01J0EXAMPLE0CONFIGENTRY00||DRAM||ENE||ENE SMBus Device||none||i2c_0, address 0x70')]>,
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
@@ -46,7 +46,7 @@
     'suggested_object_id': None,
     'supported_features': <LightEntityFeature: 4>,
     'translation_key': 'openrgb_light',
-    'unique_id': '01J0EXAMPLE0CONFIGENTRY00||DRAM||ENE||ENE SMBus Device||none||I2C: PIIX4, address 0x70',
+    'unique_id': '01J0EXAMPLE0CONFIGENTRY00||DRAM||ENE||ENE SMBus Device||none||i2c_0, address 0x70',
     'unit_of_measurement': None,
   })
 # ---

@@ -1,6 +1,6 @@
 """Fixtures for OpenRGB integration tests."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 import importlib
 from types import SimpleNamespace
 from typing import Any
@@ -9,9 +9,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
+from homeassistant.components.openrgb.config_flow import OpenRGBConfigFlow
 from homeassistant.components.openrgb.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+from homeassistant.util.file import WriteError
 
 
 def _process_openrgb_dump(dump: Any) -> Any:
@@ -34,7 +37,7 @@ def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=OpenRGBConfigFlow.VERSION,
         title="Test Computer",
         data={
             CONF_HOST: "127.0.0.1",
@@ -51,6 +54,30 @@ def mock_setup_entry() -> Generator[AsyncMock]:
         "homeassistant.components.openrgb.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
+
+
+@pytest.fixture
+def fail_slot_saves(
+    mock_config_entry: MockConfigEntry,
+) -> Generator[Callable[[int], None]]:
+    """Return a callable that makes the next slot-store saves raise WriteError."""
+    storage_key = f"{DOMAIN}.{mock_config_entry.entry_id}"
+    original_async_save = Store.async_save
+    remaining = 0
+
+    def _fail_next(count: int = 1) -> None:
+        nonlocal remaining
+        remaining = count
+
+    async def _async_save(self: Store[Any], *args: Any, **kwargs: Any) -> None:
+        nonlocal remaining
+        if self.key == storage_key and remaining:
+            remaining -= 1
+            raise WriteError("disk full")
+        await original_async_save(self, *args, **kwargs)
+
+    with patch.object(Store, "async_save", autospec=True, side_effect=_async_save):
+        yield _fail_next
 
 
 @pytest.fixture

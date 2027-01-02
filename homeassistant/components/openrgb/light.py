@@ -32,7 +32,7 @@ from .const import (
     OFF_COLOR,
     OpenRGBMode,
 )
-from .coordinator import OpenRGBConfigEntry, OpenRGBCoordinator
+from .coordinator import OpenRGBConfigEntry, OpenRGBCoordinator, normalize_serial
 
 PARALLEL_UPDATES = 0
 
@@ -97,7 +97,7 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
             manufacturer=self.device.metadata.vendor,
             model=f"{self.device.metadata.description} ({self.device.type.name})",
             sw_version=self.device.metadata.version,
-            serial_number=self.device.metadata.serial,
+            serial_number=normalize_serial(self.device.metadata.serial) or None,
             via_device_id=dr.async_get_device_id_by_identifier(
                 coordinator.hass,
                 (DOMAIN, coordinator.entry_id),
