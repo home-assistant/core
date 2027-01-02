@@ -16,7 +16,7 @@
       "default": "mdi:texture-box"
     },
     "atmospheric_pressure": {
-      "default": "mdi:thermometer-lines"
+      "default": "mdi:gauge"
     },
     "battery": {
       "default": "mdi:battery"
