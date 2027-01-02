@@ -3194,7 +3194,7 @@ simplefin4py==0.0.18
 simplehound==0.3
 
 # homeassistant.components.simplepush
-simplepush[legacy]==3.8.0
+simplepush[legacy]==3.9.1
 
 # homeassistant.components.simplisafe
 simplisafe-python==2026.09.0
