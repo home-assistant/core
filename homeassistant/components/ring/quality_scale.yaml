@@ -24,9 +24,7 @@ rules:
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
-  docs-actions:
-    status: exempt
-    comment: The integration does not register custom service actions
+  docs-actions: done
   brands: done
 
   # Silver
