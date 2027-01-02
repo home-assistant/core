@@ -108,6 +108,9 @@
       }
     },
     "select": {
+      "app": {
+        "name": "App"
+      },
       "brightness_mode": {
         "name": "Brightness mode",
         "state": {
