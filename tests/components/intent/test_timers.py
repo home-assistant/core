@@ -941,6 +941,56 @@ async def test_disambiguation(
     assert timer_info.start_minutes == 3
 
 
+@pytest.mark.usefixtures("init_components")
+async def test_timer_without_floor(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    floor_registry: fr.FloorRegistry,
+) -> None:
+    """Missing floors must not break a tie after a timer's area is deleted."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+
+    def speaker(area: ar.AreaEntry) -> str:
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("test", area.id)}
+        )
+        device_registry.async_update_device(device.id, area_id=area.id)
+        async_register_timer_handler(hass, device.id, MagicMock())
+        return device.id
+
+    downstairs = floor_registry.async_create("Downstairs")
+    upstairs = floor_registry.async_create("Upstairs")
+    kitchen = area_registry.async_create("Kitchen", floor_id=downstairs.floor_id)
+    bedroom = area_registry.async_create("Bedroom", floor_id=upstairs.floor_id)
+    caller = speaker(area_registry.async_create("Garage"))
+    kitchen_id = speaker(kitchen)
+    bedroom_id = speaker(bedroom)
+    manager = hass.data[TIMER_DATA]
+    first = manager.start_timer(kitchen_id, None, 5, None, "en", name="tea")
+    second = manager.start_timer(bedroom_id, None, 5, None, "en", name="tea")
+    area_registry.async_delete(bedroom.id)
+
+    with pytest.raises(MultipleTimersMatchedError):
+        await intent.async_handle(
+            hass,
+            "test",
+            intent.INTENT_CANCEL_TIMER,
+            {"name": {"value": "tea"}},
+            device_id=caller,
+        )
+    assert set(manager.timers) == {first, second}
+
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_TIMER_STATUS, {}, device_id=caller
+    )
+    assert [timer[ATTR_DEVICE_ID] for timer in result.speech_slots["timers"]] == [
+        kitchen_id,
+        bedroom_id,
+    ]
+
+
 async def test_pause_unpause_timer(hass: HomeAssistant, init_components) -> None:
     """Test pausing and unpausing a running timer."""
     device_id = "test_device"
@@ -1265,13 +1315,26 @@ async def test_timer_status_with_names(hass: HomeAssistant, init_components) -> 
     assert len(timers) == 0
 
 
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("area_name", "living_room"),
+    [
+        pytest.param("living room", "living room", id="name"),
+        pytest.param("living room", "lounge", id="alias"),
+        pytest.param("living room", "sitting room", id="trimmed-alias"),
+        pytest.param("living room\u00a0", "living room\u00a0", id="nonbreaking-space"),
+        pytest.param("living room\u00a0", "living room", id="trimmed-registered-name"),
+        pytest.param("living room", "\tliving room\t", id="trimmed-name"),
+    ],
+)
 async def test_area_filter(
     hass: HomeAssistant,
-    init_components,
+    area_name: str,
+    living_room: str,
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test targeting timers by area name."""
+    """Test targeting timers by area name or alias."""
     entry = MockConfigEntry()
     entry.add_to_hass(hass)
 
@@ -1283,7 +1346,9 @@ async def test_area_filter(
     )
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
-    area_living_room = area_registry.async_create("living room")
+    area_living_room = area_registry.async_create(
+        area_name, aliases={"Lounge", "\tSitting room\u00a0", "Sitting room\t"}
+    )
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1368,7 +1433,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_TIMER_STATUS,
-        {"area": {"value": "living room"}},
+        {"area": {"value": living_room}},
         device_id=device_kitchen.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1381,7 +1446,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_TIMER_STATUS,
-        {"area": {"value": "living room"}, "name": {"value": "tv"}},
+        {"area": {"value": living_room}, "name": {"value": "tv"}},
         device_id=device_kitchen.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1394,7 +1459,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_TIMER_STATUS,
-        {"area": {"value": "living room"}, "start_minutes": {"value": 15}},
+        {"area": {"value": living_room}, "start_minutes": {"value": 15}},
         device_id=device_kitchen.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1419,7 +1484,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_CANCEL_TIMER,
-        {"area": {"value": "living room"}, "start_minutes": {"value": 15}},
+        {"area": {"value": living_room}, "start_minutes": {"value": 15}},
         device_id=device_living_room.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1429,7 +1494,7 @@ async def test_area_filter(
         hass,
         "test",
         intent.INTENT_CANCEL_TIMER,
-        {"area": {"value": "living room"}},
+        {"area": {"value": living_room}},
         device_id=device_living_room.id,
     )
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
@@ -1709,6 +1774,12 @@ async def test_start_timer_with_conversation_command_skip_validation(
     timer_manager = hass.data[TIMER_DATA]
     assert len(timer_manager.timers) == 1
 
+    # A delayed command must not appear in the list of voice timers.
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_TIMER_STATUS, {}, device_id=device_id
+    )
+    assert result.speech_slots["timers"] == []
+
 
 async def test_pause_unpause_timer_disambiguate(
     hass: HomeAssistant, init_components
@@ -1903,9 +1974,222 @@ async def test_cancel_all_timers(hass: HomeAssistant, init_components) -> None:
     assert len(timers) == 0
 
 
+@pytest.mark.usefixtures("init_components")
+async def test_cancel_timers_in_recreated_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Reusing an area ID must not target the previous occupant's timers."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+    area = area_registry.async_create("Office")
+    area_registry.async_update(area.id, name="Study")
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "speaker")}
+    )
+    device_registry.async_update_device(device.id, area_id=area.id)
+    async_register_timer_handler(hass, device.id, MagicMock())
+    manager = hass.data[TIMER_DATA]
+    timer_id = manager.start_timer(device.id, None, 5, None, "en", name="tea")
+
+    area_registry.async_delete(area.id)
+    office = area_registry.async_create("Office")
+    assert office.id == area.id
+
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": office.name}},
+        device_id=device.id,
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert timer_id in manager.timers
+
+
+@pytest.fixture
+def start_area_timer(
+    hass: HomeAssistant, init_components, device_registry: dr.DeviceRegistry
+) -> Callable[[ar.AreaEntry], str]:
+    """Start a timer on a new device in the given area."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+    manager = hass.data[TIMER_DATA]
+
+    def start_timer(area: ar.AreaEntry) -> str:
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("test", area.id)}
+        )
+        device_registry.async_update_device(device.id, area_id=area.id)
+        async_register_timer_handler(hass, device.id, MagicMock())
+        return manager.start_timer(device.id, None, 5, None, "en", name="tea")
+
+    return start_timer
+
+
+@pytest.mark.parametrize(
+    ("name", "other_name", "area_slot"),
+    [
+        pytest.param("Kitchen", "Kitchen\u00a0", {"value": "Kitchen"}, id="plain"),
+        pytest.param(
+            "Kitchen\u00a0", "Kitchen", {"value": "Kitchen\u00a0"}, id="padded"
+        ),
+        pytest.param(
+            "Kitchen",
+            "Kitchen\u00a0",
+            {"value": "Kitchen\u00a0", "text": "kitchen"},
+            id="spoken",
+        ),
+    ],
+)
+async def test_timers_with_exact_area_name(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    name: str,
+    other_name: str,
+    area_slot: dict[str, str],
+) -> None:
+    """An exact registered name wins when two names match after trimming."""
+    other = start_area_timer(area_registry.async_create(other_name))
+    target = start_area_timer(area_registry.async_create(name))
+    manager = hass.data[TIMER_DATA]
+    slots = {"area": area_slot}
+
+    result = await intent.async_handle(hass, "test", intent.INTENT_TIMER_STATUS, slots)
+    assert [timer[ATTR_DEVICE_ID] for timer in result.speech_slots["timers"]] == [
+        manager.timers[target].device_id
+    ]
+
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 1
+    assert set(manager.timers) == {other}
+
+
+@pytest.mark.parametrize(
+    ("kitchen", "alias"),
+    [
+        ("Kitchen", "Kitchen."),
+        ("Kitchen.", "Kitchen"),
+    ],
+)
+async def test_spoken_timer_area_name_before_alias(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    kitchen: str,
+    alias: str,
+) -> None:
+    """Spoken area names take precedence over aliases despite punctuation."""
+    den_timer = start_area_timer(area_registry.async_create("Den", aliases={alias}))
+    start_area_timer(area_registry.async_create(kitchen))
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": alias, "text": "kitchen"}},
+    )
+    assert result.speech_slots["canceled"] == 1
+    assert set(hass.data[TIMER_DATA].timers) == {den_timer}
+
+
+@pytest.mark.parametrize("aliases", [False, True], ids=["names", "aliases"])
+async def test_ambiguous_spoken_timer_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    aliases: bool,
+) -> None:
+    """Do not pick the first area with a shared spoken form."""
+    first, second = "Kitchen!\t", "Kitchen!\u00a0"
+    if aliases:
+        first_area = area_registry.async_create("Den", aliases={first})
+        second_area = area_registry.async_create("Study", aliases={second})
+    else:
+        first_area = area_registry.async_create(first)
+        second_area = area_registry.async_create(second)
+    timers = {start_area_timer(first_area), start_area_timer(second_area)}
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": first, "text": "kitchen"}},
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert set(hass.data[TIMER_DATA].timers) == timers
+
+
+@pytest.mark.parametrize("area", ["\t", "Kitchen\u00a0"])
+async def test_cancel_timers_with_blank_or_shared_alias(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+    area: str,
+) -> None:
+    """A blank alias or a shared alias must not select a room after trimming."""
+    timer = start_area_timer(area_registry.async_create("Kitchen", aliases={"\t"}))
+    area_registry.async_create("Den", aliases={"Kitchen\u00a0"})
+    area_registry.async_create("Study", aliases={"Kitchen\u00a0"})
+
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, {"area": {"value": area}}
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert timer in hass.data[TIMER_DATA].timers
+
+
+async def test_cancel_timers_with_padded_area_name(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    start_area_timer: Callable[[ar.AreaEntry], str],
+) -> None:
+    """A trimmed area name must take precedence over another area's alias."""
+    manager = hass.data[TIMER_DATA]
+    den_timer = start_area_timer(
+        area_registry.async_create("Den", aliases={"\tKitchen\t"})
+    )
+    kitchen_timer = start_area_timer(area_registry.async_create("Kitchen\u00a0"))
+    slots = {"area": {"value": "Kitchen"}}
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 1
+    assert kitchen_timer not in manager.timers
+    assert den_timer in manager.timers
+
+    # Ambiguous names must not select the only active kitchen or fall back to the alias.
+    other_timer = start_area_timer(area_registry.async_create("Kitchen\t"))
+    result = await intent.async_handle(
+        hass, "test", intent.INTENT_CANCEL_ALL_TIMERS, slots
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert set(manager.timers) == {den_timer, other_timer}
+
+    # Assist can supply the first registered name for the same spoken text.
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": "Kitchen\t", "text": "kitchen"}},
+    )
+    assert result.speech_slots["canceled"] == 0
+    assert set(manager.timers) == {den_timer, other_timer}
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    "shared_alias",
+    [
+        pytest.param("downstairs", id="shared-alias"),
+        pytest.param("downstairs\u00a0", id="trimmed-shared-alias"),
+    ],
+)
 async def test_cancel_all_timers_area(
     hass: HomeAssistant,
-    init_components,
+    shared_alias: str,
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -1913,7 +2197,7 @@ async def test_cancel_all_timers_area(
     entry = MockConfigEntry()
     entry.add_to_hass(hass)
 
-    area_kitchen = area_registry.async_create("kitchen")
+    area_kitchen = area_registry.async_create("kitchen", aliases={"downstairs"})
     device_kitchen = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1921,7 +2205,9 @@ async def test_cancel_all_timers_area(
     )
     device_registry.async_update_device(device_kitchen.id, area_id=area_kitchen.id)
 
-    area_living_room = area_registry.async_create("living room")
+    area_living_room = area_registry.async_create(
+        "living room", aliases={shared_alias, "kitchen"}
+    )
     device_living_room = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         connections=set(),
@@ -1979,7 +2265,17 @@ async def test_cancel_all_timers_area(
     async with asyncio.timeout(1):
         await started_event.wait()
 
-    # Cancel all timers in kitchen
+    # A shared alias must not cancel timers in either room.
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": "downstairs"}},
+        device_id=device_kitchen.id,
+    )
+    assert result.speech_slots["canceled"] == 0
+
+    # The kitchen name takes precedence over the living room alias.
     result = await intent.async_handle(
         hass,
         "test",
@@ -2002,6 +2298,16 @@ async def test_cancel_all_timers_area(
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
     timers = result.speech_slots.get("timers", [])
     assert len(timers) == 0
+
+    # The alias is still shared when only one room has timers.
+    result = await intent.async_handle(
+        hass,
+        "test",
+        intent.INTENT_CANCEL_ALL_TIMERS,
+        {"area": {"value": "downstairs"}},
+        device_id=device_kitchen.id,
+    )
+    assert result.speech_slots["canceled"] == 0
 
     # timers should be running in living room
     result = await intent.async_handle(
