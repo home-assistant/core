@@ -2893,14 +2893,14 @@
     },
     "delijn": {
       "name": "De Lijn",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "vehicles_transport.public_transport"
       ],
       "connectivity": [
         "cloud"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "cloud_polling"
     },
     "delmarva": {
