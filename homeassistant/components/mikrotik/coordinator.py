@@ -2,6 +2,7 @@
 
 from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 import ssl
 from typing import Any, override
 
@@ -14,6 +15,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+from homeassistant.util.ssl import client_context
 
 from .const import (
     ARP,
@@ -46,7 +48,7 @@ from .const import (
     WIRELESS,
 )
 from .device import Device
-from .errors import CannotConnect, LoginError
+from .errors import CannotConnect, InvalidCertificate, LoginError
 from .utils import calculate_uptime, mikrotik_config_entry_errors, percentage
 
 type MikrotikConfigEntry = ConfigEntry[MikrotikDataUpdateCoordinator]
@@ -472,11 +474,10 @@ def get_api(entry: dict[str, Any]) -> librouteros.Api:
     kwargs = {"port": entry["port"], "encoding": "utf8"}
 
     if entry[CONF_VERIFY_SSL]:
-        ssl_context = ssl.create_default_context()
-        ssl_context.check_hostname = False
-        ssl_context.verify_mode = ssl.CERT_NONE
-        _ssl_wrapper = ssl_context.wrap_socket
-        kwargs["ssl_wrapper"] = _ssl_wrapper
+        ssl_context = client_context()
+        kwargs["ssl_wrapper"] = partial(
+            ssl_context.wrap_socket, server_hostname=entry[CONF_HOST]
+        )
 
     _error: Exception | None = None
     for method in (login_plain, login_token):
@@ -490,6 +491,11 @@ def get_api(entry: dict[str, Any]) -> librouteros.Api:
             )
             _error = None
             break
+        except ssl.SSLCertVerificationError as api_error:
+            LOGGER.debug(
+                "Mikrotik %s certificate error: %s", entry[CONF_HOST], api_error
+            )
+            raise InvalidCertificate from api_error
         except CONNECTION_ERRORS as api_error:
             LOGGER.debug("Mikrotik %s error: %s", entry[CONF_HOST], api_error)
             # Falling back to token login would mask this with a bogus auth error
