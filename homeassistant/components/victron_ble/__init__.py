@@ -1,6 +1,5 @@
 """The Victron Bluetooth Low Energy integration."""
 
-from dataclasses import dataclass
 import logging
 from struct import error as struct_error
 
@@ -16,26 +15,17 @@ from homeassistant.components.bluetooth import (
 from homeassistant.components.bluetooth.passive_update_processor import (
     PassiveBluetoothProcessorCoordinator,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN, Platform
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_ALLOW_CONTROL, REAUTH_AFTER_FAILURES, VICTRON_IDENTIFIER
-from .coordinator import VictronControlCoordinator
+from .coordinator import (
+    VictronBLEConfigEntry,
+    VictronBLERuntimeData,
+    VictronControlCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass
-class VictronBLERuntimeData:
-    """The broadcast readings, and the paired connection if control is allowed."""
-
-    broadcast: PassiveBluetoothProcessorCoordinator[SensorUpdate]
-    control: VictronControlCoordinator | None
-    platforms: list[Platform]
-
-
-type VictronBLEConfigEntry = ConfigEntry[VictronBLERuntimeData]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VictronBLEConfigEntry) -> None:

@@ -12,9 +12,8 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import VictronBLEConfigEntry
 from .const import DOMAIN
-from .coordinator import VictronControlCoordinator
+from .coordinator import VictronBLEConfigEntry, VictronControlCoordinator
 
 PARALLEL_UPDATES = 1
 

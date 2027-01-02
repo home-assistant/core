@@ -1,12 +1,18 @@
 """Coordinator for a Victron charger's paired connection."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
 from typing import override
 
+from sensor_state_data import SensorUpdate
 from victron_ble_control import Charger, ChargerData, VictronSmartError
 
+from homeassistant.components.bluetooth.passive_update_processor import (
+    PassiveBluetoothProcessorCoordinator,
+)
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -17,13 +23,26 @@ _LOGGER = logging.getLogger(__name__)
 # The charger accepts one connection at a time, so leave room for Victron's app
 SCAN_INTERVAL = timedelta(minutes=5)
 
+type VictronBLEConfigEntry = ConfigEntry[VictronBLERuntimeData]
+
+
+@dataclass
+class VictronBLERuntimeData:
+    """The broadcast readings, and the paired connection if control is allowed."""
+
+    broadcast: PassiveBluetoothProcessorCoordinator[SensorUpdate]
+    control: VictronControlCoordinator | None
+    platforms: list[Platform]
+
 
 class VictronControlCoordinator(DataUpdateCoordinator[ChargerData]):
     """Reads the settings of one charger."""
 
-    config_entry: ConfigEntry
+    config_entry: VictronBLEConfigEntry
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, address: str) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: VictronBLEConfigEntry, address: str
+    ) -> None:
         """Initialize the coordinator."""
         super().__init__(
             hass,

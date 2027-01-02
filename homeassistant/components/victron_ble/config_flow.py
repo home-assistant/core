@@ -19,7 +19,6 @@ from homeassistant.components.bluetooth import (
     async_discovered_service_info,
 )
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -28,8 +27,8 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_ADDRESS, CONF_PIN
 from homeassistant.core import callback
 
-from . import VictronBLEConfigEntry
 from .const import CONF_ALLOW_CONTROL, DOMAIN, VICTRON_IDENTIFIER
+from .coordinator import VictronBLEConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +54,9 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     @override
-    def async_get_options_flow(config_entry: ConfigEntry) -> VictronBLEOptionsFlow:
+    def async_get_options_flow(
+        config_entry: VictronBLEConfigEntry,
+    ) -> VictronBLEOptionsFlow:
         """Return the options flow."""
         return VictronBLEOptionsFlow()
 
