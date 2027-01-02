@@ -471,7 +471,14 @@ BINARY_SENSORS: dict[str, tuple[TuyaBinarySensorEntityDescription, ...]] = {
             on_value="opened",
         ),
     ),
-    DeviceCategory.WSDCG: (TAMPER_BINARY_SENSOR,),
+    DeviceCategory.WSDCG: (
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.TEMP_ALARM,
+            device_class=BinarySensorDeviceClass.HEAT,
+            on_value="upperalarm",
+        ),
+        TAMPER_BINARY_SENSOR,
+    ),
     DeviceCategory.YLCG: (
         TuyaBinarySensorEntityDescription(
             key=DPCode.PRESSURE_STATE,
