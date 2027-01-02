@@ -7,6 +7,7 @@ from bring_api import (
     BringActivityResponse,
     BringNotificationType,
     BringRequestException,
+    BringUserNotificationMessage,
     ReactionType,
 )
 import pytest
@@ -181,3 +182,36 @@ async def test_send_reaction_not_found(
             blocking=True,
         )
     assert err.value.translation_key == "activity_not_found"
+
+
+async def test_send_reaction_to_notification(
+    hass: HomeAssistant,
+    bring_config_entry: MockConfigEntry,
+    mock_bring_client: AsyncMock,
+    mock_push_listener: AsyncMock,
+) -> None:
+    """Test reacting to a notification instead of an activity is refused."""
+    bring_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(bring_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_push_listener.call_args.kwargs["on_message"](
+        BringUserNotificationMessage(
+            listUuid="e542eef6-dba7-4c31-a52c-29e6ab9d83a5",
+            notificationType=BringNotificationType.GOING_SHOPPING,
+            senderPublicUuid="sender",
+        )
+    )
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            BringService.SEND_REACTION,
+            service_data={
+                CommonServiceArgument.ENTITY_ID: "event.einkauf_notifications",
+                BringServiceArgument.REACTION: "heart",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "activity_not_found"
+    mock_bring_client.notify.assert_not_called()

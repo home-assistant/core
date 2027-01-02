@@ -208,7 +208,7 @@ async def test_coordinator_skips_deactivated(
 
     mock_bring_client.get_list.reset_mock()
 
-    freezer.tick(timedelta(seconds=90))
+    freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -237,7 +237,7 @@ async def test_purge_devices(
         await async_load_fixture(hass, "lists2.json", DOMAIN)
     )
 
-    freezer.tick(timedelta(seconds=90))
+    freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -277,7 +277,7 @@ async def test_create_devices(
     mock_bring_client.load_lists.return_value = BringListResponse.from_json(
         await async_load_fixture(hass, "lists.json", DOMAIN)
     )
-    freezer.tick(timedelta(seconds=90))
+    freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -309,7 +309,7 @@ async def test_coordinator_update_intervals(
     mock_bring_client.load_lists.return_value = BringListResponse.from_json(
         await async_load_fixture(hass, "lists2.json", DOMAIN)
     )
-    freezer.tick(timedelta(seconds=90))
+    freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -320,7 +320,7 @@ async def test_coordinator_update_intervals(
     mock_bring_client.load_lists.reset_mock()
     mock_bring_client.get_activity.reset_mock()
 
-    freezer.tick(timedelta(seconds=510))
+    freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 

@@ -22,7 +22,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import CONF_INSTALLATION_ID, DOMAIN
 from .coordinator import BringConfigEntry, BringData, BringDataUpdateCoordinator
 from .entity import BringBaseEntity
 
@@ -74,6 +74,8 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
         """Initialize the entity."""
         super().__init__(coordinator, bring_list)
         self._attr_unique_id = f"{coordinator.config_entry.unique_id}_{self._list_uuid}"
+        # Identifies our own changes, so that they are not pushed back to us
+        self._sender: str = coordinator.config_entry.data[CONF_INSTALLATION_ID]
 
     @property
     @override
@@ -116,6 +118,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                 item.summary or "",
                 item.description or "",
                 str(uuid.uuid4()),
+                sender=self._sender,
             )
         except BringRequestException as e:
             raise HomeAssistantError(
@@ -124,7 +127,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                 translation_placeholders={"name": item.summary or ""},
             ) from e
 
-        await self.coordinator.async_refresh()
+        await self.coordinator.async_refresh_list(self._list_uuid)
 
     @override
     async def async_update_todo_item(self, item: TodoItem) -> None:
@@ -175,6 +178,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                     BringItemOperation.ADD
                     if item.status == TodoItemStatus.NEEDS_ACTION
                     else BringItemOperation.COMPLETE,
+                    sender=self._sender,
                 )
             except BringRequestException as e:
                 raise HomeAssistantError(
@@ -202,6 +206,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                             else BringItemOperation.COMPLETE,
                         ),
                     ],
+                    sender=self._sender,
                 )
 
             except BringRequestException as e:
@@ -211,7 +216,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                     translation_placeholders={"name": item.summary or ""},
                 ) from e
 
-        await self.coordinator.async_refresh()
+        await self.coordinator.async_refresh_list(self._list_uuid)
 
     @override
     async def async_delete_todo_items(self, uids: list[str]) -> None:
@@ -229,6 +234,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                     for uid in uids
                 ],
                 BringItemOperation.REMOVE,
+                sender=self._sender,
             )
         except BringRequestException as e:
             raise HomeAssistantError(
@@ -237,7 +243,7 @@ class BringTodoListEntity(BringBaseEntity, TodoListEntity):
                 translation_placeholders={"count": str(len(uids))},
             ) from e
 
-        await self.coordinator.async_refresh()
+        await self.coordinator.async_refresh_list(self._list_uuid)
 
     async def async_send_message(
         self,
