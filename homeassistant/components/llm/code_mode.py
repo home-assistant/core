@@ -4,7 +4,7 @@ import asyncio
 import builtins
 from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 import json
 import keyword
@@ -274,6 +274,17 @@ class FinishedCall:
     result: JsonObjectType | None
 
 
+@dataclass
+class CodeRun:
+    """The tool calls of one run of code."""
+
+    tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    finished: list[FinishedCall] = field(default_factory=list)
+    # Calls that the code made, but that the event loop did not start yet.
+    unstarted: int = 0
+    ended: bool = False
+
+
 class ToolError(Exception):
     """Error that a failed tool call raises in the code.
 
@@ -348,11 +359,14 @@ class ToolFunction:
         return self
 
     def create(
-        self, tasks: set[asyncio.Task[Any]], finished: list[FinishedCall]
+        self, run: CodeRun
     ) -> Callable[..., Coroutine[Any, Any, JsonObjectType]]:
-        """Return the sandbox function, which records its calls."""
+        """Return the sandbox function, which records its calls in the run."""
 
-        async def call_tool(**kwargs: Any) -> JsonObjectType:
+        async def async_call(kwargs: dict[str, Any]) -> JsonObjectType:
+            run.unstarted -= 1
+            if run.ended:
+                raise ToolError("The code ended before this call")
             if _is_larger(kwargs, MAX_ARGUMENTS_SIZE):
                 raise ToolError(
                     f"The arguments are larger than {MAX_ARGUMENTS_SIZE // 1024} KB"
@@ -360,7 +374,7 @@ class ToolFunction:
             task = asyncio.current_task()
             if TYPE_CHECKING:
                 assert task is not None
-            tasks.add(task)
+            run.tasks.add(task)
             try:
                 result = await self._api_instance.async_call_tool(
                     ToolInput(tool_name=self._tool_name, tool_args=kwargs)
@@ -372,7 +386,7 @@ class ToolFunction:
             except HomeAssistantError as err:
                 raise ToolError(f"{type(err).__name__}: {err}") from err
             finally:
-                tasks.discard(task)
+                run.tasks.discard(task)
             if result.error:
                 # The data can have values that are not JSON, such as a URL object.
                 raise ToolError(str(result.data))
@@ -384,7 +398,7 @@ class ToolFunction:
                     f"The call ran, but its result is not JSON: {err}"
                 ) from err
             data = json_loads_object(raw)
-            finished.append(
+            run.finished.append(
                 FinishedCall(
                     name=self.name,
                     shape=_shape(data)[:MAX_SHAPE_SIZE],
@@ -394,6 +408,10 @@ class ToolFunction:
                 )
             )
             return data
+
+        def call_tool(**kwargs: Any) -> Coroutine[Any, Any, JsonObjectType]:
+            run.unstarted += 1
+            return async_call(kwargs)
 
         return call_tool
 
@@ -720,8 +738,7 @@ class CodeTool(Tool):
 
     async def _async_run(self, pool: AsyncMonty, code: str) -> ToolResult:
         """Run the code in a sandbox of the pool."""
-        tasks: set[asyncio.Task[Any]] = set()
-        finished: list[FinishedCall] = []
+        run = CodeRun()
         output = CollectString(MAX_OUTPUT_BYTES)
         try:
             async with (
@@ -732,7 +749,7 @@ class CodeTool(Tool):
                 result = await session.feed_run(
                     code,
                     external_lookup={
-                        function.name: function.create(tasks, finished)
+                        function.name: function.create(run)
                         for function in self._functions
                     },
                     print_callback=output,
@@ -743,7 +760,8 @@ class CodeTool(Tool):
                     and (name := _last_assigned_name(code))
                 ):
                     result = await session.feed_run(name)
-                still_running = bool(tasks)
+                still_running = bool(run.unstarted or run.tasks)
+                run.ended = True
             # The result can contain the same list many times, and JSON writes
             # out each one. That could fill the memory of Home Assistant, so a
             # sandbox writes out the result first.
@@ -760,15 +778,16 @@ class CodeTool(Tool):
                 data={
                     "error": message,
                     "output": output.output,
-                    **_calls_before_error(finished),
+                    **_calls_before_error(run.finished),
                 },
                 error=True,
             )
         finally:
             # The sandbox does not stop tool calls that run when the code ends.
-            for task in tasks:
+            run.ended = True
+            for task in run.tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*run.tasks, return_exceptions=True)
 
         try:
             # The code can return values that are not JSON, such as a set.
@@ -779,7 +798,7 @@ class CodeTool(Tool):
                 data={
                     "error": f"The result cannot be converted to JSON: {err}",
                     "output": output.output,
-                    **_calls_before_error(finished),
+                    **_calls_before_error(run.finished),
                 },
                 error=True,
             )
@@ -789,7 +808,7 @@ class CodeTool(Tool):
                     "error": "The code did not wait for a call. Use `await` for every "
                     "call. Check what the calls did before you run them again.",
                     "output": output.output,
-                    **_calls_before_error(finished),
+                    **_calls_before_error(run.finished),
                 },
                 error=True,
             )
@@ -802,15 +821,19 @@ class CodeTool(Tool):
             )
         digest = hash(raw)
         # The code made more calls, but returned only the result of the last one.
-        if len(finished) > 1 and not output.output and finished[-1].digest == digest:
-            if results := _small_results(finished[:-1]):
+        if (
+            len(run.finished) > 1
+            and not output.output
+            and run.finished[-1].digest == digest
+        ):
+            if results := _small_results(run.finished[:-1]):
                 data["results_of_earlier_calls"] = results
                 return ToolResult(data=data)
             data["note"] = (
-                f"The code called {len(finished)} functions, but it returned only the "
+                f"The code called {len(run.finished)} functions, but it returned only the "
                 "result of the last one. Print the other results if you need them."
             )
-        if shapes := _shapes([call for call in finished if call.digest != digest]):
+        if shapes := _shapes([call for call in run.finished if call.digest != digest]):
             data["function_results"] = shapes
         return ToolResult(data=data)
 

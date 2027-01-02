@@ -695,6 +695,31 @@ async def test_code_does_not_wait(api_instance: llm.APIInstance, code: str) -> N
     assert "did not wait for a call" in result.data["error"]
 
 
+async def test_call_starts_after_the_code_ended(
+    api_instance: llm.APIInstance, state_tool: GetStateTool
+) -> None:
+    """Test a tool does not run when the event loop starts its call too late."""
+    run = code_mode_api.CodeRun()
+    function = code_mode_api.ToolFunction(
+        llm.APIInstance(
+            api=api_instance.api,
+            api_prompt="",
+            llm_context=api_instance.llm_context,
+            tools=[state_tool],
+        ),
+        state_tool,
+        "test__get_state",
+    )
+
+    call = function.create(run)(entity_id="light.room_1")
+    assert run.unstarted == 1
+    run.ended = True
+
+    with pytest.raises(code_mode_api.ToolError, match="The code ended"):
+        await call
+    assert state_tool.calls == []
+
+
 @pytest.mark.parametrize(
     "code",
     [
