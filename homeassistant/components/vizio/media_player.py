@@ -366,6 +366,7 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
         else:
             await async_device_command(self._device.unmute())
             self._attr_is_volume_muted = False
+        self.async_write_ha_state()
 
     @override
     async def async_media_previous_track(self) -> None:
@@ -409,9 +410,12 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
         await async_device_command(self._device.volume_up(steps=self._volume_step))
 
         if self._attr_volume_level is not None:
-            self._attr_volume_level = min(
-                1.0, self._attr_volume_level + self._volume_step / self._max_volume
+            device_volume = round(self._attr_volume_level * self._max_volume)
+            self._attr_volume_level = (
+                min(self._max_volume, device_volume + self._volume_step)
+                / self._max_volume
             )
+            self.async_write_ha_state()
 
     @override
     async def async_volume_down(self) -> None:
@@ -419,17 +423,19 @@ class VizioDevice(VizioEntity, MediaPlayerEntity):
         await async_device_command(self._device.volume_down(steps=self._volume_step))
 
         if self._attr_volume_level is not None:
-            self._attr_volume_level = max(
-                0.0, self._attr_volume_level - self._volume_step / self._max_volume
+            device_volume = round(self._attr_volume_level * self._max_volume)
+            self._attr_volume_level = (
+                max(0, device_volume - self._volume_step) / self._max_volume
             )
+            self.async_write_ha_state()
 
     @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level."""
-        await async_device_command(
-            self._device.set_volume(round(volume * self._max_volume))
-        )
-        self._attr_volume_level = volume
+        device_volume = round(volume * self._max_volume)
+        await async_device_command(self._device.set_volume(device_volume))
+        self._attr_volume_level = device_volume / self._max_volume
+        self.async_write_ha_state()
 
     @override
     async def async_media_play(self) -> None:
