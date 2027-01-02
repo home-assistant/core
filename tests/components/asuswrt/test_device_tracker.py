@@ -4,7 +4,11 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 from aioasuswrt.asuswrt import Device as LegacyDevice
-from asusrouter.modules.clients import ARClientsSource, ARClientsSourceUniversal
+from asusrouter.modules.clients import (
+    ARClient,
+    ARClientsSource,
+    ARClientsSourceUniversal,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -273,3 +277,40 @@ async def test_client_via_router(
     )
     assert client_device is not None
     assert client_device.via_device_id == router_device.id
+
+
+@pytest.mark.usefixtures("connect_http")
+async def test_update_of_another_router(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    mock_devices_http: dict[str, ARClient],
+) -> None:
+    """Test an update of one router does not write the trackers of another."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR
+    )
+    entry.add_to_hass(hass)
+    entity_id = entity_registry.async_get_or_create(
+        device_tracker.DOMAIN,
+        DOMAIN,
+        dr.format_mac(MOCK_MACS[0]),
+        config_entry=entry,
+    ).entity_id
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_id))
+    last_reported = state.last_reported
+
+    # Both routers use the same mock, but a client has only one tracker
+    mock_devices_http.clear()
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id="a1:b2:c3:d4:e5:f7"
+    )
+    other_entry.add_to_hass(hass)
+    freezer.tick()
+    assert await hass.config_entries.async_setup(other_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.last_reported == last_reported

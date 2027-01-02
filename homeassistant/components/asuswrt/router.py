@@ -372,12 +372,12 @@ class AsusWrtRouter:
     @property
     def signal_device_new(self) -> str:
         """Event specific per AsusWrt entry to signal new device."""
-        return f"{DOMAIN}-device-new"
+        return f"{DOMAIN}-device-new-{self._entry.entry_id}"
 
     @property
     def signal_device_update(self) -> str:
         """Event specific per AsusWrt entry to signal updates in devices."""
-        return f"{DOMAIN}-device-update"
+        return f"{DOMAIN}-device-update-{self._entry.entry_id}"
 
     @property
     def signal_device_removed(self) -> str:
