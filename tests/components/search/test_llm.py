@@ -7,6 +7,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.search import DOMAIN
 from homeassistant.components.search.llm import (
+    SEARCH_LLM_PROMPT,
     GetRelatedTool,
     SearchTool,
     async_get_tools,
@@ -194,6 +195,7 @@ async def test_async_get_tools(
         "search__search",
         "search__get_related",
     ]
+    assert home_assistant_tools.prompt == SEARCH_LLM_PROMPT
 
 
 def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:

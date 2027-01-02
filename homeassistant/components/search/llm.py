@@ -39,6 +39,12 @@ from homeassistant.util.json import JsonObjectType
 
 from . import DOMAIN, ItemType, Searcher
 
+SEARCH_LLM_PROMPT = (
+    "Never guess an entity_id, and never make one from a name: get it from a "
+    "result first, for example with search__search. Home Assistant also saves a "
+    "configuration with an entity_id that does not exist, and does not warn you."
+)
+
 _LIMIT = 5
 _OWN_TYPE_DOMAINS = {AUTOMATION_DOMAIN, SCRIPT_DOMAIN, SCENE_DOMAIN}
 
@@ -461,4 +467,4 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[SearchTool(), GetRelatedTool()])
+    return LLMTools(tools=[SearchTool(), GetRelatedTool()], prompt=SEARCH_LLM_PROMPT)
