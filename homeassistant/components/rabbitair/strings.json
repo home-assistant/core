@@ -43,6 +43,9 @@
           "lowest": "Lowest",
           "medium": "[%key:common::state::medium%]"
         }
+      },
+      "filter_life": {
+        "name": "Filter life"
       }
     }
   }

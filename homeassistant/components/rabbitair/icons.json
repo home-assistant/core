@@ -16,6 +16,9 @@
     "sensor": {
       "air_quality": {
         "default": "mdi:air-filter"
+      },
+      "filter_life": {
+        "default": "mdi:air-filter"
       }
     }
   }

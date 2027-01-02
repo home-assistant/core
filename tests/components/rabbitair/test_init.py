@@ -36,6 +36,8 @@ def get_mock_state() -> Mock:
     mock_state.mode = Mode.Auto
     mock_state.speed = Speed.Low
     mock_state.wifi_firmware = TEST_FIRMWARE
+    mock_state.filter_life = None
+    mock_state.filter_timer = None
     return mock_state
 
 
