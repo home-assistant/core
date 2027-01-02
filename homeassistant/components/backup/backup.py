@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.hassio import is_hassio
 
 from .agent import BackupAgent, LocalBackupAgent, OnProgressCallback
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOCAL_BACKUP_DIR, LOGGER
 from .models import AgentBackup, BackupNotFound, InvalidBackupFilename
 from .util import read_backup, suggested_filename
 
@@ -36,7 +36,7 @@ class CoreLocalBackupAgent(LocalBackupAgent):
         """Initialize the backup agent."""
         super().__init__()
         self._hass = hass
-        self._backup_dir = Path(hass.config.path("backups"))
+        self._backup_dir = Path(hass.config.path(LOCAL_BACKUP_DIR))
         self._backups: dict[str, tuple[AgentBackup, Path]] = {}
         self._loaded_backups = False
 

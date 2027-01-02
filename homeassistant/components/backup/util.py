@@ -2,15 +2,18 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import suppress
 import copy
 from dataclasses import dataclass, replace
 from io import BytesIO
 import json
 from pathlib import Path, PurePath, PureWindowsPath
 from queue import SimpleQueue
+import sys
 import tarfile
 import threading
-from typing import IO, Any, cast
+from typing import IO, TYPE_CHECKING, Any, cast
+from uuid import uuid4
 
 import aiohttp
 from securetar import (
@@ -33,8 +36,22 @@ from homeassistant.util.async_iterator import (
 )
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
-from .const import BUF_SIZE, LOGGER, SECURETAR_CREATE_VERSION
-from .models import AddonInfo, AgentBackup, Folder, InvalidBackupFilename
+from .const import (
+    BUF_SIZE,
+    LOCAL_BACKUP_DIR,
+    LOGGER,
+    PARTIAL_ARCHIVE,
+    PARTIAL_ARCHIVE_MARKER,
+    SECURETAR_CREATE_VERSION,
+    TEMP_BACKUP_DIR,
+)
+from .models import (
+    AddonInfo,
+    AgentBackup,
+    BackupReaderWriterError,
+    Folder,
+    InvalidBackupFilename,
+)
 
 
 class DecryptError(HomeAssistantError):
@@ -70,6 +87,124 @@ class BackupEmpty(DecryptError):
 def make_backup_dir(path: Path) -> None:
     """Create a backup directory if it does not exist."""
     path.mkdir(exist_ok=True)
+
+
+async def async_write_archive(
+    hass: HomeAssistant,
+    tar_file_path: Path,
+    *,
+    backup_json: str,
+    excludes: list[str],
+    password: str | None,
+) -> None:
+    """Write the archive of a backup.
+
+    Only a complete archive gets the name of a backup, whatever is killed.
+    """
+    config_dir = Path(hass.config.path())
+    temp_dir = config_dir / TEMP_BACKUP_DIR
+    # Each archive has its own name, so a process which didn't stop can't change it.
+    archive_id = uuid4().hex
+    partial_path = tar_file_path.with_name(PARTIAL_ARCHIVE.replace("*", archive_id))
+    marker_path = None
+    if partial_path.parent != temp_dir:
+        marker_path = temp_dir / PARTIAL_ARCHIVE_MARKER.replace("*", archive_id)
+    arguments = {
+        "backup_json": backup_json,
+        "bufsize": BUF_SIZE,
+        "config_dir": str(config_dir),
+        "create_version": SECURETAR_CREATE_VERSION,
+        "excludes": excludes,
+        "password": password,
+        "tar_file_path": str(partial_path),
+    }
+
+    def create() -> None:
+        """Remove the archives which were left behind, and create this one."""
+        remove_partial_archives(config_dir)
+        partial_path.touch()
+        if marker_path:
+            # Only a later clean-up needs the marker, so the backup goes on without it.
+            with suppress(OSError):
+                make_backup_dir(temp_dir)
+                marker_path.touch()
+
+    def complete() -> None:
+        """Give the archive the name of its backup."""
+        partial_path.replace(tar_file_path)
+        if marker_path:
+            with suppress(OSError):
+                marker_path.unlink()
+
+    def remove() -> None:
+        """Remove this archive."""
+        with suppress(OSError):
+            partial_path.unlink()
+            if marker_path:
+                marker_path.unlink()
+
+    job = hass.async_add_executor_job(create)
+    try:
+        await asyncio.shield(job)
+        await _async_run_write_archive(arguments)
+        job = hass.async_add_executor_job(complete)
+        await asyncio.shield(job)
+    except BaseException:
+        # A clean-up which is still running could remove the archive of the next backup.
+        await asyncio.wait([job])
+        await hass.async_add_executor_job(remove)
+        raise
+
+
+def remove_partial_archives(config_dir: Path) -> None:
+    """Remove the incomplete archives of this installation.
+
+    Others can write to backups as well, so an archive there is only removed if it has
+    a marker in tmp_backups.
+    """
+    temp_dir = config_dir / TEMP_BACKUP_DIR
+    for path in temp_dir.glob(PARTIAL_ARCHIVE):
+        with suppress(OSError):
+            path.unlink()
+    for marker_path in temp_dir.glob(PARTIAL_ARCHIVE_MARKER):
+        # The marker stays if the archive isn't found, backups may not be mounted now.
+        with suppress(OSError):
+            (config_dir / LOCAL_BACKUP_DIR / marker_path.stem).unlink()
+            marker_path.unlink()
+
+
+async def _async_run_write_archive(arguments: dict[str, Any]) -> None:
+    """Write an archive in a separate process.
+
+    A process loses all its locks on a file when it closes the file. If this process
+    read the config dir, SQLite would lose its locks on the databases which are open.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        # Without this, http.py of this integration would hide the standard module.
+        "-P",
+        Path(__file__).with_name("write_archive.py"),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    if TYPE_CHECKING:
+        assert process.stdin is not None
+        assert process.stderr is not None
+    try:
+        # Keep stdin open, the process exits when it's closed.
+        process.stdin.write(json.dumps(arguments).encode() + b"\n")
+        stderr = await process.stderr.read()
+        await process.wait()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if process.returncode:
+        raise BackupReaderWriterError(
+            f"Error writing the archive (exit code {process.returncode}): "
+            f"{stderr.decode(errors='replace').strip()}"
+        )
 
 
 def read_backup(backup_path: Path) -> AgentBackup:

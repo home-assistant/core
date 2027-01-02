@@ -13,16 +13,26 @@ DOMAIN = "backup"
 DATA_MANAGER: HassKey[BackupManager] = HassKey(DOMAIN)
 LOGGER = getLogger(__package__)
 
+LOCAL_BACKUP_DIR = "backups"
+TEMP_BACKUP_DIR = "tmp_backups"
+# Names of incomplete archives, a complete one gets the name of its backup.
+PARTIAL_ARCHIVE = "ha_backup_*.partial"
+# An incomplete archive in backups has a marker in tmp_backups.
+PARTIAL_ARCHIVE_MARKER = f"{PARTIAL_ARCHIVE}.marker"
+
 EXCLUDE_FROM_BACKUP = [
     "**/__pycache__/*",
     "**/.DS_Store",
     ".HA_RESTORE",
-    # Reading a live -shm in this process drops SQLite's locks on it (SIGBUS)
+    # SQLite creates this file again when the database is opened.
     "**/*.db-shm",
     "*.log.*",
     "*.log",
-    "backups/*.tar",
-    "tmp_backups/*.tar",
+    f"{LOCAL_BACKUP_DIR}/*.tar",
+    f"{LOCAL_BACKUP_DIR}/{PARTIAL_ARCHIVE}",
+    f"{TEMP_BACKUP_DIR}/*.tar",
+    f"{TEMP_BACKUP_DIR}/{PARTIAL_ARCHIVE}",
+    f"{TEMP_BACKUP_DIR}/{PARTIAL_ARCHIVE_MARKER}",
     "OZW_Log.txt",
     "tts/*",
     ".cache/*",
