@@ -16,7 +16,7 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 
@@ -52,8 +52,8 @@ async def test_load_unload_config_entry(
         ),
         pytest.param(
             TimeoutError,
-            HOMEASSISTANT_DOMAIN,
-            "update_failed_timeout",
+            DOMAIN,
+            "device_unreachable",
             id="timeout",
         ),
     ],

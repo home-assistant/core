@@ -162,6 +162,17 @@
       "screensaver": {
         "name": "Screensaver"
       }
+    },
+    "update": {
+      "manual_actions": {
+        "confirm_update": {
+          "description": "During the update, someone has to confirm it on the device's screen.",
+          "instruction": "Confirm the update on the device's screen."
+        }
+      },
+      "release_notes_messages": {
+        "install": "Fully Kiosk downloads [version {version}]({apk_url}) from its website, installs it and restarts."
+      }
     }
   },
   "exceptions": {
@@ -171,11 +182,26 @@
     "device_error": {
       "message": "The Fully Kiosk Browser device returned an error."
     },
+    "device_unreachable": {
+      "message": "The device cannot be reached."
+    },
+    "install_failed": {
+      "message": "Failed to install the update."
+    },
+    "install_timed_out": {
+      "message": "The update was not installed in time."
+    },
     "unsupported_media_type": {
       "message": "Unsupported media type: {media_type}."
     },
     "update_failed": {
       "message": "An error occurred while retrieving data from the Fully Kiosk Browser device."
+    },
+    "update_feed_communication_error": {
+      "message": "Error communicating with the Fully Kiosk update feed."
+    },
+    "update_feed_parse_error": {
+      "message": "Failed to parse the Fully Kiosk update feed."
     }
   },
   "services": {
