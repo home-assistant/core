@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from http import HTTPStatus
 from ipaddress import IPv4Network
 import logging
@@ -125,7 +126,13 @@ from homeassistant.const import (
     Platform,
     TargetKey,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import (
+    CoreState,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -139,6 +146,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 
@@ -5414,34 +5422,120 @@ async def test_unpaired_site_manual_refresh_publishes_cloud_read(
     assert hass.states.get("sensor.energy_site_solar_power").state == "9.999"
 
 
+# The cloud counts 3336 W of AC-coupled solar that the gateway does not measure.
+_AC_COUPLED_CLOUD = {
+    "solar_power": 13080,
+    "battery_power": 0,
+    "load_power": 0,
+    "grid_power": -13080,
+}
+_AC_COUPLED_LOCAL = _AC_COUPLED_CLOUD | {"solar_power": 9744, "load_power": -3336}
+
+
+def _ac_coupled_local_live_status() -> dict[str, Any]:
+    """Return the gateway's live_status for a site with AC-coupled solar."""
+    return {"response": _LOCAL_LIVE_STATUS["response"] | _AC_COUPLED_LOCAL}
+
+
+async def _refused_live_status(release: asyncio.Event) -> dict[str, Any]:
+    """Fail a gateway read at once."""
+    raise PowerwallError("gateway unreachable")
+
+
+async def _hanging_live_status(release: asyncio.Event) -> dict[str, Any]:
+    """Fail a gateway read once released."""
+    await release.wait()
+    raise PowerwallError("gateway unreachable")
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_paired_site_live_read_failure_falls_back_and_recovers(
+@pytest.mark.parametrize(
+    "failed_ticks",
+    [
+        pytest.param(1, id="one_failed_read"),
+        pytest.param(10, id="fifty_seconds"),
+    ],
+)
+async def test_brief_gateway_outage_keeps_last_local_reading(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_powerwall_live_status: AsyncMock,
+    mock_energy_live_stream: MagicMock,
+    failed_ticks: int,
 ) -> None:
-    """A failed local live poll falls back to cloud values and recovers."""
-    mock_powerwall_live_status.side_effect = lambda: deepcopy(_LOCAL_LIVE_STATUS)
-    entry = _entry_with_powerwall()
-    await _setup_energy_site_entry(hass, entry, [Platform.SENSOR])
-    assert entry.state is ConfigEntryState.LOADED
-
+    """Solar does not jump to the cloud value during a brief gateway outage."""
+    mock_powerwall_live_status.side_effect = _ac_coupled_local_live_status
+    await _setup_energy_site_entry(hass, _entry_with_powerwall(), [Platform.SENSOR])
     await _tick_local_live(hass, freezer, 1)
-    assert hass.states.get("sensor.energy_site_solar_power").state == "2.0"
 
+    solar: list[str] = []
+
+    @callback
+    def record_solar(event: Event[EventStateChangedData]) -> None:
+        solar.append(event.data["new_state"].state)
+
+    async_track_state_change_event(hass, "sensor.energy_site_solar_power", record_solar)
     mock_powerwall_live_status.side_effect = PowerwallError("gateway unreachable")
+    await _tick_local_live(hass, freezer, failed_ticks)
+    mock_energy_live_stream.send(
+        LIVE_STATUS["response"] | _AC_COUPLED_CLOUD | {"grid_services_power": 7000}
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.energy_site_solar_power").state == "9.744"
+    assert hass.states.get("sensor.energy_site_load_power").state == "-3.336"
+    assert hass.states.get("sensor.energy_site_energy_left").state == "20.0"
+    # Keys only the cloud serves stay live during the hold.
+    assert hass.states.get("sensor.energy_site_grid_services_power").state == "7.0"
+
+    # A gateway that is back 55 seconds after the last reading is read in time.
+    recovered = _ac_coupled_local_live_status()
+    recovered["response"]["solar_power"] = 9500
+    mock_powerwall_live_status.side_effect = lambda: deepcopy(recovered)
+    await _tick_local_live(hass, freezer, 12 - failed_ticks)
+
+    assert solar == ["9.5"]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "failing_read",
+    [
+        pytest.param(_refused_live_status, id="read_fails"),
+        pytest.param(_hanging_live_status, id="read_hangs"),
+    ],
+)
+async def test_long_gateway_outage_falls_back_after_a_minute(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_live_status: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+    failing_read: Callable[[asyncio.Event], Awaitable[dict[str, Any]]],
+) -> None:
+    """The last local reading is kept for one minute, not longer."""
+    release = asyncio.Event()
+    mock_live_status.side_effect = lambda: {
+        "response": deepcopy(LIVE_STATUS["response"]) | _AC_COUPLED_CLOUD
+    }
+    mock_powerwall_live_status.side_effect = _ac_coupled_local_live_status
+    await _setup_energy_site_entry(hass, _entry_with_powerwall(), [Platform.SENSOR])
     await _tick_local_live(hass, freezer, 1)
-    assert mock_powerwall_live_status.await_count == 2
-    assert hass.states.get("sensor.energy_site_solar_power").state == "1.185"
+
+    mock_powerwall_live_status.side_effect = partial(failing_read, release)
+    await _tick_local_live(hass, freezer, 11)
+    assert hass.states.get("sensor.energy_site_solar_power").state == "9.744"
+
+    await _tick_local_live(hass, freezer, 1)
+    assert hass.states.get("sensor.energy_site_solar_power").state == "13.08"
     # Only the gateway reports battery energy, so it has no cloud fallback.
     assert hass.states.get("sensor.energy_site_energy_left").state == STATE_UNAVAILABLE
 
-    # The next poll, backed off to two intervals, succeeds.
-    mock_powerwall_live_status.side_effect = lambda: deepcopy(_LOCAL_LIVE_STATUS)
-    await _tick_local_live(hass, freezer, 2)
+    mock_powerwall_live_status.side_effect = _ac_coupled_local_live_status
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _tick_local_live(hass, freezer, 12)
 
-    assert mock_powerwall_live_status.await_count == 3
-    assert hass.states.get("sensor.energy_site_solar_power").state == "2.0"
+    assert hass.states.get("sensor.energy_site_solar_power").state == "9.744"
     assert hass.states.get("sensor.energy_site_energy_left").state == "20.0"
 
 
