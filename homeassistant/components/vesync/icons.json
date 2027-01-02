@@ -42,6 +42,12 @@
       "send_cook_basket": {
         "default": "mdi:send"
       },
+      "send_match": {
+        "default": "mdi:equal"
+      },
+      "send_sync": {
+        "default": "mdi:sync"
+      },
       "stop_cooking": {
         "default": "mdi:stop"
       },
