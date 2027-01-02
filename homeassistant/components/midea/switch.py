@@ -52,6 +52,12 @@ SWITCHES: list[MideaSwitchEntityDescription] = [
         entity_category=EntityCategory.CONFIG,
     ),
     MideaSwitchEntityDescription(
+        key="swing",
+        translation_key="swing",
+        models=[DeviceType.A1],
+        entity_registry_enabled_default=False,
+    ),
+    MideaSwitchEntityDescription(
         key="aux_heating",
         translation_key="aux_heating",
         models=[DeviceType.AC, DeviceType.CC, DeviceType.CF],
