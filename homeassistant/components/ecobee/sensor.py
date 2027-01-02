@@ -161,7 +161,7 @@ class EcobeeSensor(SensorEntity):
     def available(self) -> bool:
         """Return true if device is available."""
         thermostat = self.data.ecobee.get_thermostat(self.index)
-        return thermostat["runtime"]["connected"]
+        return self.data.last_update_success and thermostat["runtime"]["connected"]
 
     @property
     @override

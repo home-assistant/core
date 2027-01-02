@@ -211,7 +211,7 @@ class Thermostat(ClimateEntity):
     @override
     def available(self) -> bool:
         """Return if device is available."""
-        return self.thermostat["runtime"]["connected"]
+        return self.data.last_update_success and self.thermostat["runtime"]["connected"]
 
     @property
     @override

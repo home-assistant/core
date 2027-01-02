@@ -92,7 +92,7 @@ class EcobeeHumidifier(HumidifierEntity):
     @override
     def available(self) -> bool:
         """Return if device is available."""
-        return self.thermostat["runtime"]["connected"]
+        return self.data.last_update_success and self.thermostat["runtime"]["connected"]
 
     async def async_update(self) -> None:
         """Get the latest state from the thermostat."""

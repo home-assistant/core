@@ -70,22 +70,26 @@ class EcobeeVentilator20MinSwitch(EcobeeBaseEntity, SwitchEntity):
         self.update_without_throttle = False
         self._operating_timezone = operating_timezone
 
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return true if the ventilator 20 min timer is active."""
+        ventilator_off_date_time = self.thermostat["settings"]["ventilatorOffDateTime"]
+        return bool(
+            ventilator_off_date_time
+            and dt_util.parse_datetime(
+                ventilator_off_date_time, raise_on_error=True
+            ).replace(tzinfo=self._operating_timezone)
+            >= dt_util.now(self._operating_timezone)
+        )
+
     async def async_update(self) -> None:
         """Get the latest state from the thermostat."""
-
         if self.update_without_throttle:
             await self.data.update(no_throttle=True)
             self.update_without_throttle = False
         else:
             await self.data.update()
-
-        ventilator_off_date_time = self.thermostat["settings"]["ventilatorOffDateTime"]
-
-        self._attr_is_on = ventilator_off_date_time and dt_util.parse_datetime(
-            ventilator_off_date_time, raise_on_error=True
-        ).replace(tzinfo=self._operating_timezone) >= dt_util.now(
-            self._operating_timezone
-        )
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
