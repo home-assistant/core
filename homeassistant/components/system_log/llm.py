@@ -54,6 +54,7 @@ _LOG_QUERY_ORDER_MARGIN = timedelta(milliseconds=100)
 _LOG_QUERY_DEFAULT_SPAN = timedelta(minutes=15)
 _LOG_QUERY_DEFAULT_LIMIT = 100
 _LOG_QUERY_MAX_LIMIT = 500
+_TOO_MANY_LINES = "Too many log lines around this time, records can be missing"
 _LOG_QUERY_LEVELS = ["debug", "info", "warning", "error", "critical"]
 
 # Records without a UTC offset are matched too, so they can be skipped
@@ -542,6 +543,8 @@ class SystemLogGetLogsTool(Tool):
             if has_more and records:
                 times = [record.time for record in records]
                 source_end = _complete_until(times, start_time, end_time, newest_first)
+                if source_end is None:
+                    errors[name] = _TOO_MANY_LINES
                 if source_end is None and newest_first:
                     # Keep the records of the last time, so the next page
                     # ends earlier

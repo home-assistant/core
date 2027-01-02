@@ -663,13 +663,34 @@ async def test_get_logs_newest_first_pages(
             tool_args["end_time"] = expected_next_end_time
 
 
+@pytest.mark.parametrize(
+    ("max_lines", "messages", "errors"),
+    [
+        pytest.param(
+            64000, ["INFO (MainThread) [core] At the end"], None, id="reads_more_lines"
+        ),
+        pytest.param(
+            2,
+            [],
+            {"core": "Too many log lines around this time, records can be missing"},
+            id="line_limit_reached",
+        ),
+    ],
+)
 async def test_get_logs_newest_first_busy_after_end_time(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
     supervisor_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    max_lines: int,
+    messages: list[str],
+    errors: dict[str, str] | None,
 ) -> None:
-    """Test a record at the end time is read when later lines fill the read."""
+    """Test a record at the end time when later lines fill the read.
+
+    More lines are read to find it. An error says that records can be
+    missing when the line limit is reached first.
+    """
     freezer.move_to("2026-10-20 12:00:00+00:00")
     _mock_journal(
         supervisor_client,
@@ -681,7 +702,13 @@ async def test_get_logs_newest_first_busy_after_end_time(
     )
     tool = SupervisorGetLogsTool({})
 
-    with patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2):
+    with (
+        patch("homeassistant.components.system_log.llm.LOG_QUERY_READ_LINES", 2),
+        patch(
+            "homeassistant.components.system_log.llm.LOG_QUERY_MAX_READ_LINES",
+            max_lines,
+        ),
+    ):
         result = await tool.async_call(
             hass,
             llm.ToolInput(
@@ -695,6 +722,5 @@ async def test_get_logs_newest_first_busy_after_end_time(
             llm_context,
         )
 
-    assert [record["message"] for record in result.data["records"]] == [
-        "INFO (MainThread) [core] At the end"
-    ]
+    assert [record["message"] for record in result.data["records"]] == messages
+    assert result.data.get("errors") == errors

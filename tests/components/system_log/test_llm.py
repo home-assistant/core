@@ -648,6 +648,9 @@ async def test_get_logs_records_fill_line_limit(
     assert result.data["records"]
     # The next page starts after them, so pages move on
     assert result.data["next_start_time"] == "2026-10-20T04:50:00.001-07:00"
+    assert result.data["errors"] == {
+        "core": "Too many log lines around this time, records can be missing"
+    }
 
 
 _BURST = [
