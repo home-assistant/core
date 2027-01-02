@@ -156,7 +156,7 @@
           "name": "Enable"
         },
         "max_pow": {
-          "description": "Maximum power as a percentage of the unit's nominal power. Only used when enabling demand control.",
+          "description": "Maximum power as a percentage of the unit's nominal power. Applies only when demand control is enabled in manual mode.",
           "name": "Maximum power"
         },
         "mode": {

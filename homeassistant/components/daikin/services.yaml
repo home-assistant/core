@@ -9,19 +9,28 @@ set_demand_control:
       required: true
       selector:
         boolean:
-    max_pow:
-      default: 100
-      selector:
-        number:
-          min: 40
-          max: 100
-          step: 1
-          unit_of_measurement: "%"
     mode:
       default: "manual"
+      visible:
+        field: en_demand
+        value: true
       selector:
         select:
           translation_key: "demand_control_mode"
           options:
             - "manual"
             - "auto"
+    max_pow:
+      default: 100
+      visible:
+        - field: en_demand
+          value: true
+        - field: mode
+          operator: not_eq
+          value: "auto"
+      selector:
+        number:
+          min: 40
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
