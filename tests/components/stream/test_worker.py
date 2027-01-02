@@ -52,12 +52,18 @@ from homeassistant.components.stream.worker import (
     StreamWorkerError,
     hevc_parameter_set_id,
     hevc_parameter_sets,
+    hevc_slice_pps_id,
     stream_worker,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from .common import dynamic_stream_settings, generate_h264_video, generate_h265_video
+from .common import (
+    dynamic_stream_settings,
+    generate_h264_video,
+    generate_h265_video,
+    generate_video_with_size_change,
+)
 from .test_ll_hls import TEST_PART_DURATION
 
 from tests.components.camera.common import EMPTY_8_6_JPEG, mock_turbo_jpeg
@@ -1186,6 +1192,31 @@ async def test_h265_video_is_hvc1(hass: HomeAssistant, worker_finished_stream) -
     }
 
 
+async def test_h265_repeated_parameter_sets(
+    hass: HomeAssistant,
+    worker_finished_stream: tuple[asyncio.Event, type[Stream]],
+) -> None:
+    """Test keyframes that repeat their parameter sets are not decoded."""
+    await async_setup_component(hass, DOMAIN, {"stream": {}})
+    source = generate_video_with_size_change("libx265", [(480, 320)], duration=5)
+
+    worker_finished, mock_stream = worker_finished_stream
+    with (
+        patch("homeassistant.components.stream.Stream", wraps=mock_stream),
+        patch(
+            "homeassistant.components.stream.worker.hevc_keyframe_format"
+        ) as mock_format,
+    ):
+        stream = create_stream(hass, source, {}, dynamic_stream_settings())
+        recorder_output = stream.add_provider(RECORDER_PROVIDER, timeout=30)
+        await stream.start()
+        await worker_finished.wait()
+
+    assert {segment.stream_id for segment in recorder_output.get_segments()} == {0}
+    mock_format.assert_not_called()
+    await stream.stop()
+
+
 async def test_get_image(hass: HomeAssistant, h264_video, filename) -> None:
     """Test getting an image from the stream."""
     await async_setup_component(hass, DOMAIN, {"stream": {}})
@@ -1392,6 +1423,58 @@ def test_hevc_parameter_set_id(nal_type: int, bits: str, parameter_set_id: int) 
     assert hevc_parameter_set_id(nal_type, hevc_nal_unit(nal_type, bits)) == (
         parameter_set_id
     )
+
+
+@pytest.mark.parametrize(
+    ("nal_units", "pps_id"),
+    [
+        # An IDR slice: first slice flag, prior pictures flag, PPS ID
+        pytest.param([(34, UE_0 + UE_0), (19, "10" + UE_5)], 5, id="slice"),
+        pytest.param([(19, "11" + UE_0), (19, "00" + UE_5)], 0, id="first-slice"),
+        pytest.param([(34, UE_5 + UE_0)], None, id="no-slice"),
+        pytest.param([(19, "10" + "0" * 20)], None, id="truncated-slice"),
+    ],
+)
+def test_hevc_slice_pps_id(
+    nal_units: list[tuple[int, str]], pps_id: int | None
+) -> None:
+    """Test the PPS ID of a keyframe's first slice."""
+    keyframe = b"".join(
+        b"\x00\x00\x01" + hevc_nal_unit(nal_type, bits) for nal_type, bits in nal_units
+    )
+    assert hevc_slice_pps_id(keyframe) == pps_id
+
+
+def test_known_parameter_sets_switch() -> None:
+    """Test a switch between parameter sets that the extradata holds from the start."""
+    source = generate_video_with_size_change(
+        "libx265", [(480, 320), (640, 480)], duration=1, separate_ids=True
+    )
+    with av.open(source) as container:
+        first, second = [
+            packet for packet in container.demux(video=0) if packet.is_keyframe
+        ]
+    video_stream = MagicMock(spec=av.VideoStream)
+    video_stream.name = "hevc"
+    video_stream.codec_context.extradata = b"".join(
+        b"\x00\x00\x01" + nal_unit
+        for packet in (first, second)
+        for nal_unit in hevc_parameter_sets(bytes(packet)).values()
+    )
+    muxer = StreamMuxer(
+        MagicMock(), video_stream, None, None, MagicMock(), dynamic_stream_settings()
+    )
+
+    assert not muxer._parameter_sets_changed(first)
+    # A switch that does not decode is tried again on the next keyframe
+    with patch(
+        "homeassistant.components.stream.worker.hevc_keyframe_format",
+        side_effect=ValueError,
+    ):
+        assert not muxer._parameter_sets_changed(second)
+    assert muxer._parameter_sets_changed(second)
+    assert not muxer._parameter_sets_changed(second)
+    assert muxer._parameter_sets_changed(first)
 
 
 def test_hevc_parameter_set_id_truncated() -> None:

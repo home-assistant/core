@@ -209,6 +209,44 @@ def hevc_sps_with_id(sps, sps_id):
     )
 
 
+def hevc_slice_with_pps_15(nal_unit):
+    """Return a copy of a slice NAL unit that uses PPS 15 instead of PPS 0.
+
+    The ID's code grows by 8 bits, so the slice data stays byte aligned.
+    """
+    rbsp = nal_unit[2:].replace(b"\x00\x00\x03", b"\x00\x00")
+    bits = f"{int.from_bytes(rbsp):0{len(rbsp) * 8}b}"
+    # first_slice_segment_in_pic_flag, no_output_of_prior_pics_flag (IRAP only)
+    pos = 2 if 16 <= (nal_unit[0] >> 1) & 0x3F <= 23 else 1
+    assert bits[pos] == "1"  # slice_pic_parameter_set_id 0
+    bits = bits[:pos] + _exp_golomb(15) + bits[pos + 1 :]
+    return _nal_unit_from_bits(nal_unit[:2], bits.rstrip("0")[:-1])
+
+
+def hevc_with_vps_id_1(nal_unit):
+    """Return a copy of a VPS or SPS NAL unit with its VPS ID replaced by 1."""
+    # Both start with the ID, u(4)
+    return _nal_unit_from_bits(nal_unit[:2], "0001" + _rbsp_bits(nal_unit)[4:])
+
+
+def hevc_with_separate_ids(data):
+    """Return an Annex B access unit that uses VPS 1, SPS 1 and PPS 15, not 0."""
+    start, *nal_units = data.split(b"\x00\x00\x01")
+    result = [start]
+    for nal_unit in nal_units:
+        nal_type = (nal_unit[0] >> 1) & 0x3F
+        if nal_type == 32:
+            nal_unit = hevc_with_vps_id_1(nal_unit.rstrip(b"\x00"))
+        elif nal_type == 33:
+            nal_unit = hevc_with_vps_id_1(hevc_sps_with_id(nal_unit.rstrip(b"\x00"), 1))
+        elif nal_type == 34:
+            nal_unit = hevc_pps_with_id(nal_unit.rstrip(b"\x00"), 15, 1)
+        elif nal_type < 32:
+            nal_unit = hevc_slice_with_pps_15(nal_unit)
+        result.append(nal_unit)
+    return b"\x00\x00\x01".join(result)
+
+
 def generate_video_with_size_change(
     encoder,
     sizes,
@@ -219,6 +257,8 @@ def generate_video_with_size_change(
     change_at_dts_zero=False,
     stale_extradata=False,
     sps_id_switch=False,
+    separate_ids=False,
+    last_size_keyframe_sets=True,
     first_size_sar=None,
 ):
     """Generate an MPEG-TS video whose picture size changes at a keyframe.
@@ -235,7 +275,10 @@ def generate_video_with_size_change(
     the second size has DTS 0. With `stale_extradata`, a non-key packet ahead
     of the first keyframe carries the parameter sets of the last size, which
     become the stream's extradata. With `sps_id_switch`, the sizes after the
-    first use SPS ID 1. `first_size_sar` is the x265 `sar` of the first size.
+    first use SPS ID 1. With `separate_ids`, every second size uses VPS ID
+    1, SPS ID 1 and PPS ID 15. With `last_size_keyframe_sets` False, the
+    keyframes of the last size carry no parameter sets. `first_size_sar` is the
+    x265 `sar` of the first size.
     """
     options = {"x265-params": "repeat-headers=1"} if encoder == "libx265" else {}
     parts = [
@@ -288,6 +331,8 @@ def generate_video_with_size_change(
                 nal_types.add(32)
             if not first_size_keyframe_sets and not part_index:
                 nal_types.update((32, 33, 34))
+            if not last_size_keyframe_sets and part_index == len(sizes) - 1:
+                nal_types.update((32, 33, 34))
             data = bytes(packet)
             if nal_types:
                 removed, data = split_hevc_nal_units(data, nal_types)
@@ -302,6 +347,8 @@ def generate_video_with_size_change(
                 data = data.replace(sps, hevc_sps_with_id(sps, 1), 1).replace(
                     pps, hevc_pps_with_id(pps, 0, 1), 1
                 )
+            if separate_ids and part_index % 2:
+                data = hevc_with_separate_ids(data)
             if extra_pps and first:
                 pps, _ = split_hevc_nal_units(data, {34})
                 data = data.replace(

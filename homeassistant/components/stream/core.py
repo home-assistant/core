@@ -284,7 +284,6 @@ class StreamOutput:
         idle_timer: IdleTimer,
         stream_settings: StreamSettings,
         dynamic_stream_settings: DynamicStreamSettings,
-        deque_maxlen: int | None = None,
     ) -> None:
         """Initialize a stream output."""
         self._hass = hass
@@ -293,7 +292,7 @@ class StreamOutput:
         self.dynamic_stream_settings = dynamic_stream_settings
         self._event = asyncio.Event()
         self._part_event = asyncio.Event()
-        self._segments: deque[Segment] = deque(maxlen=deque_maxlen)
+        self._segments: deque[Segment] = deque()
         self._cleaned_up = False
 
     @property

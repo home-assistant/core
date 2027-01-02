@@ -59,7 +59,6 @@ class HlsStreamOutput(StreamOutput):
             idle_timer,
             stream_settings,
             dynamic_stream_settings,
-            deque_maxlen=MAX_SEGMENTS,
         )
         self._target_duration = stream_settings.min_segment_duration
 
@@ -94,10 +93,30 @@ class HlsStreamOutput(StreamOutput):
         super()._async_put(segment)
         if not self._segments:
             return
+        # The latest segment is probably not yet complete
+        while self._full_segments(list(self._segments)[1:-1]) >= MAX_SEGMENTS - 1:
+            self._segments.popleft()
         self._target_duration = max(
             self.stream_settings.min_segment_duration,
             *(s.duration for s in self._segments),
         )
+
+    def _full_segments(self, segments: list[Segment]) -> float:
+        """Return how many segments of the minimum duration the segments make up.
+
+        A longer segment counts as one, a segment cut short as a part of one.
+        """
+        return sum(
+            min(s.duration / self.stream_settings.min_segment_duration, 1)
+            for s in segments
+        )
+
+    def playlist_segments(self) -> list[Segment]:
+        """Return the latest segments, as many as the playlist lists."""
+        segments = list(self._segments)
+        while self._full_segments(segments[1:]) >= NUM_PLAYLIST_SEGMENTS:
+            del segments[0]
+        return segments
 
     def discontinuity(self) -> None:
         """Fix incomplete segment at end of deque."""
@@ -157,12 +176,17 @@ class HlsMasterPlaylistView(StreamView):
         # Calculate file size / duration and use a small
         # multiplier to account for variation
         # hls spec already allows for 25% variation
-        if not (segment := track.get_segment(track.sequences[-2])):
-            return ""
         if not (complete := [s for s in track.get_segments() if s.complete]):
             return ""
-        bandwidth = round(peak_bit_rate(complete, track.target_duration) * 1.2)
-        codecs = get_codec_string(segment.init)
+        # The peak is defined for the target duration the playlist declares
+        bandwidth = round(peak_bit_rate(complete, round(track.target_duration)) * 1.2)
+        codecs = ",".join(
+            dict.fromkeys(
+                codec
+                for segment in track.playlist_segments()
+                for codec in get_codec_string(segment.init).split(",")
+            )
+        )
         lines = [
             "#EXTM3U",
             f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},CODECS="{codecs}"',
@@ -204,14 +228,7 @@ class HlsPlaylistView(StreamView):
     @classmethod
     def render(cls, track: HlsStreamOutput) -> str:
         """Render HLS playlist file."""
-        # NUM_PLAYLIST_SEGMENTS+1 because most recent is probably not yet complete
-        segments = list(track.get_segments())[-(NUM_PLAYLIST_SEGMENTS + 1) :]
-
-        # To cap the number of complete segments at NUM_PLAYLIST_SEGMENTS,
-        # remove the first segment if the last segment is actually complete
-        if segments[-1].complete:
-            segments = segments[-NUM_PLAYLIST_SEGMENTS:]
-
+        segments = track.playlist_segments()
         first_segment = segments[0]
         playlist = [
             "#EXTM3U",

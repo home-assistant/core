@@ -192,13 +192,13 @@ H264_B_FRAMES = partial(
 )
 
 
-def generate_h264_with_audio() -> BytesIO:
-    """Generate an MPEG-TS with B-frames and AAC audio.
+def generate_with_audio(generate_source: Callable[[], BytesIO]) -> BytesIO:
+    """Generate an MPEG-TS with the video of a 6 s source and AAC audio.
 
     The audio frames (1024 samples, the first one before the video) do not
     line up with the keyframes.
     """
-    video_source = av.open(H264_B_FRAMES())
+    video_source = av.open(generate_source())
     video_packets = [
         packet for packet in video_source.demux(video=0) if packet.dts is not None
     ]
@@ -275,6 +275,7 @@ def recording_offsets(
         [pts for kind, _, pts, _ in packets if kind == "audio"]
         for packets in timestamps
     )
+    assert bool(recorded_audio) == bool(source_audio)
     window = len(recorded_video) - 1
     pattern = [pts - dts for _, pts, dts in recorded_video[1:]]
     start = next(
@@ -323,13 +324,28 @@ def recording_offsets(
             0,
             id="h265-segment-before-size-change-negative-start",
         ),
+        # Audio that lasts past the last frame before the change
+        pytest.param(
+            partial(generate_with_audio, SIZE_CHANGE),
+            5.9,
+            0,
+            id="h265-size-change-audio",
+        ),
         pytest.param(H264_B_FRAMES, 0.9, 0, id="h264-b-frames"),
-        pytest.param(generate_h264_with_audio, 0.9, 0, id="h264-b-frames-audio"),
+        pytest.param(
+            partial(generate_with_audio, H264_B_FRAMES),
+            0.9,
+            0,
+            id="h264-b-frames-audio",
+        ),
         # The first recorded keyframe has a composition offset
         pytest.param(H264_B_FRAMES, 0.9, 1, id="h264-b-frames-later-start"),
         # Audio also starts before the first recorded keyframe
         pytest.param(
-            generate_h264_with_audio, 0.9, 1, id="h264-b-frames-audio-later-start"
+            partial(generate_with_audio, H264_B_FRAMES),
+            0.9,
+            1,
+            id="h264-b-frames-audio-later-start",
         ),
     ],
 )
@@ -411,6 +427,43 @@ async def test_record_lookback(hass: HomeAssistant, filename, h264_video) -> Non
 
     # This test does not need recorder cleanup since it is not fully exercised
 
+    await stream.stop()
+
+
+@pytest.mark.parametrize(
+    ("durations", "lookback", "recorded"),
+    [
+        pytest.param([6.0, 6.0, 6.0, 6.0], 13, [1, 2, 3], id="full-segments"),
+        pytest.param([6.0, 6.0, 6.0, 6.0], 0, [3], id="no-lookback"),
+        # A segment cut short at a size change
+        pytest.param([6.0, 6.0, 0.25], 4, [1, 2], id="short-segment"),
+        pytest.param([6.0, 6.0], 30, [0, 1], id="longer-than-buffer"),
+    ],
+)
+async def test_record_lookback_segments(
+    hass: HomeAssistant,
+    filename: str,
+    h264_video: BytesIO,
+    durations: list[float],
+    lookback: int,
+    recorded: list[int],
+) -> None:
+    """Test the lookback covers the requested time."""
+    stream = create_stream(hass, h264_video, {}, dynamic_stream_settings())
+    hls = stream.add_provider(HLS_PROVIDER)
+    with (
+        patch.object(hass.config, "is_allowed_path", return_value=True),
+        patch.object(stream, "start"),
+        patch.object(RecorderOutput, "async_record"),
+    ):
+        for sequence, duration in enumerate(durations):
+            hls.put(Segment(sequence=sequence, duration=duration))
+        await hass.async_block_till_done()
+        # The segment in progress is not part of the lookback
+        hls.put(Segment(sequence=len(durations)))
+        await stream.async_record(filename, lookback=lookback)
+
+    assert stream.outputs()[RECORDER_PROVIDER].sequences == recorded
     await stream.stop()
 
 

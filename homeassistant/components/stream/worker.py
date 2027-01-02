@@ -67,6 +67,7 @@ def is_annexb(data: bytes) -> bool:
 def hevc_parameter_set_id(nal_type: int, nal_unit: bytes) -> int:
     """Return the ID of a VPS (32), SPS (33) or PPS (34) NAL unit.
 
+    For a slice of a keyframe, return the ID of the PPS it uses.
     Raises ValueError if the NAL unit is too short to hold its ID.
     """
     # RBSP after the 2-byte NAL unit header, emulation prevention bytes removed
@@ -77,7 +78,8 @@ def hevc_parameter_set_id(nal_type: int, nal_unit: bytes) -> int:
         if len(bits) < 4:
             raise ValueError("VPS too short")
         return int(bits[:4], 2)
-    pos = 0
+    # A keyframe's slice has two flags ahead of slice_pic_parameter_set_id
+    pos = 2 if nal_type < 32 else 0
     if nal_type == 33:
         # sps_video_parameter_set_id u(4), sps_max_sub_layers_minus1 u(3),
         # sps_temporal_id_nesting_flag u(1), then profile_tier_level():
@@ -126,6 +128,20 @@ def hevc_parameter_sets(data: bytes) -> dict[tuple[int, int], bytes]:
                 parameter_sets[nal_type, parameter_set_id] = nal_unit
         start = end
     return parameter_sets
+
+
+def hevc_slice_pps_id(keyframe: bytes) -> int | None:
+    """Return the ID of the PPS the first slice of a keyframe uses."""
+    start = keyframe.find(b"\x00\x00\x01") + 3
+    while 3 <= start < len(keyframe):
+        if (nal_type := (keyframe[start] >> 1) & 0x3F) < 32:
+            try:
+                # The header, the flags and the ID take at most 5 bytes
+                return hevc_parameter_set_id(nal_type, keyframe[start : start + 5])
+            except ValueError:
+                return None
+        start = keyframe.find(b"\x00\x00\x01", start) + 3
+    return None
 
 
 class VideoFormat(NamedTuple):
@@ -272,6 +288,8 @@ class StreamMuxer:
         self._parameter_sets = (
             hevc_parameter_sets(extradata) if self._follow_parameter_sets else {}
         )
+        # The PPS the last keyframe used
+        self._pps_id: int | None = None
         self._first_keyframe = True
         self._video_extradata: bytes | None = None
         self._video_format = VideoFormat(0, 0, AVRational(0, 1))
@@ -448,23 +466,32 @@ class StreamMuxer:
         codec_context.sample_aspect_ratio = self._video_format.sample_aspect_ratio
 
     def _parameter_sets_changed(self, packet: av.Packet) -> bool:
-        """Return True if a keyframe carries parameter sets the init lacks."""
-        if not self._follow_parameter_sets or not (
-            found := hevc_parameter_sets(bytes(packet))
-        ):
+        """Return True if a keyframe needs an init with other parameter sets.
+
+        It carries sets the init lacks, or it switches to known sets of another
+        picture format.
+        """
+        if not self._follow_parameter_sets:
             return False
-        parameter_sets = self._parameter_sets | found
-        if parameter_sets == self._parameter_sets:
+        keyframe = bytes(packet)
+        parameter_sets = self._parameter_sets | hevc_parameter_sets(keyframe)
+        known = parameter_sets == self._parameter_sets
+        pps_id = hevc_slice_pps_id(keyframe)
+        if known and self._pps_id in (None, pps_id):
+            self._pps_id = pps_id
             return False
         # VPS, SPS, PPS, each in ID order
         extradata = b"".join(
             b"\x00\x00\x00\x01" + parameter_sets[key] for key in sorted(parameter_sets)
         )
         try:
-            video_format = hevc_keyframe_format(extradata, bytes(packet))
+            video_format = hevc_keyframe_format(extradata, keyframe)
         except (av.FFmpegError, ValueError) as err:
             # A codec context error carries no URL to redact
             _LOGGER.debug("Ignoring video parameter sets that do not decode: %s", err)
+            return False
+        self._pps_id = pps_id
+        if known and video_format == self._video_format:
             return False
         self._parameter_sets = parameter_sets
         self._video_extradata = extradata

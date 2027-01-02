@@ -289,6 +289,42 @@ ALWAYS = sys.maxsize
             BOTH_SIZES,
             id="h265-sps-id-switch",
         ),
+        # A switch back to a size whose parameter sets are already known
+        pytest.param(
+            "libx265",
+            {
+                "sizes": [*BOTH_SIZES, BOTH_SIZES[0]],
+                "duration": 3,
+                "separate_ids": True,
+            },
+            0,
+            [*BOTH_SIZES, BOTH_SIZES[0]],
+            [*BOTH_SIZES, BOTH_SIZES[0]],
+            id="h265-separate-ids-switch-back",
+        ),
+        # A switch back to known parameter sets of the same size keeps the init
+        pytest.param(
+            "libx265",
+            {"sizes": [BOTH_SIZES[0]] * 3, "duration": 3, "separate_ids": True},
+            0,
+            [BOTH_SIZES[0]] * 2,
+            [BOTH_SIZES[0]],
+            id="h265-separate-ids-same-size",
+        ),
+        # A switch back whose keyframes carry no parameter sets
+        pytest.param(
+            "libx265",
+            {
+                "sizes": [*BOTH_SIZES, BOTH_SIZES[0]],
+                "duration": 3,
+                "separate_ids": True,
+                "last_size_keyframe_sets": False,
+            },
+            0,
+            [*BOTH_SIZES, BOTH_SIZES[0]],
+            [*BOTH_SIZES, BOTH_SIZES[0]],
+            id="h265-separate-ids-switch-back-no-sets",
+        ),
         # A 4:3 sample aspect ratio that the second size drops
         pytest.param(
             "libx265",
@@ -307,7 +343,7 @@ async def test_hls_stream_picture_size_change(
     hass: HomeAssistant,
     hls_stream: HlsStreamFactory,
     encoder: str,
-    source_options: dict[str, bool | int],
+    source_options: dict[str, bool | int | list[tuple[int, int]]],
     size_errors: int,
     init_sizes: list[tuple[int, int]],
     decoded: list[tuple[int, int]],
@@ -315,7 +351,7 @@ async def test_hls_stream_picture_size_change(
     """Test that every playlist segment decodes with its init after a size change."""
     # The change falls 1 s into a segment, so it cuts that segment short
     source = generate_video_with_size_change(
-        encoder, BOTH_SIZES, duration=5, **source_options
+        encoder, **{"sizes": BOTH_SIZES, "duration": 5, **source_options}
     )
 
     # Hold the worker at the end of the stream so the segments stay available
@@ -710,6 +746,12 @@ async def test_hls_playlist_target_duration_short_segment(
         ),
         # A segment of half the target duration counts on its own
         pytest.param([(2.0, 1000), (1.0, 1000)], 1008 * 8 / 1.0, id="half-target"),
+        # The playlist rounds a target duration of 2.4 to 2
+        pytest.param(
+            [(2.4, 300_000), (1.1, 1_100_000)],
+            1_100_008 * 8 / 1.1,
+            id="rounded-target",
+        ),
         # No segments as long as half the target duration: all of them count
         pytest.param(
             [(0.05, 500), (0.05, 1500)], 2016 * 8 / 0.1, id="only-short-segments"
@@ -750,6 +792,87 @@ async def test_hls_master_playlist_bandwidth(
         await stream.stop()
 
     assert f"#EXT-X-STREAM-INF:BANDWIDTH={round(bit_rate * 1.2)}," in master_playlist
+
+
+@pytest.mark.usefixtures("setup_component")
+async def test_hls_master_playlist_codecs(
+    hass: HomeAssistant,
+    hls_stream: HlsStreamFactory,
+    stream_worker_sync: WorkerSync,
+) -> None:
+    """Test the master playlist names the codecs of every init in the playlist."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream_worker_sync.pause()
+    hls = stream.add_provider(HLS_PROVIDER)
+    try:
+        # The first segment is outside the playlist, the last one is in progress
+        for sequence, (init, duration) in enumerate(
+            [(b"L60", 2.0), (b"L90", 2.0), (b"L93", 2.0), (b"L93", 2.0), (b"L120", 0)]
+        ):
+            hls.put(Segment(sequence=sequence, init=init, duration=duration))
+        await hass.async_block_till_done()
+
+        hls_client = await hls_stream(stream)
+        with patch(
+            "homeassistant.components.stream.hls.get_codec_string",
+            side_effect=lambda init: f"hvc1.1.6.{init.decode()}.B0,mp4a.40.2",
+        ):
+            resp = await hls_client.get()
+        assert resp.status == HTTPStatus.OK
+        master_playlist = await resp.text()
+    finally:
+        stream_worker_sync.resume()
+        await stream.stop()
+
+    codecs = "hvc1.1.6.L90.B0,mp4a.40.2,hvc1.1.6.L93.B0,hvc1.1.6.L120.B0"
+    assert f'CODECS="{codecs}"' in master_playlist
+
+
+@pytest.mark.parametrize(
+    ("durations", "first_sequence", "buffered"),
+    [
+        pytest.param([2.0] * 6, 3, 5, id="full-segments"),
+        pytest.param([2.0, 2.0, 2.0, 0.05], 0, 5, id="short-segment"),
+        pytest.param([6.0, 6.0, 6.0, 6.0, 0.05], 1, 6, id="long-target"),
+        pytest.param([2.0] * 5 + [0.05] * 6, 2, 11, id="many-short-segments"),
+        # 23 segments of 0.25 s last as long as 3 of the minimum duration, 1.9 s
+        pytest.param([0.25] * 60, 37, 32, id="only-short-segments"),
+    ],
+)
+@pytest.mark.usefixtures("setup_component")
+async def test_hls_playlist_window_short_segments(
+    hass: HomeAssistant,
+    hls_stream: HlsStreamFactory,
+    stream_worker_sync: WorkerSync,
+    durations: list[float],
+    first_sequence: int,
+    buffered: int,
+) -> None:
+    """Test segments cut short do not push full segments out of the playlist."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream_worker_sync.pause()
+    hls = stream.add_provider(HLS_PROVIDER)
+    try:
+        # Complete segments, then one in progress
+        for sequence, duration in enumerate([*durations, 0]):
+            hls.put(Segment(sequence=sequence, duration=duration))
+        await hass.async_block_till_done()
+
+        hls_client = await hls_stream(stream)
+        resp = await hls_client.get("/playlist.m3u8")
+        assert resp.status == HTTPStatus.OK
+        playlist = (await resp.text()).splitlines()
+    finally:
+        segments = list(hls.get_segments())
+        stream_worker_sync.resume()
+        await stream.stop()
+
+    assert f"#EXT-X-MEDIA-SEQUENCE:{first_sequence}" in playlist
+    assert [line for line in playlist if line.startswith("./segment/")] == [
+        f"./segment/{sequence}.m4s"
+        for sequence in range(first_sequence, len(durations))
+    ]
+    assert len(segments) == buffered
 
 
 async def test_hls_max_segments(
