@@ -30,7 +30,6 @@ from homeassistant.components.camera import (
 )
 from homeassistant.components.stream import Stream
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
@@ -787,56 +786,6 @@ async def test_removed_camera_closes_session_when_a_poll_fails_auth(
 
     mock_live.stop_proxy.assert_awaited_once()
     assert not mock_config_entry.runtime_data.live_sessions.camera_ids
-
-
-@pytest.mark.parametrize("error", [BoschCameraConnectionError, TimeoutError])
-async def test_failed_preload_does_not_stop_later_cameras(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_list_cameras: AsyncMock,
-    mock_live: LiveMocks,
-    error: type[Exception],
-) -> None:
-    """Test the startup preload goes on after a camera that cannot open."""
-    mock_list_cameras.return_value = [OTHER, *CAMERAS]
-    await setup_integration(hass, mock_config_entry)
-    assert await async_setup_component(hass, "stream", {})
-    real = mock_live.open.side_effect
-
-    async def fail_first(session: object, token: str, camera_id: str):
-        # The order of the cameras in the preload loop does not matter.
-        if mock_live.open.await_count == 1:
-            raise error
-        return await real(session, token, camera_id)
-
-    mock_live.open.side_effect = fail_first
-
-    preload = DynamicStreamSettings(preload_stream=True)
-    with (
-        patch(
-            "homeassistant.components.camera.prefs.CameraPreferences."
-            "get_dynamic_stream_settings",
-            return_value=preload,
-        ),
-        patch.object(Stream, "start") as start,
-    ):
-        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-        await hass.async_block_till_done()
-
-    assert mock_live.open.await_count == 2
-    start.assert_awaited_once()
-
-
-async def test_failed_stream_without_preload_raises(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_live: LiveMocks
-) -> None:
-    """Test a viewer still gets the error of a camera that cannot open."""
-    await setup_integration(hass, mock_config_entry)
-    assert await async_setup_component(hass, "stream", {})
-    mock_live.open.side_effect = BoschCameraConnectionError
-
-    with pytest.raises(HomeAssistantError):
-        await _entity(hass).async_create_stream()
 
 
 async def test_delisted_camera_session_closes_when_the_states_call_fails(

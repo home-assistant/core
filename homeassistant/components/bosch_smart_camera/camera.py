@@ -3,7 +3,6 @@
 import asyncio
 from dataclasses import replace
 from functools import partial
-import logging
 from typing import override
 
 from bosch_shc_camera_client.cameras import (
@@ -15,7 +14,6 @@ from bosch_shc_camera_client.cameras import (
 from homeassistant.components.camera import (
     Camera,
     CameraEntityFeature,
-    get_dynamic_camera_stream_settings,
 )
 from homeassistant.components.stream import CONF_RTSP_TRANSPORT, Stream
 from homeassistant.core import HomeAssistant, callback
@@ -25,8 +23,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
 from .coordinator import BoschCameraConfigEntry, BoschCameraCoordinator
 from .entity import BoschCameraEntity
-
-_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
@@ -114,21 +110,6 @@ class BoschCamera(BoschCameraEntity, Camera):
     def _is_gone(self) -> bool:
         """Return whether the camera is being removed or left the camera list."""
         return self._removing or self._camera_id in self.coordinator.delisted_ids
-
-    @override
-    async def async_create_stream(self) -> Stream | None:
-        """Create the stream, sparing the startup preload of other cameras a failure."""
-        try:
-            return await super().async_create_stream()
-        except HomeAssistantError, TimeoutError:
-            # The preload loop of the camera component stops at the first error.
-            settings = await get_dynamic_camera_stream_settings(
-                self.hass, self.entity_id
-            )
-            if not settings.preload_stream:
-                raise
-            _LOGGER.warning("Could not preload the live stream of a camera")
-            return None
 
     @override
     async def async_refresh_providers(self, *, write_state: bool = True) -> None:
