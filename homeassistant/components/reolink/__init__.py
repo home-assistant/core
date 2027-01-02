@@ -99,6 +99,24 @@ SMART_AI_SUB_CHANNEL_MIGRATION = {
     "taken_item": "ai_taken_item",
 }
 
+# Camera keys with the corresponding capability, which moved from
+# the channel as a whole (sub channel None) to sub channel 0 of the camera
+CAMERA_SUB_CHANNEL_MIGRATION = {
+    "sub": "stream",
+    "main": "stream",
+    "snapshots_sub": "snapshot",
+    "snapshots": "snapshot",
+}
+
+# Camera keys which are removed for cameras with sub channels, with the capability
+# which moved to sub channel 0: the telephoto lens has its own sub channel with its
+# own snapshot entities and the balanced stream is no longer supported
+CAMERA_SUB_CHANNEL_REMOVED = {
+    "autotrack_snapshots_sub": "snapshot",
+    "autotrack_snapshots_main": "snapshot",
+    "ext": "stream",
+}
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Reolink shared code."""
@@ -485,16 +503,19 @@ async def async_remove_config_entry_device(
 
 def _migrate_sub_channel_entity(
     entity_reg: er.EntityRegistry, entity: er.RegistryEntry, host: ReolinkHost
-) -> er.RegistryEntry:
-    """Migrate motion, AI and smart AI entities to a sub channel if needed.
+) -> None:
+    """Migrate motion, AI, smart AI and camera entities to a sub channel if needed.
 
     These moved from the channel as a whole to a sub channel of the camera:
-    motion and AI entities to sub channel 1, smart AI entities to sub channel 0.
+    motion and AI entities to sub channel 1, smart AI and camera entities
+    to sub channel 0.
+    The telephoto snapshot camera entities and the balanced stream camera entity,
+    if no longer supported on the sub channel, are removed.
     Can be removed in HA 2027.7
     """
     id_parts = entity.unique_id.split("_", 2)
     if len(id_parts) < 3:
-        return entity
+        return
 
     capability: str | None = None
     sub_ch = 1
@@ -513,8 +534,13 @@ def _migrate_sub_channel_entity(
             ),
             None,
         )
+    if entity.domain == Platform.CAMERA:
+        sub_ch = 0
+        capability = CAMERA_SUB_CHANNEL_MIGRATION.get(
+            id_parts[2], CAMERA_SUB_CHANNEL_REMOVED.get(id_parts[2])
+        )
     if capability is None:
-        return entity
+        return
 
     if id_parts[1].isdigit():
         ch = int(id_parts[1])
@@ -523,7 +549,16 @@ def _migrate_sub_channel_entity(
     if not host.api.supported(ch, capability, sub_ch) or host.api.supported(
         ch, capability
     ):
-        return entity
+        return
+
+    if entity.domain == Platform.CAMERA and id_parts[2] in CAMERA_SUB_CHANNEL_REMOVED:
+        _LOGGER.debug(
+            "Removing Reolink entity with unique_id %s, "
+            "no longer supported for cameras with sub channels",
+            entity.unique_id,
+        )
+        entity_reg.async_remove(entity.entity_id)
+        return
 
     new_id = f"{id_parts[0]}_{id_parts[1]}_sub{sub_ch:02d}_{id_parts[2]}"
     _LOGGER.debug(
@@ -534,7 +569,20 @@ def _migrate_sub_channel_entity(
     )
     if existing_entity is not None:
         entity_reg.async_remove(existing_entity)
-    return entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+    entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+
+def _migrate_sub_channel_entities(
+    entity_reg: er.EntityRegistry, config_entry_id: str, host: ReolinkHost
+) -> list[er.RegistryEntry]:
+    """Migrate entities to a sub channel if needed.
+
+    Returns the entities still present in the registry after all migrations,
+    a migration can remove a duplicate entity that was processed earlier.
+    """
+    for entity in er.async_entries_for_config_entry(entity_reg, config_entry_id):
+        _migrate_sub_channel_entity(entity_reg, entity, host)
+    return er.async_entries_for_config_entry(entity_reg, config_entry_id)
 
 
 def migrate_entity_ids(
@@ -633,7 +681,7 @@ def migrate_entity_ids(
                 device_reg.async_remove_device(device.id)
 
     entity_reg = er.async_get(hass)
-    entities = er.async_entries_for_config_entry(entity_reg, config_entry_id)
+    entities = _migrate_sub_channel_entities(entity_reg, config_entry_id, host)
     for entity in entities:
         if host.api.supported(None, "UID") and not entity.unique_id.startswith(
             host.unique_id
@@ -685,8 +733,6 @@ def migrate_entity_ids(
                 if existing_entity is not None:
                     entity_reg.async_remove(existing_entity)
                 entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
-
-        entity = _migrate_sub_channel_entity(entity_reg, entity, host)
 
         if entity.device_id in ch_device_ids:
             ch = ch_device_ids[entity.device_id]

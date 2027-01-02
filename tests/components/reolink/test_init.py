@@ -764,10 +764,11 @@ async def test_migrate_entity_id_zoom(
 
 
 @pytest.mark.parametrize(
-    ("ch_id", "is_nvr"),
+    ("host_id", "ch_id", "is_nvr"),
     [
-        ("0", False),
-        (TEST_UID_CAM, True),
+        (TEST_UID, "0", False),
+        (TEST_UID, TEST_UID_CAM, True),
+        (TEST_MAC, "0", False),
     ],
 )
 @pytest.mark.parametrize(
@@ -776,6 +777,8 @@ async def test_migrate_entity_id_zoom(
         (Platform.BINARY_SENSOR, "motion", "motion_detection", 1),
         (Platform.BINARY_SENSOR, "crossline_person_1", "ai_crossline", 0),
         (Platform.NUMBER, "crossline_sensitivity_1", "ai_crossline", 0),
+        (Platform.CAMERA, "sub", "stream", 0),
+        (Platform.CAMERA, "snapshots", "snapshot", 0),
     ],
 )
 async def test_migrate_entity_id_sub_channel(
@@ -783,6 +786,7 @@ async def test_migrate_entity_id_sub_channel(
     config_entry: MockConfigEntry,
     reolink_host: MagicMock,
     entity_registry: er.EntityRegistry,
+    host_id: str,
     ch_id: str,
     is_nvr: bool,
     domain: Platform,
@@ -791,8 +795,10 @@ async def test_migrate_entity_id_sub_channel(
     sub_ch: int,
 ) -> None:
     """Test entity ids that need to be migrated to a sub channel."""
-    original_id = f"{TEST_UID}_{ch_id}_{key}"
+    original_id = f"{host_id}_{ch_id}_{key}"
+    duplicate_id = f"{host_id}_{ch_id}_sub{sub_ch:02d}_{key}"
     new_id = f"{TEST_UID}_{ch_id}_sub{sub_ch:02d}_{key}"
+    original_unchanged_id = f"{host_id}_{ch_id}_person"
     unchanged_id = f"{TEST_UID}_{ch_id}_person"
 
     def mock_supported(ch, capability, sub_channel=None, any_sub=False):
@@ -802,6 +808,8 @@ async def test_migrate_entity_id_sub_channel(
             return True
         if capability == migrated_capability:
             return sub_channel == sub_ch
+        if capability in ("main", "sub"):
+            return True
         return sub_channel is None
 
     reolink_host.is_nvr = is_nvr
@@ -811,9 +819,9 @@ async def test_migrate_entity_id_sub_channel(
     entity_registry.async_get_or_create(
         domain=domain,
         platform=DOMAIN,
-        unique_id=new_id,
+        unique_id=duplicate_id,
         config_entry=config_entry,
-        suggested_object_id=new_id,
+        suggested_object_id=duplicate_id,
         disabled_by=None,
         original_name="NEEDS_REMOVAL",
     )
@@ -831,14 +839,17 @@ async def test_migrate_entity_id_sub_channel(
     entity_registry.async_get_or_create(
         domain=domain,
         platform=DOMAIN,
-        unique_id=unchanged_id,
+        unique_id=original_unchanged_id,
         config_entry=config_entry,
-        suggested_object_id=unchanged_id,
+        suggested_object_id=original_unchanged_id,
         disabled_by=None,
     )
 
-    assert entity_registry.async_get_entity_id(domain, DOMAIN, original_id)
-    entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
+    original_entity_id = entity_registry.async_get_entity_id(
+        domain, DOMAIN, original_id
+    )
+    assert original_entity_id
+    entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, duplicate_id)
     assert entity_registry.async_get(entity_id).original_name == "NEEDS_REMOVAL"
 
     with patch("homeassistant.components.reolink.PLATFORMS", [domain]):
@@ -847,8 +858,49 @@ async def test_migrate_entity_id_sub_channel(
 
     assert entity_registry.async_get_entity_id(domain, DOMAIN, original_id) is None
     entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
-    assert entity_id == f"{domain}.{original_id.lower()}"
+    assert entity_id == original_entity_id
     assert hass.states.get(entity_id) is not None
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, unchanged_id)
+
+
+@pytest.mark.parametrize("removed_key", ["autotrack_snapshots_sub", "ext"])
+async def test_migrate_remove_sub_channel_camera_entity(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    entity_registry: er.EntityRegistry,
+    removed_key: str,
+) -> None:
+    """Test no longer supported camera entities are removed for sub channel cameras."""
+    domain = Platform.CAMERA
+    removed_id = f"{TEST_UID}_{TEST_UID_CAM}_{removed_key}"
+    unchanged_id = f"{TEST_UID}_{TEST_UID_CAM}_autotrack_sub"
+
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
+        if capability in ("stream", "snapshot"):
+            return sub_channel == 0
+        if capability.startswith("autotrack") or capability == "ext_stream":
+            return False
+        return sub_channel is None
+
+    reolink_host.sub_channels.return_value = {None, 0}
+    reolink_host.supported = mock_supported
+
+    for unique_id in (removed_id, unchanged_id):
+        entity_registry.async_get_or_create(
+            domain=domain,
+            platform=DOMAIN,
+            unique_id=unique_id,
+            config_entry=config_entry,
+            suggested_object_id=unique_id,
+            disabled_by=None,
+        )
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [domain]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, removed_id) is None
     assert entity_registry.async_get_entity_id(domain, DOMAIN, unchanged_id)
 
 
