@@ -1,6 +1,7 @@
 """Tests for tplink number platform."""
 
 from kasa import Feature
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
@@ -12,7 +13,13 @@ from homeassistant.components.number import (
 from homeassistant.components.tplink.const import DOMAIN
 from homeassistant.components.tplink.entity import EXCLUDED_FEATURES
 from homeassistant.components.tplink.number import NUMBER_DESCRIPTIONS
-from homeassistant.const import CONF_HOST, Platform, TargetKey
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    CONF_HOST,
+    Platform,
+    TargetKey,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -157,3 +164,48 @@ async def test_number_set(
         blocking=True,
     )
     new_feature.set_value.assert_called_with(50)
+
+
+@pytest.mark.parametrize(
+    ("temperature_unit", "expected_unit"),
+    [
+        (None, UnitOfTemperature.CELSIUS),
+        ("celsius", UnitOfTemperature.CELSIUS),
+        ("fahrenheit", UnitOfTemperature.FAHRENHEIT),
+    ],
+)
+async def test_temperature_offset_unit(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    temperature_unit: str | None,
+    expected_unit: UnitOfTemperature,
+) -> None:
+    """Test the temperature offset uses the temperature unit of the device."""
+    already_migrated_config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "127.0.0.1"}, unique_id=MAC_ADDRESS
+    )
+    already_migrated_config_entry.add_to_hass(hass)
+    features: list[str | Feature] = [
+        _mocked_feature(
+            "temperature_offset",
+            value=2,
+            type_=Feature.Type.Number,
+            category=Feature.Category.Config,
+            minimum_value=-10,
+            maximum_value=10,
+        )
+    ]
+    if temperature_unit is not None:
+        features.append(_mocked_feature("temperature", unit=temperature_unit))
+    plug = _mocked_device(alias="my_plug", features=features)
+    with _patch_discovery(device=plug), _patch_connect(device=plug):
+        await hass.config_entries.async_setup(already_migrated_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    entity_id = "number.my_plug_temperature_offset"
+    entity = entity_registry.async_get(entity_id)
+    assert entity
+    assert entity.unit_of_measurement == expected_unit
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit

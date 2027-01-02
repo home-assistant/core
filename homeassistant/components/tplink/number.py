@@ -13,9 +13,11 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import UNIT_MAPPING
 from .coordinator import TPLinkConfigEntry, TPLinkDataUpdateCoordinator
 from .entity import (
     CoordinatedTPLinkFeatureEntity,
@@ -140,4 +142,13 @@ class TPLinkNumberEntity(CoordinatedTPLinkFeatureEntity, NumberEntity):
     def _async_update_attrs(self) -> bool:
         """Update the entity's attributes."""
         self._attr_native_value = cast(float | None, self._feature.value)
+        if self.device_class is NumberDeviceClass.TEMPERATURE_DELTA:
+            # The offset has no unit of its own, it uses the temperature unit
+            # of the device
+            unit: str = UnitOfTemperature.CELSIUS
+            if (
+                temperature := self._device.features.get("temperature")
+            ) and temperature.unit in UNIT_MAPPING:
+                unit = UNIT_MAPPING[temperature.unit]
+            self._attr_native_unit_of_measurement = unit
         return True
