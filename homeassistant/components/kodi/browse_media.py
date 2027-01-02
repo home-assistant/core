@@ -40,7 +40,7 @@ CHILD_TYPE_MEDIA_CLASS = {
     MediaType.EPISODE: MediaClass.EPISODE,
 }
 
-# A season has its own ID format, and a channel is looked up in the channel list
+# A season has its own ID format, and the radio folder is a channel type with a name
 LIBRARY_ID_MEDIA_TYPES = [
     MediaType.ALBUM,
     MediaType.ARTIST,
@@ -49,6 +49,9 @@ LIBRARY_ID_MEDIA_TYPES = [
     MediaType.TRACK,
     MediaType.TVSHOW,
 ]
+
+# The ID of the folder with the radio channels
+RADIO_CHANNELS = "radio"
 
 # Invalid params up to Kodi 21, not found since Kodi 22
 KODI_UNKNOWN_ID_ERRORS = (-32602, -32098)
@@ -159,7 +162,7 @@ async def item_payload(item, get_thumbnail_url=None):
         # possible content types: album, artist, movie, library_music, tvshow, channel
         media_class = MediaClass.DIRECTORY
         media_content_type = item["type"]
-        media_content_id = ""
+        media_content_id = item.get("folder_id", "")
         can_play = False
         can_expand = True
 
@@ -211,24 +214,24 @@ async def library_payload(hass):
     )
 
     library = {
-        "library_music": "Music",
-        MediaType.MOVIE: "Movies",
-        MediaType.TVSHOW: "TV shows",
-        MediaType.CHANNEL: "Channels",
+        ("library_music", ""): "Music",
+        (MediaType.MOVIE, ""): "Movies",
+        (MediaType.TVSHOW, ""): "TV shows",
+        (MediaType.CHANNEL, ""): "Channels",
+        (MediaType.CHANNEL, RADIO_CHANNELS): "Radio",
     }
 
     library_info.children = await asyncio.gather(
         *(
             item_payload(
                 {
-                    "label": item["label"],
-                    "type": item["type"],
-                    "uri": item["type"],
+                    "label": name,
+                    "type": type_,
+                    "uri": type_,
+                    "folder_id": folder_id,
                 },
             )
-            for item in [
-                {"label": name, "type": type_} for type_, name in library.items()
-            ]
+            for (type_, folder_id), name in library.items()
         )
     )
 
@@ -454,27 +457,21 @@ async def get_media_info(media_library, search_id, search_type):
             title = song["songdetails"]["label"]
 
     elif search_type == MediaType.CHANNEL:
-        # A channel is asked for by id when its thumbnail is fetched through the
-        # media player proxy, the route an external client takes. There is no
-        # call for a single channel, so it is picked out of the list; the EPG
-        # that the listing needs is then not worth fetching.
-        channel_properties = ["thumbnail"]
-        if not search_id:
-            channel_properties += ["channeltype", "channel", "broadcastnow"]
-
-        channels = await media_library.get_channels(
-            channel_group_id="alltv", properties=channel_properties
-        )
-        media = channels.get("channels")
-
-        title = "Channels"
-
-        if search_id:
-            channel = next(
-                (item for item in media or [] if str(item["channelid"]) == search_id),
-                None,
+        if search_id in ("", RADIO_CHANNELS):
+            radio = search_id == RADIO_CHANNELS
+            channels = await media_library.get_channels(
+                channel_group_id="allradio" if radio else "alltv",
+                properties=["thumbnail", "channeltype", "channel", "broadcastnow"],
             )
-            if channel:
-                thumbnail = media_library.thumbnail_url(channel.get("thumbnail"))
+            media = channels.get("channels")
+            title = "Radio" if radio else "Channels"
+        elif search_id.isdecimal():
+            # The media player proxy asks for the image of a single channel
+            channel = await media_library.get_channel_details(
+                channel_id=int(search_id), properties=["thumbnail"]
+            )
+            thumbnail = media_library.thumbnail_url(
+                channel["channeldetails"].get("thumbnail")
+            )
 
     return thumbnail, title, media

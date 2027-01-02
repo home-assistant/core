@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from jsonrpc_base.jsonrpc import ProtocolError, TransportError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.kodi.browse_media import (
@@ -61,70 +62,30 @@ def create_media_library() -> MagicMock:
     return library
 
 
-async def test_channel_folder_lists_the_channels() -> None:
-    """The folder itself is listed and has no thumbnail of its own."""
+@pytest.mark.parametrize(
+    ("folder_id", "group", "folder_title"),
+    [
+        pytest.param("", "alltv", "Channels", id="tv"),
+        pytest.param("radio", "allradio", "Radio", id="radio"),
+    ],
+)
+async def test_channel_folder_lists_its_channels(
+    folder_id: str, group: str, folder_title: str
+) -> None:
+    """A folder lists its group with the current broadcast, and has no thumbnail."""
     library = create_media_library()
 
-    thumbnail, title, media = await get_media_info(library, "", MediaType.CHANNEL)
+    thumbnail, title, media = await get_media_info(
+        library, folder_id, MediaType.CHANNEL
+    )
 
-    assert title == "Channels"
+    assert title == folder_title
     assert media == CHANNELS["channels"]
     assert thumbnail is None
-
-
-async def test_channel_asked_for_by_id_carries_its_thumbnail() -> None:
-    """A single channel returns the image the media player proxy serves.
-
-    An external client fetches a browse thumbnail over
-    /api/media_player_proxy/<entity>/browse_media/channel/<id>, which asks the
-    integration for the image by id. Without this the view answers 404.
-    """
-    library = create_media_library()
-
-    thumbnail, _, _ = await get_media_info(library, "902", MediaType.CHANNEL)
-
-    assert thumbnail == "http://1.1.1.1:8080/image/image://pvrchannel_tv%40zdf/"
-
-
-async def test_channel_without_a_thumbnail_has_no_picture() -> None:
-    """Kodi does not promise a thumbnail for every channel."""
-    library = create_media_library()
-
-    thumbnail, _, _ = await get_media_info(library, "850", MediaType.CHANNEL)
-
-    assert thumbnail is None
-
-
-async def test_channel_no_longer_in_the_group_has_no_thumbnail() -> None:
-    """An id that is not in the list leaves the thumbnail unset."""
-    library = create_media_library()
-
-    thumbnail, _, _ = await get_media_info(library, "123", MediaType.CHANNEL)
-
-    assert thumbnail is None
-
-
-async def test_channel_listing_asks_for_the_epg() -> None:
-    """The listing needs what it shows: the current broadcast."""
-    library = create_media_library()
-
-    await get_media_info(library, "", MediaType.CHANNEL)
-
-    assert library.get_channels.call_args.kwargs["properties"] == [
-        "thumbnail",
-        "channeltype",
-        "channel",
-        "broadcastnow",
-    ]
-
-
-async def test_single_channel_asks_for_no_more_than_the_thumbnail() -> None:
-    """One image needs no EPG for a hundred and fifty channels."""
-    library = create_media_library()
-
-    await get_media_info(library, "902", MediaType.CHANNEL)
-
-    assert library.get_channels.call_args.kwargs["properties"] == ["thumbnail"]
+    library.get_channels.assert_awaited_once_with(
+        channel_group_id=group,
+        properties=["thumbnail", "channeltype", "channel", "broadcastnow"],
+    )
 
 
 async def test_episode_asked_for_by_id_carries_its_thumbnail() -> None:
@@ -558,6 +519,13 @@ async def browse_media_over_websocket(
             id="channels",
         ),
         pytest.param(
+            MediaType.CHANNEL,
+            "radio",
+            {"get_channels": {"channels": []}},
+            "Radio",
+            id="radio",
+        ),
+        pytest.param(
             MediaType.ALBUM,
             "5",
             {
@@ -702,6 +670,34 @@ async def test_kodi_error_keeps_the_credentials_out_of_the_log(
     assert "dXNlcjpwYXNz" not in caplog.text
 
 
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+async def test_library_folders(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the folders at the top of the media browser."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await browse_media(hass, "library", "")
+
+    assert [
+        (
+            child["title"],
+            child["media_content_type"],
+            child["media_content_id"],
+            child["can_play"],
+            child["can_expand"],
+        )
+        for child in result["children"]
+        if not child["media_content_id"].startswith("media-source://")
+    ] == [
+        ("Music", "library_music", "", False, True),
+        ("Movies", "movie", "", False, True),
+        ("TV shows", "tvshow", "", False, True),
+        ("Channels", "channel", "", False, True),
+        ("Radio", "channel", "radio", False, True),
+    ]
+
+
 @pytest.mark.parametrize(
     ("media_type", "media_id", "can_play", "children"),
     [
@@ -745,6 +741,25 @@ async def test_tv_shows_and_seasons_can_be_played(
     ] == children
 
 
+@pytest.mark.usefixtures("mock_connection")
+async def test_radio_channels_can_be_played(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_kodi: MagicMock
+) -> None:
+    """Test a radio channel can be played, but not the folder."""
+    mock_kodi.get_channels.return_value = {
+        "channels": [{"channelid": 7, "label": "Example Radio", "thumbnail": ""}]
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    result = await browse_media(hass, MediaType.CHANNEL, "radio")
+
+    assert result["can_play"] is False
+    assert [
+        (child["title"], child["media_content_id"], child["can_play"])
+        for child in result["children"]
+    ] == [("Example Radio", "7", True)]
+
+
 INVALID_MEDIA = [
     *(
         pytest.param(media_type, media_id, id=f"{media_type}_{name}")
@@ -759,6 +774,7 @@ INVALID_MEDIA = [
         for name, media_id in (("word", "abc"), ("negative", "-1"))
     ),
     pytest.param(MediaType.SEASON, "abc", id="season"),
+    pytest.param(MediaType.CHANNEL, "abc", id="channel"),
     pytest.param(MediaType.PLAYLIST, "5", id="unknown_type"),
 ]
 
@@ -804,6 +820,51 @@ async def test_image_of_media_not_found(
     )
 
     assert response.status == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("image", "status", "content"),
+    [
+        pytest.param("image://logo/", HTTPStatus.OK, b"logo", id="with_image"),
+        pytest.param("", HTTPStatus.NOT_FOUND, b"", id="without_image"),
+    ],
+)
+@pytest.mark.usefixtures("mock_connection")
+async def test_image_of_a_channel(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    image: str,
+    status: HTTPStatus,
+    content: bytes,
+) -> None:
+    """Test the image of a channel takes one request without the channel list."""
+    mock_kodi.get_channel_details.return_value = {
+        "channeldetails": {"channelid": 7, "label": "Example Radio", "thumbnail": image}
+    }
+    mock_kodi.thumbnail_url.side_effect = lambda thumbnail: (
+        f"http://1.1.1.1:8080/image/{thumbnail}" if thumbnail else None
+    )
+    aioclient_mock.get(
+        "http://1.1.1.1:8080/image/image://logo/",
+        content=b"logo",
+        headers={"Content-Type": "image/png"},
+    )
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_client()
+
+    response = await client.get(
+        f"/api/media_player_proxy/{ENTITY_ID}/browse_media/channel/7"
+    )
+
+    assert response.status == status
+    assert await response.read() == content
+    mock_kodi.get_channel_details.assert_awaited_once_with(
+        channel_id=7, properties=["thumbnail"]
+    )
+    mock_kodi.get_channels.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("mock_connection")
