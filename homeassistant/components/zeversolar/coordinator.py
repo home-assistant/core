@@ -9,7 +9,11 @@ import zeversolar
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN
 
@@ -39,6 +43,14 @@ class ZeversolarCoordinator(DataUpdateCoordinator[zeversolar.ZeverSolarData]):
         """Fetch the latest data from the source."""
         try:
             return await self.hass.async_add_executor_job(self._client.get_data)
+        except (
+            zeversolar.ZeverSolarConnectionError,
+            zeversolar.ZeverSolarTimeout,
+        ) as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+            ) from err
         except zeversolar.ZeverSolarError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
