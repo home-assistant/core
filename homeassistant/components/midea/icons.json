@@ -139,6 +139,9 @@
       "disinfect": {
         "default": "mdi:bacteria"
       },
+      "follow_me": {
+        "default": "mdi:remote"
+      },
       "night_light": {
         "default": "mdi:weather-night"
       },

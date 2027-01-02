@@ -92,6 +92,7 @@ def _set_attribute_calls(device: DummyDevice) -> list[tuple]:
                     ACAttributes.comfort_mode: False,
                     ACAttributes.eco_mode: False,
                     ACAttributes.boost_mode: False,
+                    ACAttributes.follow_me: False,
                     ACAttributes.sleep_mode: False,
                     ACAttributes.frost_protect: False,
                     ACAttributes.swing_vertical: True,
@@ -241,6 +242,15 @@ async def test_switch_state_snapshot(
             ACAttributes.aux_heating,
             STATE_OFF,
             id="ac",
+        ),
+        pytest.param(
+            DummyDevice(
+                DeviceType.AC,
+                attributes={ACAttributes.power: True, ACAttributes.follow_me: False},
+            ),
+            ACAttributes.follow_me,
+            STATE_OFF,
+            id="ac_follow_me",
         ),
         pytest.param(
             DummyDevice(
