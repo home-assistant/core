@@ -13,7 +13,12 @@ import yarl
 
 from homeassistant.components.hassio import AddonError, AddonManager
 from homeassistant.components.homeassistant_yellow import hardware as yellow_hardware
-from homeassistant.components.thread import async_get_preferred_dataset
+from homeassistant.components.thread import (
+    DEFAULT_CHANNEL,
+    async_get_dataset_changes,
+    async_get_preferred_dataset,
+    new_network_dataset_tlvs,
+)
 from homeassistant.config_entries import (
     SOURCE_HASSIO,
     SOURCE_RECONFIGURE,
@@ -23,12 +28,13 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
-from .const import DEFAULT_CHANNEL, DOMAIN
-from .util import get_allowed_channel, new_network_dataset_tlvs
+from .const import DOMAIN
+from .util import get_allowed_channel
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
@@ -148,7 +154,12 @@ class OTBRConfigFlow(ConfigFlow, domain=DOMAIN):
         if await self._is_border_agent_id_configured(border_agent_id):
             raise AlreadyConfigured
 
-        await self._set_dataset(api, otbr_url)
+        # A change in between could leave the router on another network or channel
+        changes = async_get_dataset_changes(self.hass)
+        async with changes.lock:
+            if changes.stopping:
+                raise AbortFlow("stopping")
+            await self._set_dataset(api, otbr_url)
 
         return border_agent_id
 
