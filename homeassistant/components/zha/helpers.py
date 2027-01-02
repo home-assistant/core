@@ -104,6 +104,7 @@ from homeassistant import __path__ as HOMEASSISTANT_PATH
 from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon import (
     is_multiprotocol_url,
 )
+from homeassistant.components.light import VALID_TRANSITION
 from homeassistant.components.system_log import LogEntry
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, ATTR_NAME, Platform
@@ -1765,9 +1766,7 @@ def async_add_entities(
 
 CONF_ZHA_OPTIONS_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(CONF_DEFAULT_LIGHT_TRANSITION, default=0): probatio.All(
-            probatio.Coerce(float), probatio.Range(min=0, max=2**16 / 10)
-        ),
+        probatio.Optional(CONF_DEFAULT_LIGHT_TRANSITION, default=0): VALID_TRANSITION,
         probatio.Required(
             CONF_ENABLE_ENHANCED_LIGHT_TRANSITION, default=False
         ): cv.boolean,

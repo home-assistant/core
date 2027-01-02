@@ -6,7 +6,7 @@ BASE_CUSTOM_CONFIGURATION = {
             {
                 "type": "float",
                 "valueMin": 0,
-                "valueMax": 6553.6,
+                "valueMax": 6553,
                 "name": "default_light_transition",
                 "optional": True,
                 "required": False,
@@ -80,7 +80,7 @@ CONFIG_WITH_ALARM_OPTIONS = {
             {
                 "type": "float",
                 "valueMin": 0,
-                "valueMax": 6553.6,
+                "valueMax": 6553,
                 "name": "default_light_transition",
                 "optional": True,
                 "required": False,
