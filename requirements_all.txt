@@ -897,6 +897,7 @@ decora-wifi==1.4
 deebot-client==18.9.0
 
 # homeassistant.components.ihc
+# homeassistant.components.microsoft
 # homeassistant.components.ohmconnect
 # homeassistant.components.sonos
 defusedxml==0.7.1

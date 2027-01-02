@@ -47,7 +47,7 @@ from .const import (
     GENDERS,
     INTEGRATION_TITLE,
 )
-from .helpers import is_unauthorized
+from .helpers import is_unauthorized, message_to_ssml
 
 CONF_OUTPUT = "output"
 _LOGGER = logging.getLogger(__name__)
@@ -210,7 +210,7 @@ class MicrosoftTTSEntity(TextToSpeechEntity):
                 volume=f"{options[CONF_VOLUME]}{PERCENTAGE}",
                 pitch=options[CONF_PITCH],
                 contour=options[CONF_CONTOUR],
-                text=message,
+                text=message_to_ssml(message),
             )
         except RequestException as err:
             if is_unauthorized(err):
@@ -296,7 +296,7 @@ class MicrosoftProvider(Provider):
                 volume=self._volume,
                 pitch=self._pitch,
                 contour=self._contour,
-                text=message,
+                text=message_to_ssml(message),
             )
         except HTTPError as ex:
             _LOGGER.error("Error occurred for Microsoft TTS: %s", ex)
