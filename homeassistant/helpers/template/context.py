@@ -1,5 +1,6 @@
 """Template context management for Home Assistant."""
 
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from types import TracebackType
@@ -10,6 +11,10 @@ import jinja2
 # Context variable for template string tracking
 template_cv: ContextVar[tuple[str, str] | None] = ContextVar(
     "template_cv", default=None
+)
+
+entity_filter_cv: ContextVar[Callable[[str], bool] | None] = ContextVar(
+    "entity_filter_cv", default=None
 )
 
 
@@ -36,9 +41,13 @@ template_context_manager = TemplateContextManager()
 
 
 def render_with_context(
-    template_str: str, template: jinja2.Template, **kwargs: Any
+    template_str: str,
+    template: jinja2.Template,
+    entity_filter: Callable[[str], bool] | None = None,
+    /,
+    **kwargs: Any,
 ) -> str:
-    """Store template being rendered in a ContextVar to aid error handling."""
+    """Render the template with its string and entity filter in ContextVars."""
     environment = template.environment
     environment_globals = environment.globals
 
@@ -54,8 +63,17 @@ def render_with_context(
 
     with template_context_manager as cm:
         cm.set_template(template_str, "rendering")
+        # Work scheduled during a filtered render inherits a copy of its context
+        token = (
+            None
+            if entity_filter is None and entity_filter_cv.get() is None
+            else entity_filter_cv.set(entity_filter)
+        )
         try:
             return environment.concat(template.root_render_func(context))
         except Exception:  # noqa: BLE001
             # Re-raises with the traceback pointing at the template line
             environment.handle_exception()
+        finally:
+            if token is not None:
+                entity_filter_cv.reset(token)
