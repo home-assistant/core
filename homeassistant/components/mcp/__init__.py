@@ -13,6 +13,7 @@ from homeassistant.util import slugify
 from .application_credentials import authorization_server_context
 from .const import (
     CONF_AUTHORIZATION_URL,
+    CONF_REQUIRES_ADMIN,
     CONF_SERVER_NAME,
     CONF_SLUG,
     CONF_TOKEN_URL,
@@ -67,7 +68,7 @@ async def _create_token_manager(
 ) -> TokenManager | None:
     """Create a token manager for the config entry.
 
-    OAuth takes precedence over a token provided by the app discovery.
+    OAuth takes precedence over a token provided by the discovery.
     Returns None if the server does not require authentication.
     """
     implementation = await async_get_config_entry_implementation(hass, entry)
@@ -76,9 +77,9 @@ async def _create_token_manager(
             return None
 
         # Read on every request, as ongoing conversations keep their tools
-        # when a new token reloads the entry
-        async def api_token_manager() -> str:
-            return cast(str, entry.data[CONF_API_TOKEN])
+        # when a new or removed token reloads the entry
+        async def api_token_manager() -> str | None:
+            return entry.data.get(CONF_API_TOKEN)
 
         return api_token_manager
 
@@ -115,6 +116,7 @@ async def async_setup_entry(
             hass=hass,
             id=api_id,
             name=entry.title,
+            requires_admin=entry.data.get(CONF_REQUIRES_ADMIN, False),
             coordinator=coordinator,
         ),
     )

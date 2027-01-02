@@ -34,6 +34,10 @@
         "description": "Do you want to configure Home Assistant to connect to the Model Context Protocol server provided by the app {addon}?",
         "title": "Model Context Protocol server via Home Assistant app"
       },
+      "integration_discovery_confirm": {
+        "description": "Do you want to configure Home Assistant to connect to the Model Context Protocol server provided by {name} at {url}?",
+        "title": "Model Context Protocol server via another integration"
+      },
       "pick_implementation": {
         "data": {
           "implementation": "[%key:common::config_flow::data::implementation%]"

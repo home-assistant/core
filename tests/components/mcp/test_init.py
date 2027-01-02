@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Generator
+from dataclasses import replace
 import datetime as dt
 import json
 import re
@@ -25,16 +26,27 @@ from mcp.types import (
 )
 import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 import respx
 
-from homeassistant.components.mcp.const import CONF_SERVER_NAME, CONF_SLUG, DOMAIN
+from homeassistant.components.mcp.const import (
+    CONF_FORWARD_USER_ID,
+    CONF_REQUIRES_ADMIN,
+    CONF_SERVER_NAME,
+    CONF_SLUG,
+    DOMAIN,
+)
 from homeassistant.components.mcp.coordinator import (
     META_USER_ID,
     create_mcp_httpx_client,
 )
-from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_HASSIO,
+    SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_API_TOKEN, CONF_TOKEN, CONF_URL
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -43,6 +55,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
+    Unauthorized,
 )
 from homeassistant.helpers import llm
 from homeassistant.helpers.config_entry_oauth2_flow import (
@@ -473,6 +486,63 @@ async def test_api_token_changed(
     assert respx.calls.last.request.headers["Authorization"] == "Bearer new-api-token"
 
 
+@pytest.mark.usefixtures("fake_mcp_server")
+async def test_api_token_removed(
+    hass: HomeAssistant, config_entry_with_api_token: MockConfigEntry
+) -> None:
+    """Test tools held by an ongoing conversation stop sending a removed token."""
+    await hass.config_entries.async_setup(config_entry_with_api_token.entry_id)
+    assert config_entry_with_api_token.state is ConfigEntryState.LOADED
+
+    api = next(
+        iter(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
+    )
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    assert respx.calls.last.request.headers["Authorization"] == f"Bearer {API_TOKEN}"
+    respx.calls.clear()
+
+    entry_data = dict(config_entry_with_api_token.data)
+    del entry_data[CONF_API_TOKEN]
+    hass.config_entries.async_update_entry(config_entry_with_api_token, data=entry_data)
+    await api_instance.tools[0].async_call(
+        hass,
+        llm.ToolInput(tool_name="search_memory", tool_args={"query": "frogs"}),
+        create_llm_context(),
+    )
+
+    assert respx.calls
+    assert all("Authorization" not in call.request.headers for call in respx.calls)
+
+
+@pytest.mark.usefixtures("fake_mcp_server")
+async def test_url_changed(
+    hass: HomeAssistant, config_entry_with_api_token: MockConfigEntry
+) -> None:
+    """Test tools held by an ongoing conversation call the new URL of a server."""
+    await hass.config_entries.async_setup(config_entry_with_api_token.entry_id)
+    assert config_entry_with_api_token.state is ConfigEntryState.LOADED
+
+    api = next(
+        iter(api for api in llm.async_get_apis(hass) if api.name == TEST_API_NAME)
+    )
+    api_instance = await api.async_get_api_instance(create_llm_context())
+    respx.calls.clear()
+
+    new_url = "http://1.1.1.1:8081/mcp"
+    hass.config_entries.async_update_entry(
+        config_entry_with_api_token,
+        data={**config_entry_with_api_token.data, CONF_URL: new_url},
+    )
+    await api_instance.tools[0].async_call(
+        hass,
+        llm.ToolInput(tool_name="search_memory", tool_args={"query": "frogs"}),
+        create_llm_context(),
+    )
+
+    assert respx.calls
+    assert {str(call.request.url) for call in respx.calls} == {new_url}
+
+
 @pytest.mark.usefixtures("credential", "fake_mcp_server")
 async def test_oauth_preferred_over_api_token(
     hass: HomeAssistant, config_entry_with_auth: MockConfigEntry
@@ -806,18 +876,37 @@ async def test_call_tool(
 
 
 @pytest.mark.parametrize(
-    ("source", "context", "expected_meta"),
+    ("source", "entry_data", "context", "expected_meta"),
     [
         pytest.param(
             SOURCE_HASSIO,
+            {},
             Context(user_id="test-user-id"),
             {META_USER_ID: "test-user-id"},
             id="app_user",
         ),
-        pytest.param(SOURCE_HASSIO, Context(), None, id="app_no_user"),
-        pytest.param(SOURCE_HASSIO, None, None, id="app_no_context"),
+        pytest.param(SOURCE_HASSIO, {}, Context(), None, id="app_no_user"),
+        pytest.param(SOURCE_HASSIO, {}, None, None, id="app_no_context"),
         pytest.param(
-            SOURCE_USER, Context(user_id="test-user-id"), None, id="remote_server"
+            SOURCE_INTEGRATION_DISCOVERY,
+            {CONF_FORWARD_USER_ID: True},
+            Context(user_id="test-user-id"),
+            {META_USER_ID: "test-user-id"},
+            id="integration_opted_in",
+        ),
+        pytest.param(
+            SOURCE_INTEGRATION_DISCOVERY,
+            {CONF_FORWARD_USER_ID: False},
+            Context(user_id="test-user-id"),
+            None,
+            id="integration_opted_out",
+        ),
+        pytest.param(
+            SOURCE_USER,
+            {},
+            Context(user_id="test-user-id"),
+            None,
+            id="remote_server",
         ),
     ],
 )
@@ -825,14 +914,15 @@ async def test_call_tool_user_meta(
     hass: HomeAssistant,
     fake_mcp_server: FakeMcpServer,
     source: str,
+    entry_data: dict[str, bool],
     context: Context | None,
     expected_meta: dict[str, str] | None,
 ) -> None:
-    """Test the Home Assistant user is only passed to MCP servers from apps."""
+    """Test which MCP servers get the Home Assistant user of a tool call."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         source=source,
-        data={CONF_URL: MCP_SERVER_URL},
+        data={CONF_URL: MCP_SERVER_URL, **entry_data},
         title=TEST_API_NAME,
     )
     config_entry.add_to_hass(hass)
@@ -1278,6 +1368,72 @@ async def test_llm_api_id(hass: HomeAssistant) -> None:
     apis = llm.async_get_apis(hass)
     api = next(iter([api for api in apis if api.name == TEST_API_NAME]))
     assert api.id == "mcp-a0d7b954_mcp"
+
+
+@pytest.mark.usefixtures("fake_mcp_server")
+async def test_llm_api_requires_admin(
+    hass: HomeAssistant, hass_admin_user: MockUser, hass_read_only_user: MockUser
+) -> None:
+    """Test a server limited to admin users is not available to other users."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_INTEGRATION_DISCOVERY,
+        data={CONF_URL: MCP_SERVER_URL, CONF_REQUIRES_ADMIN: True},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    api_id = f"{DOMAIN}-{config_entry.entry_id}"
+
+    api_instance = await llm.async_get_api(
+        hass,
+        api_id,
+        replace(create_llm_context(), context=Context(user_id=hass_admin_user.id)),
+    )
+    assert len(api_instance.tools) == 1
+
+    for context in (Context(user_id=hass_read_only_user.id), Context(), None):
+        with pytest.raises(Unauthorized):
+            await llm.async_get_api(
+                hass, api_id, replace(create_llm_context(), context=context)
+            )
+
+
+@pytest.mark.parametrize(
+    ("source", "entry_data"),
+    [
+        pytest.param(SOURCE_USER, {}, id="remote_server"),
+        pytest.param(SOURCE_HASSIO, {}, id="app"),
+        pytest.param(
+            SOURCE_INTEGRATION_DISCOVERY,
+            {CONF_REQUIRES_ADMIN: False},
+            id="integration_opted_out",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("fake_mcp_server")
+async def test_llm_api_available_to_all_users(
+    hass: HomeAssistant,
+    hass_read_only_user: MockUser,
+    source: str,
+    entry_data: dict[str, bool],
+) -> None:
+    """Test a server that is not limited to admin users is available to everyone."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=source,
+        data={CONF_URL: MCP_SERVER_URL, **entry_data},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    api_id = f"{DOMAIN}-{config_entry.entry_id}"
+
+    for context in (Context(user_id=hass_read_only_user.id), Context(), None):
+        api_instance = await llm.async_get_api(
+            hass, api_id, replace(create_llm_context(), context=context)
+        )
+        assert len(api_instance.tools) == 1
 
 
 @pytest.mark.parametrize(

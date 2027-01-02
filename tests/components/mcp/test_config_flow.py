@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -21,6 +22,8 @@ from homeassistant import config_entries
 from homeassistant.components.mcp.auth import AuthenticateHeader
 from homeassistant.components.mcp.const import (
     CONF_AUTHORIZATION_URL,
+    CONF_FORWARD_USER_ID,
+    CONF_REQUIRES_ADMIN,
     CONF_SCOPE,
     CONF_SLUG,
     CONF_TOKEN_URL,
@@ -32,6 +35,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.helpers.service_info.mcp import MCPServerDiscoveryInfo
 
 from .conftest import (
     AUTH_DOMAIN,
@@ -91,6 +95,23 @@ ADDON_DISCOVERY_INFO_WITH_TOKEN = HassioServiceInfo(
     slug="example_mcp_server",
     uuid="1234",
 )
+INTEGRATION_NAME = "Example Integration"
+INTEGRATION_UNIQUE_ID = "example_integration.example-server-id"
+INTEGRATION_DISCOVERY_INFO = MCPServerDiscoveryInfo(
+    domain="example_integration",
+    name=INTEGRATION_NAME,
+    unique_id="example-server-id",
+    url=MCP_SERVER_URL,
+)
+INTEGRATION_TOKEN = "test-integration-token"
+INTEGRATION_DISCOVERY_INFO_WITH_TOKEN = replace(
+    INTEGRATION_DISCOVERY_INFO, token=INTEGRATION_TOKEN
+)
+INTEGRATION_ENTRY_DATA = {
+    CONF_URL: MCP_SERVER_URL,
+    CONF_REQUIRES_ADMIN: True,
+    CONF_FORWARD_USER_ID: False,
+}
 OAUTH_TOKEN_PAYLOAD = {
     "refresh_token": "mock-refresh-token",
     "access_token": "mock-access-token",
@@ -1467,6 +1488,12 @@ async def test_hassio_discovery_invalid_url(
             {CONF_URL: MCP_SERVER_URL, CONF_API_TOKEN: ADDON_TOKEN},
             id="token_changed",
         ),
+        pytest.param(
+            {CONF_URL: "http://1.1.1.1:9999/mcp", CONF_API_TOKEN: "old-token"},
+            ADDON_DISCOVERY_INFO,
+            {CONF_URL: MCP_SERVER_URL},
+            id="token_removed",
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -1512,10 +1539,21 @@ async def test_hassio_discovery_updates_entry(
         config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
     ],
 )
-async def test_hassio_discovery_new_token_reloads_entry(
-    hass: HomeAssistant, state: config_entries.ConfigEntryState, unique_id: str
+@pytest.mark.parametrize(
+    ("discovery_info", "expected_token"),
+    [
+        pytest.param(ADDON_DISCOVERY_INFO_WITH_TOKEN, ADDON_TOKEN, id="new_token"),
+        pytest.param(ADDON_DISCOVERY_INFO, None, id="token_removed"),
+    ],
+)
+async def test_hassio_discovery_token_change_reloads_entry(
+    hass: HomeAssistant,
+    state: config_entries.ConfigEntryState,
+    unique_id: str,
+    discovery_info: HassioServiceInfo,
+    expected_token: str | None,
 ) -> None:
-    """Test a new token from the app reloads the entry so it gets used."""
+    """Test a new or removed token of the app reloads the entry once."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         source=config_entries.SOURCE_HASSIO,
@@ -1534,13 +1572,13 @@ async def test_hassio_discovery_new_token_reloads_entry(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": config_entries.SOURCE_HASSIO},
-            data=ADDON_DISCOVERY_INFO_WITH_TOKEN,
+            data=discovery_info,
         )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert config_entry.unique_id == ADDON_DISCOVERY_INFO.uuid
-    assert config_entry.data[CONF_API_TOKEN] == ADDON_TOKEN
+    assert config_entry.data.get(CONF_API_TOKEN) == expected_token
     mock_reload.assert_called_once_with(config_entry.entry_id)
 
 
@@ -1791,6 +1829,522 @@ async def test_hassio_discovery_authentication_flow(
     assert result["result"]
     assert result["result"].unique_id == ADDON_DISCOVERY_INFO.uuid
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("discovery_info", "expected_data", "expected_authorization"),
+    [
+        pytest.param(
+            INTEGRATION_DISCOVERY_INFO,
+            {
+                CONF_URL: MCP_SERVER_URL,
+                CONF_REQUIRES_ADMIN: True,
+                CONF_FORWARD_USER_ID: False,
+            },
+            None,
+            id="defaults",
+        ),
+        pytest.param(
+            replace(
+                INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+                requires_admin=False,
+                forward_user_id=True,
+            ),
+            {
+                CONF_URL: MCP_SERVER_URL,
+                CONF_API_TOKEN: INTEGRATION_TOKEN,
+                CONF_REQUIRES_ADMIN: False,
+                CONF_FORWARD_USER_ID: True,
+            },
+            f"Bearer {INTEGRATION_TOKEN}",
+            id="all_values",
+        ),
+    ],
+)
+async def test_integration_discovery_flow(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_mcp_client: Mock,
+    mock_http_streamable_client: Mock,
+    discovery_info: MCPServerDiscoveryInfo,
+    expected_data: dict[str, Any],
+    expected_authorization: str | None,
+) -> None:
+    """Test the discovery flow for an MCP server provided by another integration."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=discovery_info,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "integration_discovery_confirm"
+    assert result["description_placeholders"] == {
+        "name": INTEGRATION_NAME,
+        "url": MCP_SERVER_URL,
+    }
+    flows = hass.config_entries.flow.async_progress()
+    assert flows[0]["context"]["title_placeholders"] == {"name": INTEGRATION_NAME}
+
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_API_NAME
+    assert result["data"] == expected_data
+    http_client = mock_http_streamable_client.call_args.kwargs["http_client"]
+    assert http_client.headers.get("Authorization") == expected_authorization
+    assert result["result"]
+    assert result["result"].unique_id == INTEGRATION_UNIQUE_ID
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("not a url", id="invalid_url"),
+        pytest.param("http://[::1/mcp", id="unparsable_url"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_invalid_url(hass: HomeAssistant, url: str) -> None:
+    """Test an integration that hands over an MCP server without a usable URL."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=replace(INTEGRATION_DISCOVERY_INFO, url=url),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invalid_discovery_info"
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "discovery_info", "expected_data"),
+    [
+        pytest.param(
+            {**INTEGRATION_ENTRY_DATA, CONF_URL: "http://1.1.1.1:9999/mcp"},
+            INTEGRATION_DISCOVERY_INFO,
+            INTEGRATION_ENTRY_DATA,
+            id="server_moved",
+        ),
+        pytest.param(
+            INTEGRATION_ENTRY_DATA,
+            INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+            {**INTEGRATION_ENTRY_DATA, CONF_API_TOKEN: INTEGRATION_TOKEN},
+            id="token_added",
+        ),
+        pytest.param(
+            {**INTEGRATION_ENTRY_DATA, CONF_API_TOKEN: "old-token"},
+            INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+            {**INTEGRATION_ENTRY_DATA, CONF_API_TOKEN: INTEGRATION_TOKEN},
+            id="token_changed",
+        ),
+        pytest.param(
+            {**INTEGRATION_ENTRY_DATA, CONF_API_TOKEN: "old-token"},
+            INTEGRATION_DISCOVERY_INFO,
+            INTEGRATION_ENTRY_DATA,
+            id="token_removed",
+        ),
+        pytest.param(
+            {
+                CONF_URL: "http://1.1.1.1:9999/mcp",
+                CONF_API_TOKEN: "old-token",
+                CONF_REQUIRES_ADMIN: True,
+                CONF_FORWARD_USER_ID: False,
+            },
+            replace(
+                INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+                requires_admin=False,
+                forward_user_id=True,
+            ),
+            {
+                CONF_URL: MCP_SERVER_URL,
+                CONF_API_TOKEN: INTEGRATION_TOKEN,
+                CONF_REQUIRES_ADMIN: False,
+                CONF_FORWARD_USER_ID: True,
+            },
+            id="all_values",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "state",
+    [
+        config_entries.ConfigEntryState.LOADED,
+        config_entries.ConfigEntryState.SETUP_RETRY,
+        config_entries.ConfigEntryState.SETUP_ERROR,
+        config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
+    ],
+)
+async def test_integration_discovery_updates_entry(
+    hass: HomeAssistant,
+    entry_data: dict[str, Any],
+    discovery_info: MCPServerDiscoveryInfo,
+    expected_data: dict[str, Any],
+    state: config_entries.ConfigEntryState,
+) -> None:
+    """Test a changed discovery by an integration updates and reloads the entry once."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_INTEGRATION_DISCOVERY,
+        unique_id=INTEGRATION_UNIQUE_ID,
+        data=entry_data,
+        title=TEST_API_NAME,
+        state=state,
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+            data=discovery_info,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert config_entry.data == expected_data
+    mock_reload.assert_called_once_with(config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("state", "expected_reloads"),
+    [
+        (config_entries.ConfigEntryState.LOADED, 0),
+        # The discovery shows that the server is back
+        (config_entries.ConfigEntryState.SETUP_RETRY, 1),
+        (config_entries.ConfigEntryState.SETUP_ERROR, 0),
+        (config_entries.ConfigEntryState.SETUP_IN_PROGRESS, 0),
+    ],
+)
+async def test_integration_discovery_unchanged(
+    hass: HomeAssistant,
+    state: config_entries.ConfigEntryState,
+    expected_reloads: int,
+) -> None:
+    """Test an unchanged discovery only reloads an entry that waits to retry."""
+    entry_data = {**INTEGRATION_ENTRY_DATA, CONF_API_TOKEN: INTEGRATION_TOKEN}
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_INTEGRATION_DISCOVERY,
+        unique_id=INTEGRATION_UNIQUE_ID,
+        data=entry_data,
+        title=TEST_API_NAME,
+        state=state,
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+            data=INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert config_entry.data == entry_data
+    assert mock_reload.call_count == expected_reloads
+
+
+@pytest.mark.parametrize(
+    ("source", "disabled_by"),
+    [
+        pytest.param(config_entries.SOURCE_IGNORE, None, id="ignored"),
+        pytest.param(
+            config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            config_entries.ConfigEntryDisabler.USER,
+            id="disabled",
+        ),
+    ],
+)
+async def test_integration_discovery_updates_inactive_entry(
+    hass: HomeAssistant,
+    source: str,
+    disabled_by: config_entries.ConfigEntryDisabler | None,
+) -> None:
+    """Test a changed discovery updates an entry that is not in use without a reload."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=source,
+        disabled_by=disabled_by,
+        unique_id=INTEGRATION_UNIQUE_ID,
+        data={**INTEGRATION_ENTRY_DATA, CONF_API_TOKEN: "old-token"},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+            data=INTEGRATION_DISCOVERY_INFO,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert config_entry.data == INTEGRATION_ENTRY_DATA
+    mock_reload.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_keeps_oauth(
+    hass: HomeAssistant, config_entry_with_auth: MockConfigEntry
+) -> None:
+    """Test a discovery without a token keeps the OAuth sign-in of the entry."""
+    oauth_data = dict(config_entry_with_auth.data)
+    hass.config_entries.async_update_entry(
+        config_entry_with_auth,
+        unique_id=INTEGRATION_UNIQUE_ID,
+        data={**oauth_data, CONF_API_TOKEN: "old-token"},
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert config_entry_with_auth.data == {**oauth_data, **INTEGRATION_ENTRY_DATA}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_same_id_from_other_integration(
+    hass: HomeAssistant, mock_mcp_client: Mock
+) -> None:
+    """Test two integrations that use the same server ID each get their own entry."""
+    response = Mock()
+    response.server_info.name = TEST_API_NAME
+    response.server_info.title = None
+    mock_mcp_client.return_value.initialize.return_value = response
+
+    first_flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+    second_flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=replace(
+            INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+            domain="other_integration",
+            url="http://1.1.1.1:9999/mcp",
+        ),
+    )
+    assert first_flow["type"] is FlowResultType.FORM
+    assert second_flow["type"] is FlowResultType.FORM
+
+    first = await hass.config_entries.flow.async_configure(first_flow["flow_id"], {})
+    second = await hass.config_entries.flow.async_configure(second_flow["flow_id"], {})
+
+    assert first["type"] is FlowResultType.CREATE_ENTRY
+    assert second["type"] is FlowResultType.CREATE_ENTRY
+    assert first["result"].unique_id == INTEGRATION_UNIQUE_ID
+    assert second["result"].unique_id == "other_integration.example-server-id"
+
+    # A repeated discovery by the other integration only touches its own entry
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=replace(
+            INTEGRATION_DISCOVERY_INFO,
+            domain="other_integration",
+            url="http://1.1.1.1:9998/mcp",
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert first["result"].data == INTEGRATION_ENTRY_DATA
+    assert second["result"].data == {
+        **INTEGRATION_ENTRY_DATA,
+        CONF_URL: "http://1.1.1.1:9998/mcp",
+    }
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_already_configured(hass: HomeAssistant) -> None:
+    """Test the MCP server from the integration was already added by its URL."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: MCP_SERVER_URL},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(
+            [
+                config_entries.SOURCE_HASSIO,
+                config_entries.SOURCE_INTEGRATION_DISCOVERY,
+            ],
+            id="app_first",
+        ),
+        pytest.param(
+            [
+                config_entries.SOURCE_INTEGRATION_DISCOVERY,
+                config_entries.SOURCE_HASSIO,
+            ],
+            id="integration_first",
+        ),
+    ],
+)
+async def test_integration_discovery_wins_over_app(
+    hass: HomeAssistant, sources: list[str]
+) -> None:
+    """Test a server offered by an app and an integration is only discovered once."""
+    discovery_info = {
+        config_entries.SOURCE_HASSIO: ADDON_DISCOVERY_INFO,
+        config_entries.SOURCE_INTEGRATION_DISCOVERY: INTEGRATION_DISCOVERY_INFO,
+    }
+    for source in sources:
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=discovery_info[source]
+        )
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == config_entries.SOURCE_INTEGRATION_DISCOVERY
+
+
+async def test_integration_discovery_keeps_app_in_use(hass: HomeAssistant) -> None:
+    """Test the discovery of an app stays when the user is already adding it."""
+    app_result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_HASSIO},
+        data=ADDON_DISCOVERY_INFO,
+    )
+    # The user opens the discovery
+    await hass.config_entries.flow.async_configure(app_result["flow_id"])
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["flow_id"] for flow in flows] == [app_result["flow_id"]]
+
+
+async def test_integration_discovery_keeps_app_with_other_url(
+    hass: HomeAssistant,
+) -> None:
+    """Test an app that offers another server stays discovered."""
+    await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_HASSIO},
+        data=ADDON_DISCOVERY_INFO,
+    )
+    await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=replace(INTEGRATION_DISCOVERY_INFO, url="http://1.1.1.1:8081/mcp"),
+    )
+
+    assert len(hass.config_entries.flow.async_progress()) == 2
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_other_server(hass: HomeAssistant) -> None:
+    """Test discovery by an integration leaves an entry for another server alone."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: "http://1.1.1.1:9999/mcp"},
+        title=TEST_API_NAME,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "integration_discovery_confirm"
+    assert config_entry.unique_id is None
+    assert config_entry.data == {CONF_URL: "http://1.1.1.1:9999/mcp"}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_cannot_connect(
+    hass: HomeAssistant, mock_mcp_client: Mock
+) -> None:
+    """Test the MCP server from the integration cannot be reached."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+    mock_mcp_client.side_effect = httpx2.HTTPError("Some HTTP error")
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+
+
+@pytest.mark.parametrize(
+    ("discovery_info", "expected_authorization"),
+    [
+        pytest.param(INTEGRATION_DISCOVERY_INFO, None, id="no_token"),
+        pytest.param(
+            INTEGRATION_DISCOVERY_INFO_WITH_TOKEN,
+            f"Bearer {INTEGRATION_TOKEN}",
+            id="token_rejected",
+        ),
+    ],
+)
+@respx.mock
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_integration_discovery_requires_authentication(
+    hass: HomeAssistant,
+    mock_mcp_client: Mock,
+    mock_http_streamable_client: Mock,
+    discovery_info: MCPServerDiscoveryInfo,
+    expected_authorization: str | None,
+) -> None:
+    """Test the MCP server from the integration continues into the OAuth flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=discovery_info,
+    )
+    mock_mcp_client.side_effect = httpx2.HTTPStatusError(
+        "Authentication required", request=None, response=httpx2.Response(401)
+    )
+    respx.get(OAUTH_DISCOVERY_ENDPOINT).mock(
+        return_value=OAUTH_SERVER_METADATA_RESPONSE
+    )
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    http_client = mock_http_streamable_client.call_args.kwargs["http_client"]
+    assert http_client.headers.get("Authorization") == expected_authorization
+    # The user is taken to the application credentials UI to enter credentials.
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "missing_credentials"
 
 
 def _resource_metadata_fallbacks() -> tuple[str, str]:
