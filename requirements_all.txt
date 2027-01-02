@@ -683,7 +683,7 @@ autoskope_client==1.4.1
 av==19.0.2
 
 # homeassistant.components.avea
-avea==1.8.0
+avea==1.8.1
 
 # homeassistant.components.axis
 axis==76
