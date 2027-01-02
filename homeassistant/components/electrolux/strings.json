@@ -62,6 +62,54 @@
   },
   "entity": {
     "binary_sensor": {
+      "alert_check_door": {
+        "name": "Check door"
+      },
+      "alert_check_drain_filter": {
+        "name": "Check drain filter"
+      },
+      "alert_check_inlet_tap": {
+        "name": "Check inlet tap"
+      },
+      "alert_clean_fluff_drawer": {
+        "name": "Clean fluff drawer"
+      },
+      "alert_detergent_overdosing": {
+        "name": "Detergent overdosing"
+      },
+      "alert_door": {
+        "name": "Door alert"
+      },
+      "alert_empty_water_container": {
+        "name": "Empty water container"
+      },
+      "alert_machine_restart": {
+        "name": "Machine restart"
+      },
+      "alert_power_failure": {
+        "name": "Power failure"
+      },
+      "alert_steam_tank_empty": {
+        "name": "Steam tank empty"
+      },
+      "alert_steam_tank_full": {
+        "name": "Steam tank full"
+      },
+      "alert_top_up_salt": {
+        "name": "Top up salt"
+      },
+      "alert_unbalanced_laundry": {
+        "name": "Unbalanced laundry"
+      },
+      "alert_unstable_supply_voltage": {
+        "name": "Unstable supply voltage"
+      },
+      "alert_water_container": {
+        "name": "Water container"
+      },
+      "alert_water_leak": {
+        "name": "Water leak"
+      },
       "bottomoven_door_state": {
         "name": "Lower door state"
       },

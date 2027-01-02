@@ -1,0 +1,121 @@
+{
+  "applianceId": "916098628_00:12345678-443E07000000",
+  "connectionState": "connected",
+  "properties": {
+    "reported": {
+      "totalDryCyclesCount": 0,
+      "doorState": "CLOSED",
+      "timeToEnd": 0,
+      "miscellaneous": {},
+      "applianceUiSwVersion": "U1B18201",
+      "applianceTotalWorkingTime": 6303600,
+      "remoteControl": "ENABLED",
+      "totalDryingTime": 4294967295,
+      "language": "ENGLISH",
+      "dryingNominalLoadWeight": 8000,
+      "fCMiscellaneousState": {},
+      "cyclePhase": "ANTICREASE",
+      "endOfCycleSound": "SHORT_SOUND",
+      "startTime": -1,
+      "userSelections": {
+        "antiCreaseValue": 30,
+        "dryingTime": 0,
+        "drynessValue": "MINIMUM",
+        "humidityTarget": "CUPBOARD",
+        "programUID": "COTTON_PR_COTTONSECO",
+        "refresh": false,
+        "reversePlus": false,
+        "steamValue": "STEAM_OFF",
+        "tDEconomy_Eco": true,
+        "tDEconomy_Night": false,
+        "tDEconomy_Quick": false
+      },
+      "waterHardness": "HARD",
+      "applianceInfo": {
+        "capabilityHash": "39b481ba5e3307545fc0d1b59d4d781987cb13acc2ab78a9922d7863a8950087",
+        "applianceType": "TD",
+        "applianceTypeProjection": "TD#1796816541369#549287"
+      },
+      "uiLockMode": false,
+      "cpv": "00",
+      "fcOptisenseLoadWeight": 65535,
+      "applianceState": "RUNNING",
+      "applianceMainBoardSwVersion": "TRB40067",
+      "totalCycleCounter": 899,
+      "measuredLoadWeight": 65535,
+      "alerts": [
+        {
+          "severity": "WARNING",
+          "acknowledgeStatus": "NOT_NEEDED",
+          "code": "EMPTY_WATER_CONTAINER",
+          "applianceCode": "109"
+        }
+      ],
+      "applianceCareAndMaintenance0": {
+        "1": {
+          "occured": false,
+          "threshold": 255
+        },
+        "2": {
+          "occured": false,
+          "threshold": 100
+        },
+        "3": {
+          "occured": true,
+          "threshold": 1
+        },
+        "4": {
+          "occured": false,
+          "threshold": 0
+        },
+        "5": {
+          "occured": false,
+          "threshold": 0
+        }
+      },
+      "networkInterface": {
+        "linkQualityIndicator": "VERY_GOOD",
+        "niuSwUpdateCurrentDescription": "A07491702B-S00006962A",
+        "otaState": "IDLE",
+        "swAncAndRevision": "S00006962A",
+        "swVersion": "v5.3.1"
+      },
+      "applianceCareAndMaintenance1": {
+        "6": {
+          "occured": false,
+          "threshold": 0
+        },
+        "7": {
+          "occured": false,
+          "threshold": 0
+        },
+        "8": {
+          "occured": false,
+          "threshold": 0
+        },
+        "9": {
+          "occured": false,
+          "threshold": 0
+        },
+        "10": {
+          "occured": false,
+          "threshold": 0
+        }
+      },
+      "applianceCareAndMaintenance2": {
+        "11": {
+          "occured": false,
+          "threshold": 0
+        }
+      },
+      "applianceCareAndMaintenance3": {
+        "16": {
+          "occured": false,
+          "threshold": 0
+        }
+      },
+      "connectivityState": "connected"
+    }
+  },
+  "status": "enabled"
+}
