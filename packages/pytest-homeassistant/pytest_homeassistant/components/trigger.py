@@ -30,6 +30,8 @@ class EntityTriggerTests:
 
     TRIGGERS: ClassVar[dict[str, type[Trigger]]]
     TARGET_SUPPORT: ClassVar[dict[str, TargetSupport]]
+    # Entity category of the created target entities
+    ENTITY_CATEGORY: ClassVar[EntityCategory | None] = None
     # (trigger, base_options, supports_behavior, supports_duration)
     TRIGGER_OPTIONS: ClassVar[list[tuple[str, dict[str, Any], bool, bool]]]
     # Output of the parametrize_*_trigger_states helpers, by target entity domain
