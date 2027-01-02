@@ -11,11 +11,12 @@
       }),
       'domain': 'holiday',
       'entry_id': '1',
-      'minor_version': 2,
+      'minor_version': 3,
       'options': dict({
         'categories': list([
           'catholic',
         ]),
+        'local_only': False,
       }),
       'pref_disable_new_entities': False,
       'pref_disable_polling': False,

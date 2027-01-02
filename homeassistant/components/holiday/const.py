@@ -6,6 +6,7 @@ DOMAIN: Final = "holiday"
 
 CONF_PROVINCE: Final = "province"
 CONF_CATEGORIES: Final = "categories"
+CONF_LOCAL_ONLY: Final = "local_only"
 CONF_HINDU_SHOW_ESTIMATED: Final = "hindu_show_estimated"
 CONF_INCLUDE_SUNDAYS: Final = "include_sundays"
 CONF_ISLAMIC_SHOW_ESTIMATED: Final = "islamic_show_estimated"

@@ -16,8 +16,10 @@ from homeassistant.helpers.selector import CountrySelector, CountrySelectorConfi
 
 from .config_flow import (
     SUPPORTED_COUNTRIES,
-    get_entry_name,
+    async_unmigrated_entry_exists,
+    get_entry_name_and_defaults,
     get_entry_options,
+    get_options_errors,
     get_options_schema,
 )
 from .const import (
@@ -78,14 +80,22 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Handle the province and categories step of a fix flow."""
-        if user_input is not None:
-            data = {CONF_COUNTRY: self.country}
-            if province := user_input.get(CONF_PROVINCE):
-                data[CONF_PROVINCE] = province
+        errors: dict[str, str] = {}
+        if user_input is not None and not (errors := get_options_errors(user_input)):
+            province: str | None = user_input.get(CONF_PROVINCE)
+            data = {CONF_COUNTRY: self.country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
+            title, defaults = await self.hass.async_add_executor_job(
+                get_entry_name_and_defaults,
+                self.hass.config.language,
+                self.country,
+                province,
+            )
             # Like the config flows, don't create a second calendar for the same holidays
             match = {**data, **options}.items()
-            if any(
+            if async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, defaults, self.entry
+            ) or any(
                 all(
                     item in other.data.items() or item in other.options.items()
                     for item in match
@@ -94,9 +104,6 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
                 if other.entry_id != self.entry.entry_id
             ):
                 return self.async_abort(reason="already_configured")
-            title = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, self.country, province
-            )
             self.hass.config_entries.async_update_entry(
                 self.entry, title=title, data=data, options=options
             )
@@ -106,9 +113,11 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
         options_schema = await self.hass.async_add_executor_job(
             get_options_schema, self.country
         )
-        # Keep the saved settings that are still valid, only the broken one is empty
         suggested_values: dict[str, Any] = {}
-        if self.country == self.entry.data[CONF_COUNTRY]:
+        if user_input is not None:
+            suggested_values = user_input
+        elif self.country == self.entry.data[CONF_COUNTRY]:
+            # Keep the saved settings that are still valid, only the broken one is empty
             broken = BROKEN_SETTING.get(self.issue)
             suggested_values = {
                 key: value
@@ -124,6 +133,7 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
                 **self._placeholders(),
                 "country": self.country,
             },
+            errors=errors,
         )
 
     def _placeholders(self) -> dict[str, str]:

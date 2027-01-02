@@ -13,7 +13,7 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_COUNTRY
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
     CountrySelector,
@@ -24,7 +24,13 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import CONF_CATEGORIES, CONF_PROVINCE, COUNTRY_OPTIONS, DOMAIN
+from .const import (
+    CONF_CATEGORIES,
+    CONF_LOCAL_ONLY,
+    CONF_PROVINCE,
+    COUNTRY_OPTIONS,
+    DOMAIN,
+)
 
 SUPPORTED_COUNTRIES = list_supported_countries(include_aliases=False)
 
@@ -92,20 +98,76 @@ def get_categories_schema(country_data: HolidayBase) -> dict[probatio.Optional, 
 
 
 def get_entry_options(user_input: dict[str, Any]) -> dict[str, Any]:
-    """Return the config entry options from the user input."""
-    options: dict[str, Any] = {
-        option: user_input[option] for option in COUNTRY_OPTIONS if option in user_input
+    """Return the config entry options from the user input.
+
+    Values that are not set are included, as entries are matched on them.
+    """
+    return {
+        CONF_CATEGORIES: user_input.get(CONF_CATEGORIES, []),
+        CONF_LOCAL_ONLY: user_input.get(CONF_LOCAL_ONLY, False),
+        **{
+            option: user_input[option]
+            for option in COUNTRY_OPTIONS
+            if option in user_input
+        },
     }
-    if categories := user_input.get(CONF_CATEGORIES):
-        options[CONF_CATEGORIES] = categories
-    return options
+
+
+def get_options_errors(user_input: dict[str, Any]) -> dict[str, str]:
+    """Return the errors in the user input of the options form."""
+    if user_input.get(CONF_LOCAL_ONLY) and user_input.get(CONF_PROVINCE) is None:
+        return {CONF_LOCAL_ONLY: "province_required"}
+    return {}
+
+
+def get_entry_defaults(country: str) -> dict[str, Any]:
+    """Return the settings that an entry of the country has by default."""
+    supported_options = country_holidays(country).get_supported_options()
+    return {
+        CONF_PROVINCE: None,
+        CONF_CATEGORIES: [],
+        CONF_LOCAL_ONLY: False,
+        **{
+            option: supported_options[option]
+            for option in COUNTRY_OPTIONS
+            if option in supported_options
+        },
+    }
+
+
+@callback
+def async_unmigrated_entry_exists(
+    hass: HomeAssistant,
+    settings: dict[str, Any],
+    defaults: dict[str, Any],
+    current_entry: ConfigEntry | None = None,
+) -> bool:
+    """Return if an entry that misses some settings matches with the defaults for them.
+
+    Disabled entries are only migrated when they are set up, and an older version
+    removes the settings that are not set when it saves an entry.
+    """
+    entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        if entry is not current_entry
+        and not settings.keys() <= {**entry.data, **entry.options}.keys()
+    ]
+    for entry in entries:
+        entry_settings = {**defaults, **entry.data, **entry.options}
+        # Reconfiguring in an older version can remove the province but keep the option
+        if entry_settings[CONF_PROVINCE] is None:
+            entry_settings[CONF_LOCAL_ONLY] = False
+        if settings.items() <= entry_settings.items():
+            return True
+    return False
 
 
 def get_options_schema(country: str) -> probatio.Schema:
     """Return the options schema."""
     # Without years, no holidays are calculated, but the metadata is available
     country_data = country_holidays(country)
-    schema = {}
+    schema: dict[probatio.Optional, Any] = {}
     if provinces := get_optional_provinces(country_data):
         schema[probatio.Optional(CONF_PROVINCE)] = SelectSelector(
             SelectSelectorConfig(
@@ -113,6 +175,7 @@ def get_options_schema(country: str) -> probatio.Schema:
                 mode=SelectSelectorMode.DROPDOWN,
             )
         )
+        schema[probatio.Optional(CONF_LOCAL_ONLY, default=False)] = BooleanSelector()
     return probatio.Schema(
         {
             **schema,
@@ -122,11 +185,15 @@ def get_options_schema(country: str) -> probatio.Schema:
     )
 
 
-def get_options_flow_schema(country: str) -> probatio.Schema:
+def get_options_flow_schema(country: str, province: str | None) -> probatio.Schema:
     """Return the schema of the options flow."""
     country_data = country_holidays(country)
+    schema: dict[probatio.Optional, Any] = {}
+    if province:
+        schema[probatio.Optional(CONF_LOCAL_ONLY, default=False)] = BooleanSelector()
     return probatio.Schema(
         {
+            **schema,
             **get_categories_schema(country_data),
             **get_country_options_schema(country_data),
         }
@@ -146,11 +213,18 @@ def get_entry_name(language: str, country: str, province: str | None) -> str:
     return f"{country_str}{province_str}"
 
 
+def get_entry_name_and_defaults(
+    language: str, country: str, province: str | None
+) -> tuple[str, dict[str, Any]]:
+    """Return the entity name and the settings that an entry has by default."""
+    return get_entry_name(language, country, province), get_entry_defaults(country)
+
+
 class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Holiday."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -179,7 +253,14 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             if options_schema.schema:
                 return await self.async_step_options()
 
-            self._async_abort_entries_match({CONF_COUNTRY: user_input[CONF_COUNTRY]})
+            data = {CONF_COUNTRY: selected_country, CONF_PROVINCE: None}
+            options = get_entry_options({})
+            defaults = await self.hass.async_add_executor_job(
+                get_entry_defaults, selected_country
+            )
+            if async_unmigrated_entry_exists(self.hass, {**data, **options}, defaults):
+                return self.async_abort(reason="already_configured")
+            self._async_abort_entries_match({**data, **options})
 
             try:
                 locale = Locale.parse(self.hass.config.language, sep="-")
@@ -188,7 +269,7 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Mainly an issue with English flavors such as "en-GB"
                 locale = Locale("en")
             title = locale.territories[selected_country]
-            return self.async_create_entry(title=title, data=user_input)
+            return self.async_create_entry(title=title, data=data, options=options)
 
         user_schema = probatio.Schema(
             {
@@ -208,18 +289,22 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the options step."""
-        if user_input is not None:
+        errors: dict[str, str] = {}
+        if user_input is not None and not (errors := get_options_errors(user_input)):
             country = self.data[CONF_COUNTRY]
-            data = {CONF_COUNTRY: country}
-            if province := user_input.get(CONF_PROVINCE):
-                data[CONF_PROVINCE] = province
+            province: str | None = user_input.get(CONF_PROVINCE)
+            data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
 
-            self._async_abort_entries_match({**data, **options})
-
-            name = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, country, province
+            name, defaults = await self.hass.async_add_executor_job(
+                get_entry_name_and_defaults,
+                self.hass.config.language,
+                country,
+                province,
             )
+            if async_unmigrated_entry_exists(self.hass, {**data, **options}, defaults):
+                return self.async_abort(reason="already_configured")
+            self._async_abort_entries_match({**data, **options})
             return self.async_create_entry(title=name, data=data, options=options)
 
         options_schema = await self.hass.async_add_executor_job(
@@ -227,8 +312,9 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="options",
-            data_schema=options_schema,
+            data_schema=self.add_suggested_values_to_schema(options_schema, user_input),
             description_placeholders={"country": self.data[CONF_COUNTRY]},
+            errors=errors,
         )
 
     async def async_step_reconfigure(
@@ -237,25 +323,27 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the re-configuration of the options."""
         reconfigure_entry = self._get_reconfigure_entry()
 
-        if user_input is not None:
+        errors: dict[str, str] = {}
+        if user_input is not None and not (errors := get_options_errors(user_input)):
             country = reconfigure_entry.data[CONF_COUNTRY]
-            data = {CONF_COUNTRY: country}
-            if province := user_input.get(CONF_PROVINCE):
-                data[CONF_PROVINCE] = province
+            province: str | None = user_input.get(CONF_PROVINCE)
+            data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input)
 
+            name, defaults = await self.hass.async_add_executor_job(
+                get_entry_name_and_defaults,
+                self.hass.config.language,
+                country,
+                province,
+            )
+            if async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, defaults, reconfigure_entry
+            ):
+                return self.async_abort(reason="already_configured")
             self._async_abort_entries_match({**data, **options})
 
-            name = await self.hass.async_add_executor_job(
-                get_entry_name, self.hass.config.language, country, province
-            )
-
-            if options:
-                return self.async_update_reload_and_abort(
-                    reconfigure_entry, title=name, data=data, options=options
-                )
             return self.async_update_reload_and_abort(
-                reconfigure_entry, title=name, data=data
+                reconfigure_entry, title=name, data=data, options=options
             )
 
         options_schema = await self.hass.async_add_executor_job(
@@ -266,9 +354,10 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
                 options_schema,
-                {**reconfigure_entry.data, **reconfigure_entry.options},
+                user_input or {**reconfigure_entry.data, **reconfigure_entry.options},
             ),
             description_placeholders={"country": reconfigure_entry.data[CONF_COUNTRY]},
+            errors=errors,
         )
 
 
@@ -279,14 +368,27 @@ class HolidayOptionsFlowHandler(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage Holiday options."""
+        # Saving the entry in an older version removes the province if none is set
+        data: dict[str, Any] = {CONF_PROVINCE: None, **self.config_entry.data}
         if user_input is not None:
-            self._async_abort_entries_match(
-                {**self.config_entry.data, **get_entry_options(user_input)}
+            defaults = await self.hass.async_add_executor_job(
+                get_entry_defaults, data[CONF_COUNTRY]
             )
-            return self.async_create_entry(data=user_input)
+            # The entry can be reconfigured during the lookup
+            data = {CONF_PROVINCE: None, **self.config_entry.data}
+            options = get_entry_options(user_input)
+            if data[CONF_PROVINCE] is None:
+                # The province can be removed while the form is open
+                options[CONF_LOCAL_ONLY] = False
+            if async_unmigrated_entry_exists(
+                self.hass, {**data, **options}, defaults, self.config_entry
+            ):
+                return self.async_abort(reason="already_configured")
+            self._async_abort_entries_match({**data, **options})
+            return self.async_create_entry(data=options)
 
         schema = await self.hass.async_add_executor_job(
-            get_options_flow_schema, self.config_entry.data[CONF_COUNTRY]
+            get_options_flow_schema, data[CONF_COUNTRY], data[CONF_PROVINCE]
         )
         if not schema.schema:
             return self.async_abort(reason="no_categories")
