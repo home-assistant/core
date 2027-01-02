@@ -279,6 +279,7 @@ class ESPHomeManager:
 
     __slots__ = (
         "_cancel_subscribe_logs",
+        "_dashboard_key_sync_task",
         "_dashboard_key_sync_warned",
         "_log_level",
         "cli",
@@ -313,6 +314,7 @@ class ESPHomeManager:
         self.zeroconf_instance = zeroconf_instance
         self.entry_data = entry.runtime_data
         self._cancel_subscribe_logs: CALLBACK_TYPE | None = None
+        self._dashboard_key_sync_task: asyncio.Task[None] | None = None
         self._dashboard_key_sync_warned = False
         self._log_level = LogLevel.LOG_LEVEL_NONE
 
@@ -1082,7 +1084,9 @@ class ESPHomeManager:
         self, device_info: EsphomeDeviceInfo, key: str
     ) -> None:
         """Schedule the best-effort dashboard key sync off the connect path."""
-        self.entry.async_create_background_task(
+        if self._dashboard_key_sync_task is not None:
+            self._dashboard_key_sync_task.cancel()
+        self._dashboard_key_sync_task = self.entry.async_create_background_task(
             self.hass,
             self._async_sync_encryption_key_to_dashboard(device_info, key),
             "esphome-sync-encryption-key",
@@ -1101,6 +1105,8 @@ class ESPHomeManager:
         """
         if (dashboard := async_get_dashboard(self.hass)) is None:
             return
+        # The dashboard may be started after the device connects
+        await dashboard.async_wait_available()
         try:
             result = await dashboard.api.post_encryption_key(
                 device_info.name, key, mac=self.entry.unique_id
