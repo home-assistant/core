@@ -26,6 +26,7 @@ from .const import (
     CONTROL4_ENTITY_TYPE,
     CONTROL4_FAN_MODE,
     CONTROL4_FAN_MODES_LIST,
+    CONTROL4_FAN_STATE,
     CONTROL4_HEAT_SETPOINT_C,
     CONTROL4_HEAT_SETPOINT_F,
     CONTROL4_HUMIDITY,
@@ -241,6 +242,12 @@ class Control4Climate(Control4Entity, ClimateEntity):
                 action = HVACAction.HEATING
             elif "cool" in str(c4_state).lower():
                 action = HVACAction.COOLING
+        # Control4 also reports "Off" when the thermostat is on but not heating or
+        # cooling, and reports the fan separately
+        if action is HVACAction.OFF and self.hvac_mode != HVACMode.OFF:
+            if data.get(CONTROL4_FAN_STATE) == "On":
+                return HVACAction.FAN
+            return HVACAction.IDLE
         if action is None:
             _LOGGER.debug("Unknown HVAC state received from Control4: %s", c4_state)
         return action
