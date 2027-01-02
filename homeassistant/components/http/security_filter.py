@@ -24,8 +24,9 @@ FILTERS: Final = re.compile(
     r"|(?m:^(?>[^\n]*?(?:<|%3C))(?>[^\n]*?script)(?>[^\n]*?(?:>|%3E)))"
 
     # File Injections
-    # Match 2+ dot traversal segments followed by "/" without blocking names ending in dots
-    r"|(?:\A|(?<=[/\\?&=]))(?>\.{2,})/"  # ../../anywhere
+    # Match 2+ dot traversal path segments followed by "/" without blocking
+    # directory names ending in dots (query strings still check "../" strictly).
+    r"|(?:\A|(?<=[/\\]))(?>\.{2,})/"  # ../../anywhere
     r"|[a-zA-Z0-9_]=/([a-z0-9_.]//?)+"  # .html?v=/.//test
 
     # SQL Injections
@@ -82,11 +83,22 @@ def setup_security_filter(app: Application) -> None:
                 )
                 raise HTTPBadRequest
 
+        unquoted_query = ""
+        if query_string:
+            unquoted_query = _recursive_unquote(query_string)
+            if "../" in unquoted_query:
+                _LOGGER.warning(
+                    "Filtered a request with a potential harmful query string from %s: %s",
+                    request.remote or "unknown",
+                    request.raw_path,
+                )
+                raise HTTPBadRequest
+
         if FILTERS.search(_recursive_unquote(path_with_query_string)):
             # Check the full path with query string first, if its
             # a hit, than check just the query string to give a more
             # specific warning.
-            if FILTERS.search(_recursive_unquote(query_string)):
+            if unquoted_query and FILTERS.search(unquoted_query):
                 _LOGGER.warning(
                     "Filtered a request with a potential harmful query string from %s: %s",
                     request.remote or "unknown",
