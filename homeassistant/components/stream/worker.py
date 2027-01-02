@@ -255,9 +255,10 @@ class StreamMuxer:
     _output_video_stream: av.VideoStream
     _output_audio_stream: av.audio.AudioStream | None
     _segment: Segment | None
-    # the following 2 member variables are used for Part formation
+    # the following 3 member variables are used for Part formation
     _memory_file_pos: int
     _part_start_dts: float
+    _part_media_start_dts: int
 
     def __init__(
         self,
@@ -439,6 +440,7 @@ class StreamMuxer:
                 )
         self._video_dts_shift = video_dts_shift
         self._part_start_dts = self._segment_start_dts = video_dts
+        self._part_media_start_dts = video_dts
         self._segment = None
         self._memory_file = BytesIO()
         self._memory_file_pos = 0
@@ -620,6 +622,10 @@ class StreamMuxer:
         # Undo dts adjustments if we don't have ll_hls
         if not self._stream_settings.ll_hls:
             adjusted_dts = packet.dts
+        part_start_dts = self._part_start_dts
+        if last_part and packet.dts <= part_start_dts:
+            # The previous part was rounded up past the end of the segment
+            part_start_dts = self._part_media_start_dts
         assert self._segment
         if last_part:
             self._segment.cut_short = (
@@ -629,9 +635,7 @@ class StreamMuxer:
         self._hass.loop.call_soon_threadsafe(
             self._segment.async_add_part,
             Part(
-                duration=float(
-                    (adjusted_dts - self._part_start_dts) * packet.time_base
-                ),
+                duration=float((adjusted_dts - part_start_dts) * packet.time_base),
                 has_keyframe=self._part_has_keyframe,
                 data=self._memory_file.read(),
             ),
@@ -656,6 +660,7 @@ class StreamMuxer:
             # setting them here.
             self._memory_file_pos = self._memory_file.tell()
             self._part_start_dts = adjusted_dts
+            self._part_media_start_dts = packet.dts
         self._part_has_keyframe = False
 
     def close(self) -> None:

@@ -1510,6 +1510,95 @@ def test_known_parameter_sets_switch() -> None:
     assert muxer._parameter_sets_changed(first)
 
 
+@pytest.mark.parametrize(
+    ("segment_end", "last_part"),
+    [
+        pytest.param(820, 0.02, id="before-rounded-boundary"),
+        pytest.param(850, 0.05, id="at-rounded-boundary"),
+        pytest.param(900, 0.05, id="after-rounded-boundary"),
+    ],
+)
+def test_last_part_after_rounded_part(segment_end: int, last_part: float) -> None:
+    """Test a segment that ends before the rounded up end of its previous part."""
+    hass = MagicMock()
+    hass.loop.call_soon_threadsafe = lambda target, *args: target(*args)
+    settings = StreamSettings(
+        ll_hls=True,
+        min_segment_duration=5.9,
+        part_target_duration=1,
+        hls_advance_part_limit=3,
+        hls_part_timeout=2,
+    )
+    video_stream = MagicMock(spec=av.VideoStream)
+    video_stream.name = "h264"
+    video_stream.time_base = fractions.Fraction(1, 1000)
+    muxer = StreamMuxer(hass, video_stream, None, None, MagicMock(), settings)
+
+    def packet(dts: int) -> av.Packet:
+        packet = av.Packet()
+        packet.time_base = fractions.Fraction(1, 1000)
+        packet.dts = dts
+        return packet
+
+    with patch.object(
+        muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+    ):
+        muxer.reset(0)
+        segment = muxer._segment = MagicMock()
+        # 0.8 s is rounded up to 0.85 of the part target duration
+        muxer.flush(packet(800), last_part=False)
+        muxer.flush(packet(segment_end), last_part=True)
+
+    parts = [call.args[0].duration for call in segment.async_add_part.call_args_list]
+    assert parts == pytest.approx([0.85, last_part])
+    assert segment.async_add_part.call_args.args[1] == segment_end / 1000
+
+
+def test_init_change_after_rounded_part() -> None:
+    """Test an init change before the rounded up end of the previous part."""
+    hass = MagicMock()
+    hass.loop.call_soon_threadsafe = lambda target, *args: target(*args)
+    settings = StreamSettings(
+        ll_hls=True,
+        min_segment_duration=5.9,
+        part_target_duration=1,
+        hls_advance_part_limit=3,
+        hls_part_timeout=2,
+    )
+    video_stream = MagicMock(spec=av.VideoStream)
+    video_stream.name = "hevc"
+    video_stream.time_base = fractions.Fraction(1, 1000)
+    muxer = StreamMuxer(hass, video_stream, None, None, MagicMock(), settings)
+
+    def packet(dts: int, is_keyframe: bool) -> MagicMock:
+        return MagicMock(
+            spec=av.Packet,
+            stream=video_stream,
+            time_base=fractions.Fraction(1, 1000),
+            dts=dts,
+            pts=dts,
+            is_keyframe=is_keyframe,
+        )
+
+    with (
+        patch.object(
+            muxer, "make_new_av", return_value=(MagicMock(), MagicMock(), None)
+        ),
+        patch.object(muxer, "_parameter_sets_changed", return_value=True),
+    ):
+        muxer.reset(0)
+        muxer._first_keyframe = False
+        segment = muxer._segment = MagicMock()
+        # 0.8 s is rounded up to 0.85 of the part target duration
+        muxer.flush(packet(800, False), last_part=False)
+        muxer.mux_packet(packet(820, True))
+
+    parts = [call.args[0].duration for call in segment.async_add_part.call_args_list]
+    assert parts == pytest.approx([0.85, 0.02])
+    assert segment.async_add_part.call_args.args[1] == 0.82
+    assert segment.cut_short
+
+
 def test_hevc_parameter_set_id_truncated() -> None:
     """Test a NAL unit that ends before its ID."""
     sps = hevc_nal_unit(33, SPS_ONE_LAYER + GENERAL_PTL + UE_5)
