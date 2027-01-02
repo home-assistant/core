@@ -170,8 +170,23 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
     @callback
     def _async_handle_websocket_update(self, device: WLEDDevice) -> None:
         """Handle an update the device pushed over the WebSocket."""
+        self.update_interval = None
         self._async_reload_on_setup_change(device)
         self.async_set_updated_data(device)
+
+    @callback
+    def async_handle_command_error(self, error: WLEDError) -> None:
+        """Mark the device unavailable after a command fails and resume polling.
+
+        While the WebSocket is connected the coordinator does not poll, so
+        nothing would mark the device available again until the device pushes a
+        state change. Resuming polling detects when the device answers again,
+        and polling is suspended again once an update succeeds.
+        """
+        self.async_set_update_error(error)
+        if self.update_interval is None:
+            self.update_interval = SCAN_INTERVAL
+            self._schedule_refresh()
 
     @property
     def has_main_light(self) -> bool:
@@ -254,6 +269,9 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
                 translation_placeholders={"error": str(error)},
             ) from error
         except WLEDError as error:
+            if self.update_interval is None:
+                self.update_interval = SCAN_INTERVAL
+                self.async_set_update_error(error)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="invalid_response_wled_error",
@@ -281,6 +299,11 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
             self._remember_setup(device)
         else:
             self._async_reload_on_setup_change(device)
+
+        # The WebSocket pushes updates while connected, so suspend polling again
+        # (for example after polling resumed to recover from a failed command).
+        if self.wled.connected:
+            self.update_interval = None
 
         # If the device supports a WebSocket, try activating it.
         if (
