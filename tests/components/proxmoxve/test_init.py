@@ -691,7 +691,7 @@ async def test_new_container_creates_entity(
 
 @pytest.mark.parametrize(
     "child_identifier",
-    ["vm_100", "vm_101", "container_200", "container_201", "storage_local"],
+    ["vm_100", "vm_101", "container_200", "container_201", "storage_synology"],
 )
 @pytest.mark.usefixtures("mock_proxmox_client")
 async def test_child_devices_link_to_node(
@@ -715,6 +715,239 @@ async def test_child_devices_link_to_node(
     )
     assert child_device is not None
     assert child_device.via_device_id == node_device.id
+
+
+async def _refresh(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Let the status coordinator refresh."""
+    freezer.tick(STATUS_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _local_storage_device(
+    device_registry: dr.DeviceRegistry, entry_id: str, node: str
+) -> dr.ChildDeviceEntry | None:
+    """Return the child device of the storage `local` of a node."""
+    return device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, f"{entry_id}_storage_{node}/local"), entry_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("linked", "kept_by"),
+    [
+        pytest.param(True, "pve2", id="linked_node"),
+        pytest.param(False, "pve1", id="linked_node_left_cluster"),
+    ],
+)
+async def test_migrate_local_storage_device(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    linked: bool,
+    kept_by: str,
+) -> None:
+    """Test a device shared by the local storages of two nodes is split."""
+    mock_pve2_node.storage.return_value = (
+        mock_proxmox_client._node_mock.storage.return_value
+    )
+    mock_config_entry.add_to_hass(hass)
+    entry_id = mock_config_entry.entry_id
+    node_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{entry_id}_node_node/pve2")},
+    )
+    old_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{entry_id}_storage_local")},
+        via_device_id=node_device.id if linked else None,
+    )
+    entity_ids = {
+        node: entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{entry_id}_{node}_local_storage_used",
+            config_entry=mock_config_entry,
+            device_id=old_device.id,
+        ).entity_id
+        for node in ("pve1", "pve2")
+    }
+    # The registry only converts devices that were not set up in this run
+    device_registry.async_config_entry_unloaded(entry_id)
+
+    await setup_integration(hass, mock_config_entry)
+
+    for node, entity_id in entity_ids.items():
+        device = _local_storage_device(device_registry, entry_id, node)
+        assert entity_registry.async_get(entity_id).device_id == device.id
+    device = _local_storage_device(device_registry, entry_id, kept_by)
+    assert device.id == old_device.id
+
+
+async def test_old_storage_device_after_downgrade(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an old device next to the new one, left by a downgrade, is removed."""
+    await setup_integration(hass, mock_config_entry)
+    entry_id = mock_config_entry.entry_id
+    device = _local_storage_device(device_registry, entry_id, "pve1")
+    old_device = device_registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{entry_id}_storage_local")},
+        via_device_id=device.parent_device_id,
+    )
+
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+
+    assert _local_storage_device(device_registry, entry_id, "pve1") == device
+    assert device_registry.async_get(old_device.id) is None
+
+
+async def test_node_with_local_storage_leaves(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a node leaving the cluster takes its local storage along."""
+    mock_pve2_node.storage.return_value = (
+        mock_proxmox_client._node_mock.storage.return_value
+    )
+    await setup_integration(hass, mock_config_entry)
+    # Enabling the entities schedules a reload, which would hide a wrong update
+    await _refresh(hass, freezer)
+    entry_id = mock_config_entry.entry_id
+    assert _local_storage_device(device_registry, entry_id, "pve2")
+
+    mock_proxmox_client.cluster_resources.resources = [
+        resource
+        for resource in mock_proxmox_client.cluster_resources.resources
+        if resource.node != "pve2"
+    ]
+    await _refresh(hass, freezer)
+
+    assert mock_config_entry.runtime_data.status.last_update_success
+    assert _local_storage_device(device_registry, entry_id, "pve2") is None
+    assert _local_storage_device(device_registry, entry_id, "pve1")
+
+
+async def test_offline_node_keeps_storages(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_pve2_node: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the storages of an offline node are kept, also over a reload."""
+    node = mock_proxmox_client._node_mock
+    mock_pve2_node.storage.return_value = node.storage.return_value
+    node.storage.return_value = NodeStorageResources(storages=[])
+    await setup_integration(hass, mock_config_entry)
+    # Enabling the entities schedules a reload, which would hide a wrong update
+    await _refresh(hass, freezer)
+    entry_id = mock_config_entry.entry_id
+    device = _local_storage_device(device_registry, entry_id, "pve2")
+    shared_identifier = (DOMAIN, f"{entry_id}_storage_synology")
+    shared_device = device_registry.async_get_device_by_identifier(
+        shared_identifier, entry_id
+    )
+    assert shared_device
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_pve2_local_storage_used"
+    )
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    online_resources = mock_proxmox_client.cluster_resources.resources
+    offline_resources = [
+        replace(resource, status=OperationalStatus.OFFLINE)
+        if resource.id == "node/pve2"
+        else resource
+        for resource in online_resources
+    ]
+    mock_proxmox_client.cluster_resources.resources = offline_resources
+    await _refresh(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert _local_storage_device(device_registry, entry_id, "pve2") == device
+
+    # While the node starts, it is online before its API answers
+    mock_proxmox_client.cluster_resources.resources = online_resources
+    mock_pve2_node.qemu_all.side_effect = ProxmoxNodeUnreachableError(
+        595, "No route to host", "nodes/pve2/qemu"
+    )
+    await _refresh(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert _local_storage_device(device_registry, entry_id, "pve2") == device
+
+    mock_pve2_node.qemu_all.side_effect = None
+    await _refresh(hass, freezer)
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    assert "does not generate unique IDs" not in caplog.text
+
+    mock_proxmox_client.cluster_resources.resources = offline_resources
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    assert _local_storage_device(device_registry, entry_id, "pve2") == device
+    assert (
+        device_registry.async_get_device_by_identifier(shared_identifier, entry_id)
+        == shared_device
+    )
+
+
+@pytest.mark.parametrize("shared", [True, False])
+async def test_storage_changes_shared(
+    hass: HomeAssistant,
+    mock_proxmox_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    shared: bool,
+) -> None:
+    """Test a storage marked as shared or local changes its device on a reload."""
+    node = mock_proxmox_client._node_mock
+    local = node.storage.return_value.storages[0]
+    node.storage.return_value = NodeStorageResources(
+        storages=[replace(local, shared=not shared)]
+    )
+    await setup_integration(hass, mock_config_entry)
+    # Enabling the entities schedules a reload, which would hide a wrong update
+    await _refresh(hass, freezer)
+    entry_id = mock_config_entry.entry_id
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_pve1_local_storage_used"
+    )
+
+    device_id = entity_registry.async_get(entity_id).device_id
+    device = device_registry.async_get(device_id)
+
+    node.storage.return_value = NodeStorageResources(
+        storages=[replace(local, shared=shared)]
+    )
+    await _refresh(hass, freezer)
+    assert entity_registry.async_get(entity_id).device_id == device_id
+    assert device_registry.async_get(device_id) == device
+
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    device = device_registry.async_get(entity_registry.async_get(entity_id).device_id)
+    assert isinstance(device, dr.DeviceEntry) is shared
+    assert device.identifiers == {
+        (DOMAIN, f"{entry_id}_storage_{'local' if shared else 'pve1/local'}")
+    }
+    assert (_local_storage_device(device_registry, entry_id, "pve1") is None) is shared
 
 
 async def test_new_node_registers_device_before_children(
@@ -866,22 +1099,28 @@ async def test_stale_devices_removed(
         (DOMAIN, f"{entry_id}_vm_101"), entry_id
     )
 
-    # VM 100 is gone, VM 101 remains
+    # Enabling the entities schedules a reload, which would hide a wrong update
+    await _refresh(hass, freezer)
+    assert _local_storage_device(device_registry, entry_id, "pve1")
+
+    # VM 100 and the local storage are gone, VM 101 remains
+    node = mock_proxmox_client._node_mock
+    storages = node.storage.return_value
+    node.storage.return_value = NodeStorageResources(storages=[])
     mock_proxmox_client.cluster_resources.resources = [
         resource
         for resource in mock_proxmox_client.cluster_resources.resources
         if resource.id != "qemu/100"
     ]
-    mock_proxmox_client._node_mock.qemu_all.return_value = [
+    node.qemu_all.return_value = [
         QemuResource.from_dict(vm)
         for vm in await async_load_json_array_fixture(hass, "nodes/qemu.json", DOMAIN)
         if vm["vmid"] != 100
     ]
 
-    freezer.tick(STATUS_UPDATE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await _refresh(hass, freezer)
 
+    assert _local_storage_device(device_registry, entry_id, "pve1") is None
     assert (
         device_registry.async_get_device_by_identifier(
             (DOMAIN, f"{entry_id}_vm_100"), entry_id
@@ -891,6 +1130,11 @@ async def test_stale_devices_removed(
     assert device_registry.async_get_device_by_identifier(
         (DOMAIN, f"{entry_id}_vm_101"), entry_id
     )
+
+    # The local storage is added again
+    node.storage.return_value = storages
+    await _refresh(hass, freezer)
+    assert _local_storage_device(device_registry, entry_id, "pve1")
 
 
 async def test_unchanged_permissions_do_not_reload(

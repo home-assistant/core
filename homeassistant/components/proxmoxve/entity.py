@@ -5,7 +5,11 @@ from typing import Any, override
 from aioproxmox.model.pve import ContainerResource, NodeStorageResource, QemuResource
 
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.device_registry import (
+    ChildDeviceInfo,
+    DeviceEntryType,
+    DeviceInfo,
+)
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -73,28 +77,33 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
         self.device_id = storage_data.storage
         self.device_name = storage_data.storage
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={
-                (
-                    DOMAIN,
-                    f"{coordinator.config_entry.entry_id}_storage_{self.device_id}",
-                )
-            },
-            name=f"Storage ({self.device_name})",
-            model="Storage",
-            configuration_url=proxmox_base_url(coordinator).with_fragment(
-                f"v1:0:=storage/{self._node_name}/{storage_data.storage}"
-            ),
-            via_device_id=dr.async_get_device_id_by_identifier(
-                coordinator.hass,
-                (
-                    DOMAIN,
-                    f"{coordinator.config_entry.entry_id}_node_{node_data.node.id}",
-                ),
-                config_entry_id=coordinator.config_entry.entry_id,
-            ),
-            entry_type=DeviceEntryType.SERVICE,
+        entry_id = coordinator.config_entry.entry_id
+        node_device_id = dr.async_get_device_id_by_identifier(
+            coordinator.hass,
+            (DOMAIN, f"{entry_id}_node_{node_data.node.id}"),
+            config_entry_id=entry_id,
         )
+        name = f"Storage ({self.device_name})"
+        if storage_data.shared:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, f"{entry_id}_storage_{self.device_id}")},
+                name=name,
+                model="Storage",
+                configuration_url=proxmox_base_url(coordinator).with_fragment(
+                    f"v1:0:=storage/{self._node_name}/{storage_data.storage}"
+                ),
+                via_device_id=node_device_id,
+                entry_type=DeviceEntryType.SERVICE,
+            )
+        else:
+            # Nodes can have a local storage of the same name
+            self._attr_device_info = ChildDeviceInfo(
+                identifiers={
+                    (DOMAIN, f"{entry_id}_storage_{self._node_name}/{self.device_id}")
+                },
+                name=name,
+                parent_device_id=node_device_id,
+            )
 
         self._attr_unique_id = (
             f"{coordinator.config_entry.entry_id}"

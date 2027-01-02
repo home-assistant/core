@@ -97,7 +97,7 @@ async def test_storage_missing_used_fraction(
     ):
         await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.storage_local_storage_usage_percentage")
+    state = hass.states.get("sensor.pve1_storage_local_storage_usage_percentage")
     assert state.state == STATE_UNKNOWN
 
 
