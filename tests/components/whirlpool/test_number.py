@@ -194,3 +194,22 @@ async def test_set_target_temperature_from_idle(
         cavity=cavity,
         operation_type=whirlpool.oven.CookOperation.Start,
     )
+
+
+async def test_microwave_kitchen_timer_number(
+    hass: HomeAssistant, mock_microwave_api
+) -> None:
+    """Test setting the microwave kitchen timer duration without starting it."""
+    await init_integration(hass)
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.microwave_kitchen_timer",
+            NumberServiceArgument.VALUE: 90,
+        },
+        blocking=True,
+    )
+    mock_microwave_api.get_kitchen_timer.return_value.set_timer.assert_not_called()
+    assert hass.states.get("number.microwave_kitchen_timer").state == "90.0"

@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final, override
 
+from whirlpool.microwave import HoodLightColor, Microwave
 from whirlpool.oven import Cavity as OvenCavity, CookMode, Oven
 from whirlpool.refrigerator import Refrigerator
 from whirlpool.types import CommandResult
@@ -77,6 +78,11 @@ async def async_setup_entry(
         for oven in appliances_manager.ovens
         for cavity in (OvenCavity.Upper, OvenCavity.Lower)
         if oven.get_oven_cavity_exists(cavity)
+    )
+    entities.extend(
+        WhirlpoolMicrowaveHoodLightColorSelect(microwave)
+        for microwave in appliances_manager.microwaves
+        if microwave.supports_hood_light_color()
     )
     async_add_entities(entities)
 
@@ -162,3 +168,40 @@ class WhirlpoolOvenCookModeSelect(WhirlpoolOvenEntity, SelectEntity):
                 translation_domain=DOMAIN,
                 translation_key="invalid_value_set",
             ) from err
+
+
+HOOD_LIGHT_COLORS: dict[HoodLightColor, str] = {
+    HoodLightColor.WarmWhite: "warm_white",
+    HoodLightColor.NaturalWhite: "natural_white",
+    HoodLightColor.CoolWhite: "cool_white",
+}
+OPTION_TO_HOOD_LIGHT_COLOR = {value: key for key, value in HOOD_LIGHT_COLORS.items()}
+
+
+class WhirlpoolMicrowaveHoodLightColorSelect(WhirlpoolEntity, SelectEntity):
+    """Hood light color for a microwave."""
+
+    _appliance: Microwave
+    _attr_translation_key = "microwave_hood_light_color"
+    _attr_options = list(HOOD_LIGHT_COLORS.values())
+
+    def __init__(self, appliance: Microwave) -> None:
+        """Initialize the microwave hood light color select."""
+        super().__init__(appliance, unique_id_suffix="-hood_light_color")
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the current hood light color."""
+        if (color := self._appliance.get_hood_light_color()) is None:
+            return None
+        return HOOD_LIGHT_COLORS.get(color)
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Set the hood light color."""
+        WhirlpoolMicrowaveHoodLightColorSelect._check_service_request(
+            await self._appliance.set_hood_light_color(
+                OPTION_TO_HOOD_LIGHT_COLOR[option]
+            )
+        )

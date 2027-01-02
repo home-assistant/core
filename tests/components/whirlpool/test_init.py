@@ -96,14 +96,18 @@ async def test_setup_brand_fallback(
 async def test_setup_no_appliances(
     hass: HomeAssistant, mock_appliances_manager_api: MagicMock
 ) -> None:
-    """Test setup when there are no appliances available."""
+    """Test setup retries when appliance discovery returns nothing."""
     mock_appliances_manager_api.return_value.aircons = []
     mock_appliances_manager_api.return_value.washers = []
     mock_appliances_manager_api.return_value.dryers = []
     mock_appliances_manager_api.return_value.ovens = []
+    mock_appliances_manager_api.return_value.microwaves = []
     mock_appliances_manager_api.return_value.refrigerators = []
+    mock_appliances_manager_api.return_value.unsupported_appliances = []
 
-    await init_integration(hass)
+    entry = await init_integration(hass)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    mock_appliances_manager_api.return_value.disconnect.assert_awaited_once()
     assert len(hass.states.async_all()) == 0
 
 
@@ -304,6 +308,7 @@ async def test_availability_logs(
         *manager.washers,
         *manager.dryers,
         *manager.ovens,
+        *manager.microwaves,
         *manager.refrigerators,
     ]
     for appliance in appliances:

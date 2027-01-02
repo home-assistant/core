@@ -49,6 +49,28 @@ async def test_all_entities(
     snapshot_whirlpool_entities(hass, entity_registry, snapshot, Platform.LIGHT)
 
 
+async def test_microwave_turn_on_off(hass: HomeAssistant, mock_microwave_api) -> None:
+    """Test turning the microwave light on and off."""
+    await init_integration(hass)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.microwave_light"},
+        blocking=True,
+    )
+    mock_microwave_api.set_cavity_light.assert_called_once_with(True)
+
+    mock_microwave_api.set_cavity_light.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.microwave_light"},
+        blocking=True,
+    )
+    mock_microwave_api.set_cavity_light.assert_called_once_with(False)
+
+
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [(LightService.TURN_ON, True), (LightService.TURN_OFF, False)],

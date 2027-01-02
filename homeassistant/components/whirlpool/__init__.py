@@ -61,6 +61,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: WhirlpoolConfigEntry) ->
             translation_domain=DOMAIN, translation_key="cannot_connect"
         )
 
+    # A 504 on the owned-appliance list can look like an empty account.
+    # Retry instead of loading with no devices and leaving entities unavailable.
+    if not (
+        appliances_manager.aircons
+        or appliances_manager.washers
+        or appliances_manager.dryers
+        or appliances_manager.ovens
+        or appliances_manager.microwaves
+        or appliances_manager.refrigerators
+        or appliances_manager.unsupported_appliances
+    ):
+        await appliances_manager.disconnect()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="cannot_connect"
+        )
+
     entry.runtime_data = appliances_manager
 
     _async_migrate_single_oven_unique_ids(hass, entry)

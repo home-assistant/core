@@ -1,7 +1,7 @@
 """Fixtures for the Whirlpool Sixth Sense integration tests."""
 
 from unittest import mock
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from whirlpool import (
@@ -16,6 +16,8 @@ from whirlpool import (
     washer,
 )
 from whirlpool.backendselector import Brand, Region
+from whirlpool.oven import KitchenTimerState
+from whirlpool.types import CommandResult, CommandStatus
 
 from .const import MOCK_SAID1, MOCK_SAID2
 
@@ -291,6 +293,46 @@ def mock_microwave_api():
             "version": 1,
         },
     )
+    mock_microwave.get_online.return_value = True
+    mock_microwave.get_door_status.return_value = microwave.MicrowaveDoorStatus.Closed
+    mock_microwave.get_cavity_state.return_value = microwave.MicrowaveCavityState.Idle
+    mock_microwave.get_cavity_light.return_value = False
+    mock_microwave.get_cook_timer_state.return_value = (
+        microwave.MicrowaveCookTimerState.Idle
+    )
+    mock_microwave.get_cook_time_remaining.return_value = 0
+    mock_microwave.get_cook_time_elapsed.return_value = 0
+    mock_microwave.get_cook_timer_total_seconds.return_value = 0
+    mock_microwave.get_cook_timer_time_complete.return_value = None
+    mock_microwave.get_delay_time_remaining.return_value = 0
+    mock_microwave.get_display_temperature.return_value = None
+    mock_microwave.get_display_temperature_unit.return_value = "C"
+    mock_microwave.get_cycle_count.return_value = 12
+    mock_microwave.get_cook_power_watts.return_value = 0
+    mock_microwave.get_mwo_power_level.return_value = None
+    mock_microwave.get_turntable_enabled.return_value = True
+    mock_microwave.get_control_locked.return_value = False
+    mock_microwave.get_sabbath_mode.return_value = False
+    mock_microwave.get_quiet_mode.return_value = None
+    mock_microwave.supports_control_lock.return_value = True
+    mock_microwave.supports_sabbath_mode.return_value = True
+    mock_microwave.supports_quiet_mode.return_value = False
+    mock_microwave.supports_hood_fan.return_value = False
+    mock_microwave.supports_hood_light_level.return_value = False
+    mock_microwave.supports_hood_light_color.return_value = False
+    mock_microwave.get_hood_fan_speeds.return_value = set()
+    mock_microwave.get_hood_light_levels.return_value = set()
+    kitchen_timer = Mock()
+    kitchen_timer.get_state.return_value = KitchenTimerState.Standby
+    kitchen_timer.get_remaining_time.return_value = 0
+    kitchen_timer.get_total_time.return_value = 0
+    kitchen_timer.set_timer = AsyncMock(return_value=CommandResult(CommandStatus.OK))
+    kitchen_timer.cancel_timer = AsyncMock(return_value=CommandResult(CommandStatus.OK))
+    mock_microwave.get_kitchen_timer.return_value = kitchen_timer
+    mock_microwave.set_cavity_light.return_value = CommandResult(CommandStatus.OK)
+    mock_microwave.set_control_locked.return_value = CommandResult(CommandStatus.OK)
+    mock_microwave.set_sabbath_mode.return_value = CommandResult(CommandStatus.OK)
+    mock_microwave.stop_cook.return_value = CommandResult(CommandStatus.OK)
     mock_microwave.get_raw_data.return_value = {
         "microwaveCavity": {"cavityState": "idle", "doorStatus": "closed"},
         "temperatureUnit": "C",
