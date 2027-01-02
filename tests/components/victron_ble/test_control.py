@@ -233,6 +233,7 @@ async def test_allow_control(
         ("12", None, "pin_format"),
         (PIN, PairingError("invalid_pin"), "invalid_pin"),
         (PIN, PairingError("not_in_range"), "not_in_range"),
+        (PIN, PairingError("pairing_failed", "no agent"), "pairing_failed"),
         (PIN, VictronNotPaired("no"), "not_paired"),
         (PIN, VictronSmartError("no"), "cannot_connect"),
     ],
@@ -244,6 +245,7 @@ async def test_allow_control_errors(
     pin: str,
     side_effect: Exception | None,
     error: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test errors while pairing or connecting, and recovering from them."""
     await setup_entry(hass, mock_config_entry, False)
@@ -254,6 +256,8 @@ async def test_allow_control_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
+    # Only this error sends the user to the log
+    assert ("no agent" in caplog.text) is (error == "pairing_failed")
     assert mock_config_entry.options == {CONF_ALLOW_CONTROL: False}
 
     mock_charger.connect.side_effect = None

@@ -243,7 +243,9 @@ class VictronBLEOptionsFlow(OptionsFlowWithReload):
         try:
             await charger.connect(pin or None)
         except PairingError as err:
-            _LOGGER.debug("Could not pair with %s: %s", address, err)
+            if err.reason == "pairing_failed":
+                # The only reason without an explanation of its own in the form
+                _LOGGER.exception("Could not pair with %s", address)
             return err.reason
         except VictronNotPaired:
             return "not_paired"
