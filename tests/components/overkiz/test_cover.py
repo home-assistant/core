@@ -59,10 +59,13 @@ from .helpers import (
     assert_command_call,
     async_deliver_events,
     device_available_event,
+    device_removed_event,
     device_state_changed_event,
     device_unavailable_event,
     execution_registered_event,
     execution_state_changed_event,
+    gateway_alive_event,
+    gateway_down_event,
 )
 
 AWNING = FixtureDevice(
@@ -3098,6 +3101,42 @@ async def test_available_report_resets_limit(
 
     await _async_poll(hass, freezer, mock_client, [available], UPDATE_INTERVAL)
     assert hass.states.get(SHUTTER.entity_id).state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("events", "sent"),
+    [
+        pytest.param([device_removed_event(SHUTTER.device_url)], 1, id="removed"),
+        pytest.param([gateway_down_event("1234-1234-6233")], 1, id="gateway_down"),
+        pytest.param(
+            [
+                gateway_down_event("1234-1234-6233"),
+                gateway_alive_event("1234-1234-6233"),
+            ],
+            2,
+            id="gateway_back",
+        ),
+    ],
+)
+async def test_retry_needs_reachable_device(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    events: list[Event],
+    sent: int,
+) -> None:
+    """Test a retry is only sent to a known device on a reachable gateway."""
+    await _async_close_local_shutter(hass, setup_overkiz_integration, mock_client)
+    send = mock_client.execute_action_group
+    send.side_effect = lambda **kwargs: f"exec-{send.await_count}"
+    await _async_fail(hass, freezer, mock_client, "exec-1")
+
+    await async_deliver_events(
+        hass, freezer, mock_client, events, update_interval=timedelta(seconds=2)
+    )
+    await _async_wait(hass, freezer, 10)
+    assert send.await_count == sent
 
 
 async def test_timeout_starts_when_sent(

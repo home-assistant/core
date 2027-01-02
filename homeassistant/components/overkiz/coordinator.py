@@ -471,6 +471,13 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         if self.sent_commands.get(device_url) is not sent:
             return
 
+        # The device may have been removed, or its gateway may be down
+        device = self.devices.get(device_url)
+        if device is None or device.identifier.gateway_id in self.unreachable_gateways:
+            LOGGER.debug("Not retrying, the device is gone or its gateway is down")
+            self.async_drop_retry(device_url)
+            return
+
         # A remote or app may move it without reporting an execution
         if self._moved(device_url, sent):
             LOGGER.debug("Not retrying, the device has moved")
@@ -611,6 +618,8 @@ async def on_device_removed(
 ) -> None:
     """Handle device removed event."""
     coordinator.setup_device_urls.discard(event.device_url)
+    coordinator.async_drop_retry(event.device_url)
+    coordinator.command_failures.pop(event.device_url, None)
     base_device_url = event.device_url.split("#")[0]
     registry = dr.async_get(coordinator.hass)
 
