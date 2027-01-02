@@ -1,6 +1,6 @@
 """Go2rtc test configuration."""
 
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
@@ -266,6 +266,19 @@ async def _setup_test_integration(
     with mock_config_flow(TEST_DOMAIN, ConfigFlow):
         assert await hass.config_entries.async_setup(integration_config_entry.entry_id)
         await hass.async_block_till_done()
+
+
+@pytest.fixture
+def setup_test_cameras(
+    hass: HomeAssistant,
+    integration_config_entry: ConfigEntry,
+) -> Callable[[list[MockCamera]], Awaitable[None]]:
+    """Return a function that sets up the test integration with given cameras."""
+
+    async def setup(cameras: list[MockCamera]) -> None:
+        await _setup_test_integration(hass, integration_config_entry, cameras)
+
+    return setup
 
 
 @pytest.fixture
