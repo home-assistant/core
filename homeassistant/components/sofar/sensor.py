@@ -16,9 +16,12 @@ from sofar_modbus import (
     FeedInLimitationMode,
     PassiveModeTimeoutAction,
     SofarInverter,
+    SofarLegacyInverter,
     SyncRtcResult,
     SystemState,
 )
+from sofar_modbus.legacy import PvRunMode
+from sofar_modbus.variants import X1
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -48,8 +51,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .const import DOMAIN
-from .coordinator import SofarConfigEntry, SofarRuntimeData
+from .coordinator import (
+    SofarAnyConfigEntry,
+    SofarDevice,
+    SofarRuntimeData,
+    is_legacy_entry,
+)
 from .entity import (
+    SofarBaseEntity,
     SofarEntity,
     SofarEntityDescription,
     SofarPart,
@@ -63,10 +72,13 @@ PARALLEL_UPDATES = 0
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: SofarConfigEntry,
+    entry: SofarAnyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Sofar sensor platform."""
+    if is_legacy_entry(entry):
+        _async_setup_legacy(entry.runtime_data, async_add_entities)
+        return
     async_remove_unserved_entities(
         hass,
         entry,
@@ -119,7 +131,7 @@ async def async_setup_entry(
 
 @callback
 def _async_setup_battery_packs(
-    entry: SofarConfigEntry,
+    entry: SofarAnyConfigEntry,
     runtime_data: SofarRuntimeData,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
@@ -156,10 +168,12 @@ def _battery_string(description: SofarSensorDescription) -> int | None:
     return part.number
 
 
-class SofarSensor(SofarEntity, SensorEntity):
+class SofarSensor[DeviceT: SofarDevice = SofarInverter](
+    SofarBaseEntity[DeviceT], SensorEntity
+):
     """Defines a Sofar sensor."""
 
-    entity_description: SofarSensorDescription
+    entity_description: SofarSensorDescription[DeviceT]
 
     @property
     @override
@@ -167,10 +181,12 @@ class SofarSensor(SofarEntity, SensorEntity):
         return self.entity_description.value_fn(self.coordinator.device)
 
 
-class SofarEnumSensor(SofarEntity, SensorEntity):
+class SofarEnumSensor[DeviceT: SofarDevice = SofarInverter](
+    SofarBaseEntity[DeviceT], SensorEntity
+):
     """Defines a Sofar enum sensor."""
 
-    entity_description: SofarEnumSensorDescription
+    entity_description: SofarEnumSensorDescription[DeviceT]
 
     @property
     @override
@@ -187,10 +203,12 @@ def restored_total(data: SensorExtraStoredData | None) -> float | None:
     return data.native_value
 
 
-class SofarTotalSensor(SofarEntity, RestoreSensor):
+class SofarTotalSensor[DeviceT: SofarDevice = SofarInverter](
+    SofarBaseEntity[DeviceT], RestoreSensor
+):
     """Defines a Sofar cumulative total sensor."""
 
-    entity_description: SofarTotalSensorDescription
+    entity_description: SofarTotalSensorDescription[DeviceT]
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -260,24 +278,30 @@ class SofarPackSensor(SofarEntity, SensorEntity):
 
 
 @dataclass(frozen=True, kw_only=True)
-class SofarSensorDescription(SensorEntityDescription, SofarEntityDescription):
+class SofarSensorDescription[DeviceT: SofarDevice = SofarInverter](
+    SensorEntityDescription, SofarEntityDescription
+):
     """Describe a Sofar sensor."""
 
-    value_fn: Callable[[SofarInverter], StateType]
+    value_fn: Callable[[DeviceT], StateType]
 
 
 @dataclass(frozen=True, kw_only=True)
-class SofarEnumSensorDescription(SensorEntityDescription, SofarEntityDescription):
+class SofarEnumSensorDescription[DeviceT: SofarDevice = SofarInverter](
+    SensorEntityDescription, SofarEntityDescription
+):
     """Describe a Sofar enum sensor."""
 
-    value_fn: Callable[[SofarInverter], IntEnum | None]
+    value_fn: Callable[[DeviceT], IntEnum | None]
 
 
 @dataclass(frozen=True, kw_only=True)
-class SofarTotalSensorDescription(SensorEntityDescription, SofarEntityDescription):
+class SofarTotalSensorDescription[DeviceT: SofarDevice = SofarInverter](
+    SensorEntityDescription, SofarEntityDescription
+):
     """Describe a Sofar cumulative total sensor."""
 
-    total_fn: Callable[[SofarInverter], CorrectedTotal]
+    total_fn: Callable[[DeviceT], CorrectedTotal]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -289,7 +313,7 @@ class SofarPackSensorDescription(SensorEntityDescription, SofarEntityDescription
 
 
 @dataclass(frozen=True, kw_only=True)
-class _PartMeasurement:
+class _PartMeasurement[DeviceT: SofarDevice = SofarInverter]:
     """One measurement every string repeats, before it gets a number."""
 
     key: str
@@ -300,7 +324,7 @@ class _PartMeasurement:
     suggested_display_precision: int | None = None
     entity_category: EntityCategory | None = None
     entity_registry_enabled_default: bool = True
-    value_fn: Callable[[SofarInverter, int], StateType]
+    value_fn: Callable[[DeviceT, int], StateType]
 
 
 _PV_STRING_MEASUREMENTS = (
@@ -391,14 +415,14 @@ _BATTERY_MEASUREMENTS = (
 )
 
 
-def _part_sensors(
+def _part_sensors[DeviceT: SofarDevice](
     kind: str,
     components: Mapping[int, str],
-    measurements: tuple[_PartMeasurement, ...],
-) -> tuple[SofarSensorDescription, ...]:
+    measurements: tuple[_PartMeasurement[DeviceT], ...],
+) -> tuple[SofarSensorDescription[DeviceT], ...]:
     """Repeat a part's measurements across every string it has."""
     return tuple(
-        SofarSensorDescription(
+        SofarSensorDescription[DeviceT](
             key=f"{measurement.key}_{number}",
             component=component,
             translation_key=measurement.translation_key,
@@ -418,9 +442,9 @@ def _part_sensors(
     )
 
 
-def _part_value_fn(
-    value_fn: Callable[[SofarInverter, int], StateType], number: int
-) -> Callable[[SofarInverter], StateType]:
+def _part_value_fn[DeviceT: SofarDevice](
+    value_fn: Callable[[DeviceT, int], StateType], number: int
+) -> Callable[[DeviceT], StateType]:
     """Bind a measurement to one numbered string."""
     return lambda device: value_fn(device, number)
 
@@ -1932,3 +1956,211 @@ PACK_SENSOR_DESCRIPTIONS: tuple[SofarPackSensorDescription, ...] = (
     *(_cell_temperature(sensor) for sensor in range(1, 5)),
     *(_cell_voltage(cell) for cell in range(1, 25)),
 )
+
+
+_LEGACY_PV_STRING_MEASUREMENTS: tuple[_PartMeasurement[SofarLegacyInverter], ...] = (
+    _PartMeasurement(
+        key="pv_voltage",
+        translation_key="voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device, number: (
+            device.pv.pv_voltage_1,
+            device.pv.pv_voltage_2,
+        )[number - 1],
+    ),
+    _PartMeasurement(
+        key="pv_current",
+        translation_key="current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        value_fn=lambda device, number: (
+            device.pv.pv_current_1,
+            device.pv.pv_current_2,
+        )[number - 1],
+    ),
+    _PartMeasurement(
+        key="pv_power",
+        translation_key="power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda device, number: (
+            device.pv.pv_power_1,
+            device.pv.pv_power_2,
+        )[number - 1],
+    ),
+)
+
+_LEGACY_THREE_PHASE_KEYS = frozenset(
+    {"voltage_l2", "voltage_l3", "current_output_l2", "current_output_l3"}
+)
+
+
+def _legacy_phase_voltage(
+    phase: int, value_fn: Callable[[SofarLegacyInverter], StateType]
+) -> SofarSensorDescription[SofarLegacyInverter]:
+    """Describe one phase's grid voltage."""
+    return SofarSensorDescription(
+        key=f"voltage_l{phase}",
+        component="pv",
+        translation_key=f"voltage_l{phase}",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        entity_registry_enabled_default=False,
+        value_fn=value_fn,
+    )
+
+
+def _legacy_phase_current(
+    phase: int, value_fn: Callable[[SofarLegacyInverter], StateType]
+) -> SofarSensorDescription[SofarLegacyInverter]:
+    """Describe one phase's output current."""
+    return SofarSensorDescription(
+        key=f"current_output_l{phase}",
+        component="pv",
+        translation_key=f"current_output_l{phase}",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        value_fn=value_fn,
+    )
+
+
+LEGACY_SENSOR_DESCRIPTIONS: tuple[SofarSensorDescription[SofarLegacyInverter], ...] = (
+    SofarSensorDescription(
+        key="pv_power_total",
+        component="pv",
+        translation_key="pv_power_total",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: device.pv.pv_power_total,
+    ),
+    *_part_sensors("pv_string", {1: "pv", 2: "pv"}, _LEGACY_PV_STRING_MEASUREMENTS),
+    SofarSensorDescription(
+        key="active_power_output_total",
+        component="pv",
+        translation_key="active_power_output_total",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=lambda device: device.pv.active_power,
+    ),
+    SofarSensorDescription(
+        key="reactive_power_output_total",
+        component="pv",
+        translation_key="reactive_power_output_total",
+        device_class=SensorDeviceClass.REACTIVE_POWER,
+        native_unit_of_measurement=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=2,
+        value_fn=lambda device: device.pv.reactive_power,
+    ),
+    SofarSensorDescription(
+        key="grid_frequency",
+        component="pv",
+        translation_key="grid_frequency",
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        suggested_display_precision=2,
+        value_fn=lambda device: device.pv.grid_frequency,
+    ),
+    _legacy_phase_voltage(1, lambda device: device.pv.voltage_r),
+    _legacy_phase_current(1, lambda device: device.pv.current_r),
+    _legacy_phase_voltage(2, lambda device: device.pv.voltage_s),
+    _legacy_phase_current(2, lambda device: device.pv.current_s),
+    _legacy_phase_voltage(3, lambda device: device.pv.voltage_t),
+    _legacy_phase_current(3, lambda device: device.pv.current_t),
+    SofarSensorDescription(
+        key="inverter_temperature_1",
+        component="pv",
+        translation_key="inverter_temperature_1",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.pv.inner_temperature,
+    ),
+    SofarSensorDescription(
+        key="module_temperature_1",
+        component="pv",
+        translation_key="module_temperature_1",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.pv.module_temperature,
+    ),
+)
+
+LEGACY_ENUM_SENSOR_DESCRIPTIONS: tuple[
+    SofarEnumSensorDescription[SofarLegacyInverter], ...
+] = (
+    SofarEnumSensorDescription(
+        key="run_mode",
+        component="pv",
+        translation_key="run_mode",
+        device_class=SensorDeviceClass.ENUM,
+        options=enum_options(PvRunMode),
+        value_fn=lambda device: device.pv.run_mode,
+    ),
+)
+
+LEGACY_TOTAL_SENSOR_DESCRIPTIONS: tuple[
+    SofarTotalSensorDescription[SofarLegacyInverter], ...
+] = (
+    SofarTotalSensorDescription(
+        key="solar_generation_total",
+        component="pv",
+        translation_key="solar_generation_total",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        total_fn=lambda device: device.pv.total_production_corrected,
+    ),
+    SofarTotalSensorDescription(
+        key="solar_generation_today",
+        component="pv",
+        translation_key="solar_generation_today",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        total_fn=lambda device: device.pv.today_production_corrected,
+    ),
+)
+
+
+@callback
+def _async_setup_legacy(
+    runtime_data: SofarRuntimeData[SofarLegacyInverter],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add an older-generation inverter's sensors."""
+    device = runtime_data.readings.device
+    single_phase = X1 in device.inverter_type
+    entities: list[SensorEntity] = [
+        SofarSensor(runtime_data, description)
+        for description in LEGACY_SENSOR_DESCRIPTIONS
+        if not (single_phase and description.key in _LEGACY_THREE_PHASE_KEYS)
+        and (description.part is None or description.part.number <= device.pv_inputs)
+    ]
+    entities.extend(
+        SofarEnumSensor(runtime_data, description)
+        for description in LEGACY_ENUM_SENSOR_DESCRIPTIONS
+    )
+    entities.extend(
+        SofarTotalSensor(runtime_data, description)
+        for description in LEGACY_TOTAL_SENSOR_DESCRIPTIONS
+    )
+    async_add_entities(entities)

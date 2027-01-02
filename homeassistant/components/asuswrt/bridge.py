@@ -36,11 +36,9 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     CONF_DNSMASQ,
-    CONF_INTERFACE,
     CONF_REQUIRE_IP,
     CONF_SSH_KEY,
     DEFAULT_DNSMASQ,
-    DEFAULT_INTERFACE,
     KEY_METHOD,
     KEY_SENSORS,
     PROTOCOL_HTTP,
@@ -80,7 +78,6 @@ class WrtDevice(NamedTuple):
 
     ip: str | None
     name: str | None
-    conneted_to: str | None
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -224,7 +221,6 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
     ) -> None:
         """Initialize Bridge."""
         super().__init__(conf[CONF_HOST])
-        self._protocol: str = conf[CONF_PROTOCOL]
         self._api: AsusWrtLegacy = self._get_api(conf, options)
 
     @staticmethod
@@ -243,7 +239,6 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
             conf.get(CONF_SSH_KEY, ""),
             conf[CONF_MODE],
             opt.get(CONF_REQUIRE_IP, True),
-            interface=opt.get(CONF_INTERFACE, DEFAULT_INTERFACE),
             dnsmasq=opt.get(CONF_DNSMASQ, DEFAULT_DNSMASQ),
         )
 
@@ -276,7 +271,7 @@ class AsusWrtLegacyBridge(AsusWrtBridge):
         """Get list of connected devices."""
         api_devices = await self._api.async_get_connected_devices()
         return {
-            format_mac(mac): WrtDevice(dev.ip, dev.name, None)
+            format_mac(mac): WrtDevice(dev.ip, dev.name)
             for mac, dev in api_devices.items()
         }
 
@@ -468,11 +463,7 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         if clients is None:
             raise AsusRouterError("No client data received")
         return {
-            format_mac(str(mac)): WrtDevice(
-                str(client.connection.ip),
-                client.name,
-                str(client.connection.node) if client.connection.node else None,
-            )
+            format_mac(str(mac)): WrtDevice(str(client.connection.ip), client.name)
             for mac, client in clients.items()
             if client.online
             and client.connection is not None

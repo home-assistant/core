@@ -22,7 +22,7 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 from homeassistant.helpers.typing import VolDictType
 
-from . import NmapTrackerConfigEntry
+from . import NmapTrackerConfigEntry, _without_blank
 from .const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
@@ -58,7 +58,7 @@ def _normalize_ips_and_network(hosts: list[str]) -> list[str] | None:
     """Check if a list of hosts are all ips or ip networks."""
     normalized_hosts = []
 
-    for host in sorted(hosts):
+    for host in sorted(_without_blank(hosts)):
         try:
             start, end = host.split("-", 1)
             if "." not in end:
@@ -100,7 +100,7 @@ def _normalize_mac_addresses(mac_addresses: list[str]) -> list[str] | None:
     """Check if a list of mac addresses are all valid."""
     normalized_mac_addresses = []
 
-    for mac_address in sorted(mac_addresses):
+    for mac_address in sorted(_without_blank(mac_addresses)):
         mac_address = mac_address.replace(":", "").replace("-", "").upper().strip()
         if not _is_valid_mac(mac_address):
             return None

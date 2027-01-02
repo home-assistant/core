@@ -1,13 +1,17 @@
 """Test different accessory types: Switches."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun import freeze_time
+from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
     ATTR_VALUE,
     CHAR_CONFIGURED_NAME,
     CHAR_NAME,
@@ -52,8 +56,6 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SERVICE,
     CONF_TYPE,
     STATE_CLOSED,
     STATE_OFF,
@@ -749,6 +751,77 @@ async def test_input_select_switch(
     assert acc.select_chars["option1"].value is False
     assert acc.select_chars["option2"].value is False
     assert acc.select_chars["option3"].value is False
+
+
+@pytest.mark.parametrize(
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
+)
+async def test_select_switch_turn_off(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
+) -> None:
+    """Test switching off outlets of a select does not select their options."""
+    entity_id = f"{domain}.test"
+
+    hass.states.async_set(
+        entity_id,
+        "option1",
+        {SelectEntityCapabilityAttribute.OPTIONS: ["option1", "option2", "option3"]},
+    )
+    await hass.async_block_till_done()
+    acc = SelectSwitch(hass, hk_driver, "SelectSwitch", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_select_option = async_mock_service(hass, domain, service)
+
+    async def async_switch_outlets(values: dict[str, bool]) -> list[str]:
+        """Switch outlets in one request and return the ones that are on."""
+        await hk_driver.async_set_characteristics(
+            {
+                HAP_REPR_CHARS: [
+                    {
+                        HAP_REPR_AID: acc.aid,
+                        HAP_REPR_IID: acc.select_chars[option].to_HAP()[HAP_REPR_IID],
+                        HAP_REPR_VALUE: value,
+                    }
+                    for option, value in values.items()
+                ]
+            },
+            "mock_addr",
+        )
+        await hass.async_block_till_done()
+        return [option for option, char in acc.select_chars.items() if char.value]
+
+    # Switching all outlets off selects nothing, the current one is switched back on
+    with patch.object(acc, "publish") as publish:
+        assert await async_switch_outlets(
+            {"option1": False, "option2": False, "option3": False}
+        ) == ["option1"]
+    publish.assert_called_once_with(True, acc.select_chars["option1"], None, False)
+    assert not call_select_option
+    assert not events
+
+    # Switching one outlet on and the others off selects only that option
+    assert await async_switch_outlets(
+        {"option1": False, "option2": True, "option3": False}
+    ) == ["option2"]
+    assert [call.data["option"] for call in call_select_option] == ["option2"]
+    assert len(events) == 1
+
+    # The select is still on option1, so switching option2 off shows option1 again
+    assert await async_switch_outlets({"option2": False}) == ["option1"]
+    assert len(call_select_option) == 1
+    assert len(events) == 1
 
 
 @pytest.mark.parametrize(

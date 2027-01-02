@@ -64,6 +64,14 @@ def format_default(value: StateType) -> tuple[StateType, str | None]:
     return value, unit
 
 
+def format_freq_khz(value: StateType) -> tuple[StateType, UnitOfFrequency]:
+    """Format a frequency value for which source is in kHz."""
+    return (
+        float(str(value).removesuffix("kHz")) / 1000 if value is not None else None,
+        UnitOfFrequency.MEGAHERTZ,
+    )
+
+
 def format_freq_mhz(value: StateType) -> tuple[StateType, UnitOfFrequency]:
     """Format a frequency value for which source is in tenths of MHz."""
     return (
@@ -279,6 +287,12 @@ SENSOR_META: dict[str, HuaweiSensorGroup] = {
                 }.get(str(x), "mdi:signal"),
                 entity_category=EntityCategory.DIAGNOSTIC,
             ),
+            "ncgi": HuaweiSensorEntityDescription(
+                key="ncgi",
+                translation_key="ncgi",
+                format_fn=lambda value: (value, None),
+                entity_category=EntityCategory.DIAGNOSTIC,
+            ),
             "nei_cellid": HuaweiSensorEntityDescription(
                 key="nei_cellid",
                 translation_key="nei_cellid",
@@ -304,6 +318,14 @@ SENSOR_META: dict[str, HuaweiSensorGroup] = {
                 translation_key="nrdlbandwidth",
                 # https://en.wikipedia.org/wiki/5G_NR_frequency_bands, arbitrary
                 icon_fn=lambda x: bandwidth_icon((33, 66), x),
+                entity_category=EntityCategory.DIAGNOSTIC,
+            ),
+            "nrdlfreq": HuaweiSensorEntityDescription(
+                key="nrdlfreq",
+                translation_key="nrdlfreq",
+                format_fn=format_freq_khz,
+                suggested_display_precision=3,
+                device_class=SensorDeviceClass.FREQUENCY,
                 entity_category=EntityCategory.DIAGNOSTIC,
             ),
             "nrdlmcs": HuaweiSensorEntityDescription(
@@ -370,6 +392,14 @@ SENSOR_META: dict[str, HuaweiSensorGroup] = {
                 # https://en.wikipedia.org/wiki/5G_NR_frequency_bands, arbitrary
                 icon_fn=lambda x: bandwidth_icon((33, 66), x),
                 suggested_display_precision=0,
+                entity_category=EntityCategory.DIAGNOSTIC,
+            ),
+            "nrulfreq": HuaweiSensorEntityDescription(
+                key="nrulfreq",
+                translation_key="nrulfreq",
+                format_fn=format_freq_khz,
+                suggested_display_precision=3,
+                device_class=SensorDeviceClass.FREQUENCY,
                 entity_category=EntityCategory.DIAGNOSTIC,
             ),
             "nrulmcs": HuaweiSensorEntityDescription(
@@ -444,6 +474,11 @@ SENSOR_META: dict[str, HuaweiSensorGroup] = {
             "sc": HuaweiSensorEntityDescription(
                 key="sc",
                 translation_key="sc",
+                entity_category=EntityCategory.DIAGNOSTIC,
+            ),
+            "scc_pci": HuaweiSensorEntityDescription(
+                key="scc_pci",
+                translation_key="scc_pci",
                 entity_category=EntityCategory.DIAGNOSTIC,
             ),
             "sinr": HuaweiSensorEntityDescription(

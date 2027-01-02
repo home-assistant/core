@@ -14,7 +14,14 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     EntityStateAttribute,
 )
-from homeassistant.core import Event, HomeAssistant, State, callback, valid_entity_id
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Event,
+    HomeAssistant,
+    State,
+    callback,
+    valid_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError, UnsupportedStorageVersionError
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
@@ -143,7 +150,11 @@ class RestoreStateData:
         """Initialize the restore state data class."""
         self.hass: HomeAssistant = hass
         self.store = Store[list[dict[str, Any]]](
-            hass, STORAGE_VERSION, STORAGE_KEY, encoder=JSONEncoder
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            encoder=JSONEncoder,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         # Stored states of entities without an entity registry entry, indexed
         # by entity_id
@@ -586,6 +597,7 @@ class _RestoreStoreManager:
             RESTORE_STORAGE_VERSION,
             RESTORE_STORAGE_KEY,
             serialize_in_event_loop=False,
+            owner=HOMEASSISTANT_DOMAIN,
         )
         self._data: dict[str, dict[str, dict[str, _StoredData]]] = {
             RESTORE_SCOPE_CONFIG_ENTRIES: {},

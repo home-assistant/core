@@ -69,7 +69,7 @@ rules:
   docs-data-update:
     status: exempt
     comment: Integration does not poll any device or receive updates.
-  docs-examples: todo
+  docs-examples: done
   docs-known-limitations:
     status: exempt
     comment: No 'known limitations'.
@@ -79,7 +79,7 @@ rules:
   docs-supported-functions:
     status: exempt
     comment: Integration does not support physical devices.
-  docs-troubleshooting: todo
+  docs-troubleshooting: done
   docs-use-cases: done
   dynamic-devices:
     status: exempt

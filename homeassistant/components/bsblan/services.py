@@ -5,7 +5,7 @@ from enum import StrEnum
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
-from bsblan import BSBLANError, DaySchedule, DHWSchedule, HeatingSchedule, TimeSlot
+from bsblan import BSBLANError, DaySchedule, ScheduleUpdate, TimeSlot
 import probatio
 
 from homeassistant.const import CommonServiceArgument
@@ -113,7 +113,7 @@ def _convert_time_slots_to_day_schedule(
         return None
 
     if not slots:
-        return DaySchedule(slots=[])
+        return DaySchedule()
 
     time_slots = []
     for slot in slots:
@@ -139,7 +139,7 @@ def _convert_time_slots_to_day_schedule(
         )
 
     LOGGER.debug("Created DaySchedule with %d slots", len(time_slots))
-    return DaySchedule(slots=time_slots)
+    return DaySchedule(slots=tuple(time_slots))
 
 
 def _build_weekly_schedule_days(
@@ -150,10 +150,18 @@ def _build_weekly_schedule_days(
     Days omitted from the service call map to None, which tells python-bsblan not to
     modify that day.
     """
-    return {
-        day_name: _convert_time_slots_to_day_schedule(service_call.data.get(attr_name))
-        for day_name, attr_name in _DAY_NAME_SLOT_ATTR_PAIRS
-    }
+    try:
+        return {
+            day_name: _convert_time_slots_to_day_schedule(
+                service_call.data.get(attr_name)
+            )
+            for day_name, attr_name in _DAY_NAME_SLOT_ATTR_PAIRS
+        }
+    except ValueError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_schedule",
+        ) from err
 
 
 def _resolve_config_entry(
@@ -206,7 +214,7 @@ async def set_hot_water_schedule(service_call: ServiceCall) -> None:
     client = entry.runtime_data.client
 
     days = _build_weekly_schedule_days(service_call)
-    dhw_schedule = DHWSchedule(**days)
+    dhw_schedule = ScheduleUpdate(**days)
 
     LOGGER.debug("Setting hot water schedule: %s", dhw_schedule)
 
@@ -235,7 +243,7 @@ async def set_heating_schedule(service_call: ServiceCall) -> None:
             translation_placeholders={"device_name": _device_name(device_entry)},
         )
     days = _build_weekly_schedule_days(service_call)
-    heating_schedule = HeatingSchedule(**days)
+    heating_schedule = ScheduleUpdate(**days)
 
     LOGGER.debug(
         "Setting heating schedule for circuit %d: %s", circuit, heating_schedule

@@ -633,6 +633,7 @@
         }),
         'entities': dict({
           'binary_sensor.test_charge_cable': 'polling',
+          'binary_sensor.test_charging': 'polling',
           'binary_sensor.test_front_driver_door': 'polling',
           'binary_sensor.test_front_driver_window': 'polling',
           'binary_sensor.test_front_passenger_door': 'polling',
@@ -678,6 +679,7 @@
           'sensor.test_ideal_battery_range': 'polling',
           'sensor.test_inside_temperature': 'polling',
           'sensor.test_outside_temperature': 'polling',
+          'sensor.test_supercharger_energy': 'charging_history',
           'sensor.test_time_to_arrival': 'polling',
           'sensor.test_time_to_full_charge': 'polling',
           'switch.test_auto_seat_climate_left': 'polling',

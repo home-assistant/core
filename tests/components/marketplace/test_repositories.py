@@ -69,7 +69,7 @@ from homeassistant.components.marketplace.repositories.theme import ThemeReposit
 from homeassistant.components.marketplace.utils.url import github_raw_file
 from homeassistant.components.marketplace.utils.validate import Validate
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir, translation
+from homeassistant.helpers import system_state, translation
 from homeassistant.loader import IntegrationNotLoaded
 
 from . import (
@@ -482,6 +482,19 @@ async def test_should_try_releases(
     assert repository.should_try_releases is expected
 
 
+async def test_should_try_releases_with_content_in_root(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a card with content_in_root never takes its files from a release."""
+    repository = PluginRepository(marketplace, "test/test")
+    repository.ref = "dummy"
+    repository.data.default_branch = "main"
+    repository.data.releases = True
+    repository.repository_manifest.content_in_root = True
+
+    assert repository.should_try_releases is False
+
+
 def test_gather_files_to_download(mock_repository: Repository) -> None:
     """Test gathering the files of a plain repository."""
     mock_repository.content.path.remote = ""
@@ -581,6 +594,32 @@ def test_gather_plugin_files_from_release(
     files = [file.name for file in mock_repository_plugin.gather_files_to_download()]
 
     assert files == ["test.js", "test.png"]
+
+
+def test_gather_plugin_files_from_root_with_content_in_root_and_release(
+    mock_repository_plugin: Repository,
+) -> None:
+    """Test a card with content_in_root takes the root files, not the release."""
+    mock_repository_plugin.repository_manifest.content_in_root = True
+    mock_repository_plugin.data.releases = True
+    mock_repository_plugin.tree = _tree(
+        ("test.js", False),
+        ("dep.js", False),
+        ("dist/test.js", False),
+    )
+    mock_repository_plugin.update_filenames()
+    mock_repository_plugin.releases.objects = [
+        GitHubReleaseModel(
+            {
+                "tag_name": "3",
+                "assets": [{"name": "test.js"}, {"name": "test.png"}],
+            }
+        )
+    ]
+
+    files = [file.path for file in mock_repository_plugin.gather_files_to_download()]
+
+    assert files == ["test.js", "dep.js"]
 
 
 def test_gather_zip_release(mock_repository_plugin: Repository) -> None:
@@ -2637,10 +2676,9 @@ async def test_remove_refuses_plugin_name_outside_community(
         pytest.param(True, False, set(), True, id="not_found_by_the_loader"),
     ],
 )
-async def test_integration_restart_required_issue(
+async def test_integration_restart_required(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
     config_flow: bool,
     loaded: bool,
@@ -2677,76 +2715,46 @@ async def test_integration_restart_required_issue(
         assert (await client.receive_json())["success"]
 
     assert repository.pending_restart is restart
-    issue = issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
-    assert (issue is not None) is restart
+    assert system_state.async_get(hass).home_assistant_restart_required is restart
 
 
-async def test_integration_update_asks_for_a_restart_to_update(
-    marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
+async def test_restart_requested_by_the_updated_integration(
+    hass: HomeAssistant, marketplace: MarketplaceManager
 ) -> None:
-    """Test the restart repair of an update says it finishes the update."""
+    """Test the restart is asked for in the name of the integration."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    with patch(
-        "homeassistant.components.marketplace.repositories.integration"
-        ".async_get_loaded_integration"
-    ):
-        await repository.async_install_repository()
-        issue_id = f"restart_required_{repository.data.id}_{repository.ref}"
-        issue = issue_registry.async_get_issue("marketplace", issue_id)
-        assert issue is not None
-        assert issue.translation_key == "restart_required"
-
-        await repository.async_install_repository()
-
-    issue = issue_registry.async_get_issue("marketplace", issue_id)
-    assert issue is not None
-    assert issue.translation_key == "restart_required_update"
-
-
-async def test_updates_replace_restart_issue(
-    marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test updates and uninstall leave one restart repair per repository."""
-    marketplace.status.created_www_directory = True
-    plugin = marketplace.repositories.get_by_full_name(REPOSITORY_PLUGIN)
-    await plugin.async_install_repository()
-
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = True
-    with patch(
-        "homeassistant.components.marketplace.repositories.integration"
-        ".async_get_loaded_integration"
-    ):
+    with patch.object(repository, "reload_custom_components", return_value={"example"}):
         await repository.async_install_repository(ref="1.0.0")
-        previous = f"restart_required_{repository.data.id}_{repository.ref}"
-        assert issue_registry.async_get_issue(DOMAIN, previous)
+        # The first install must not be what asks for the restart
+        assert not system_state.async_get(hass).home_assistant_restart_required
 
-        await repository.async_install_repository(ref="2.0.0")
-        current = f"restart_required_{repository.data.id}_{repository.ref}"
-        assert issue_registry.async_get_issue(DOMAIN, previous) is None
-        issue = issue_registry.async_get_issue(DOMAIN, current)
-        assert issue is not None
-        assert issue.translation_key == "restart_required_update"
+        with patch(
+            "homeassistant.components.marketplace.repositories.integration"
+            ".async_get_loaded_integration"
+        ):
+            await repository.async_install_repository(ref="2.0.0")
 
-        await repository.uninstall()
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
 
-    assert issue_registry.async_get_issue(DOMAIN, current) is None
-    assert issue_registry.async_get_issue(
-        DOMAIN, f"restart_required_{repository.data.id}_uninstall"
-    )
-    assert issue_registry.async_get_issue(
-        DOMAIN, f"restart_required_{plugin.data.id}_{plugin.ref}"
-    )
+
+async def test_failed_scan_asks_for_a_restart(
+    hass: HomeAssistant, marketplace: MarketplaceManager
+) -> None:
+    """Test the restart status and notice agree when the new code is not found."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    with (
+        patch.object(repository, "reload_custom_components", side_effect=OSError),
+        pytest.raises(MarketplaceError),
+    ):
+        await repository.async_install_repository()
+
+    assert repository.pending_restart
+    assert system_state.async_get(hass).home_assistant_restart_sources == {"example"}
 
 
 async def test_first_integration_is_found_without_a_restart(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     hass_ws_client: WebSocketGenerator,
     config_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2769,9 +2777,7 @@ async def test_first_integration_is_found_without_a_restart(
         assert (await client.receive_json())["success"]
 
     assert not repository.pending_restart
-    assert not issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
+    assert not system_state.async_get(hass).home_assistant_restart_required
 
 
 async def test_integration_manifest_missing_key(
@@ -3131,17 +3137,17 @@ async def test_dashboard_url_with_invalid_file_name(
 
 
 @pytest.mark.parametrize(
-    ("created_www_directory", "expect_issue"),
+    ("created_www_directory", "sources"),
     [
-        pytest.param(True, True, id="www-created-this-session"),
-        pytest.param(False, False, id="www-already-served"),
+        pytest.param(True, {DOMAIN}, id="www-created-this-session"),
+        pytest.param(False, set(), id="www-already-served"),
     ],
 )
-async def test_dashboard_resource_restart_issue(
+async def test_dashboard_resource_restart(
+    hass: HomeAssistant,
     marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
     created_www_directory: bool,
-    expect_issue: bool,
+    sources: set[str],
 ) -> None:
     """Test that a resource in a www directory we created asks for a restart."""
     marketplace.status.created_www_directory = created_www_directory
@@ -3149,39 +3155,7 @@ async def test_dashboard_resource_restart_issue(
 
     await repository._async_install_via_github_api()
 
-    issue = issue_registry.async_get_issue(
-        "marketplace", f"restart_required_{repository.data.id}_{repository.ref}"
-    )
-    assert (issue is not None) is expect_issue
-
-
-async def test_dashboard_resource_uninstall_clears_restart_issue(
-    hass: HomeAssistant,
-    marketplace: MarketplaceManager,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test uninstall clears only the dashboard resource's restart repair."""
-    marketplace.status.created_www_directory = True
-    plugin = marketplace.repositories.get_by_full_name(REPOSITORY_PLUGIN)
-    await plugin.async_install_repository()
-    issue_id = f"restart_required_{plugin.data.id}_{plugin.ref}"
-    assert issue_registry.async_get_issue(DOMAIN, issue_id)
-
-    other_issue_id = f"restart_required_{plugin.data.id}0_tags/1.0.0"
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        other_issue_id,
-        is_fixable=True,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="restart_required",
-        translation_placeholders={"name": "Another repository"},
-    )
-
-    await plugin.uninstall()
-
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
-    assert issue_registry.async_get_issue(DOMAIN, other_issue_id)
+    assert system_state.async_get(hass).home_assistant_restart_sources == sources
 
 
 async def test_resource_handler(installed_plugin: PluginRepository) -> None:

@@ -1,11 +1,13 @@
 """Teslemetry parent entity class."""
 
 from abc import abstractmethod
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.charging import ChargingSession
+from tesla_fleet_api.tesla.powerwall import BatteryUnit
 from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 
 from homeassistant.core import callback
@@ -18,10 +20,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CHARGE_LIMIT_SOC_KEY, DOMAIN
 from .coordinator import (
+    TeslemetryChargingHistoryCoordinator,
     TeslemetryEnergyHistoryCoordinator,
     TeslemetryEnergySiteInfoCoordinator,
     TeslemetryEnergySiteLiveCoordinator,
     TeslemetryLocalComponentsCoordinator,
+    TeslemetryLocalConfigCoordinator,
     TeslemetryLocalStatusCoordinator,
     TeslemetryVehicleDataCoordinator,
     TeslemetryWallConnectorTotalsCoordinator,
@@ -289,6 +293,64 @@ class TeslemetryEnergyLocalComponentsEntity(
         super().__init__(data.local_components_coordinator)
 
 
+class TeslemetryEnergyLocalConfigEntity(
+    TeslemetryRootEntity, CoordinatorEntity[TeslemetryLocalConfigCoordinator]
+):
+    """Parent class for Teslemetry entities read from the local Powerwall config."""
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        key: str,
+    ) -> None:
+        """Initialize common aspects of a Teslemetry local config entity."""
+
+        if TYPE_CHECKING:
+            assert data.local_config_coordinator
+
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{data.id}-{key}"
+        self._attr_device_info = data.device
+
+        super().__init__(data.local_config_coordinator)
+
+
+class TeslemetryEnergyLocalUnitEntity(
+    TeslemetryRootEntity, CoordinatorEntity[TeslemetryLocalComponentsCoordinator]
+):
+    """Parent class for Teslemetry entities of one battery unit of a paired site."""
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        unit_id: str,
+        unit: BatteryUnit,
+        key: str,
+    ) -> None:
+        """Initialize common aspects of a Teslemetry local battery unit entity."""
+
+        coordinator = data.local_components_coordinator
+        if TYPE_CHECKING:
+            assert coordinator
+
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{data.id}-{unit_id}-{key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{data.id}-{unit_id}")},
+            manufacturer="Tesla",
+            name="Powerwall expansion" if unit.role == "expansion" else "Powerwall",
+            serial_number=unit.serial_number,
+            model_id=unit.part_number,
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, str(data.id)),
+                config_entry_id=coordinator.config_entry.entry_id,
+            ),
+        )
+
+        super().__init__(coordinator)
+
+
 class TeslemetryWallConnectorEntity(TeslemetryPollingEntity):
     """Parent class for Teslemetry Wall Connector Entities."""
 
@@ -387,6 +449,36 @@ class TeslemetryVehicleCommandEntity(TeslemetryVehicleEntity):
     They hold no state of their own, so they subscribe to neither the vehicle
     coordinator nor a telemetry stream field.
     """
+
+
+class TeslemetryChargingHistoryEntity(
+    TeslemetryRootEntity, CoordinatorEntity[TeslemetryChargingHistoryCoordinator]
+):
+    """Parent class for Teslemetry vehicle Supercharger history entities."""
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+        key: str,
+    ) -> None:
+        """Initialize common aspects of a Supercharger history entity."""
+        super().__init__(coordinator)
+        self.vin = data.vin
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{data.vin}-{key}"
+        self._attr_device_info = data.device
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the latest read of the history succeeded."""
+        return super().available and self.coordinator.data is not None
+
+    @property
+    def sessions(self) -> list[ChargingSession]:
+        """Return the sessions of this vehicle, newest first."""
+        return self.coordinator.data[self.vin] if self.coordinator.data else []
 
 
 class TeslemetryVehicleStreamEntity(TeslemetryVehicleEntity):

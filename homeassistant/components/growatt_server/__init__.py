@@ -23,7 +23,8 @@ Error handling pattern for reauth:
   → raise ConfigEntryAuthFailed
 - V1 API: catch GrowattV1ApiError with error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE
   → raise ConfigEntryAuthFailed
-- Rate limit → ConfigEntryNotReady (setup) or UpdateFailed (coordinator)
+- Transient network/HTTP/JSON errors and rate limits → ConfigEntryNotReady (setup)
+  or UpdateFailed (coordinator)
 - All other errors → ConfigEntryError (setup) or UpdateFailed (coordinator)
 """
 
@@ -64,6 +65,7 @@ from .const import (
     RATE_LIMIT_RETRY_AFTER,
     SUPPORTED_DEVICE_TYPES,
     V1_DEVICE_TYPES,
+    V1_SUPPORTED_DEVICE_TYPES,
 )
 from .coordinator import GrowattConfigEntry, GrowattCoordinator
 from .models import GrowattRuntimeData
@@ -252,7 +254,7 @@ def _login_classic_api(
     try:
         login_response = api.login(username, password)
     except (RequestException, JSONDecodeError) as ex:
-        raise ConfigEntryError(
+        raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="communication_error",
             translation_placeholders={"error": str(ex)},
@@ -289,6 +291,12 @@ def get_device_list_v1(
     plant_id = config[CONF_PLANT_ID]
     try:
         devices_dict = api.device_list(plant_id)
+    except (RequestException, JSONDecodeError) as e:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="communication_error",
+            translation_placeholders={"error": str(e)},
+        ) from e
     except growattServer.GrowattV1ApiError as e:
         if e.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
             raise ConfigEntryAuthFailed(
@@ -320,8 +328,14 @@ def get_device_list_v1(
         if device.get("type") in V1_DEVICE_TYPES
     ]
 
+    supported_serials = {device["deviceSn"] for device in supported_devices}
+
     for device in devices:
         if device.get("type") not in V1_DEVICE_TYPES:
+            if device.get("device_sn", "") in supported_serials:
+                # Same device also reported with a supported type; it is
+                # already handled, so don't warn about the duplicate entry.
+                continue
             _LOGGER.warning(
                 "Device %s with type %s not supported in Open API V1, skipping",
                 device.get("device_sn", ""),
@@ -380,7 +394,7 @@ async def async_setup_entry(
         try:
             devices = await hass.async_add_executor_job(api.device_list, plant_id)
         except (RequestException, JSONDecodeError) as ex:
-            raise ConfigEntryError(
+            raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
                 translation_placeholders={"error": str(ex)},
@@ -398,13 +412,20 @@ async def async_setup_entry(
         hass, config_entry, plant_id, "total", plant_id
     )
 
+    # MAX coordinators call the V1-only max_energy() endpoint, so only
+    # create them for token-auth entries; Classic entries skip "max".
+    supported_device_types = (
+        V1_SUPPORTED_DEVICE_TYPES
+        if config.get(CONF_AUTH_TYPE) == AUTH_API_TOKEN
+        else SUPPORTED_DEVICE_TYPES
+    )
     # Create coordinators for each device
     device_coordinators = {
         device["deviceSn"]: GrowattCoordinator(
             hass, config_entry, device["deviceSn"], device["deviceType"], plant_id
         )
         for device in devices
-        if device["deviceType"] in SUPPORTED_DEVICE_TYPES
+        if device["deviceType"] in supported_device_types
     }
 
     # Perform the first refresh for the total coordinator
@@ -436,23 +457,25 @@ async def async_setup_entry(
             _LOGGER.debug("Rate limited, skipping device scan")
             return
 
-        # Signal the coordinator to also fetch the device list on its next
-        # _sync_update_data run, then force an immediate refresh.  This keeps
-        # the device_list call in the same executor thread as the existing
-        # login() + plant-overview call, so for Classic API there is no extra
-        # login and no thread-safety concern with the shared session.
-        total_coordinator.request_device_list_scan()
-        await total_coordinator.async_refresh()
+        if total_coordinator.api_version == "v1":
+            # A refresh would fail, V1 allows one call per endpoint every 5 minutes
+            await total_coordinator.async_fetch_device_list_v1()
+        else:
+            # Signal the coordinator to also fetch the device list on its next
+            # _sync_update_data run, then force an immediate refresh.  This keeps
+            # the device_list call in the same executor thread as the existing
+            # login() + plant-overview call, so there is no extra login and no
+            # thread-safety concern with the shared session.
+            total_coordinator.request_device_list_scan()
+            await total_coordinator.async_refresh()
 
-        if not total_coordinator.last_update_success:
-            _LOGGER.debug("Coordinator refresh failed during device scan, skipping")
-            return
+            if not total_coordinator.last_update_success:
+                _LOGGER.debug("Coordinator refresh failed during device scan, skipping")
+                return
 
         current_devices = total_coordinator.device_list
         if current_devices is None:
-            _LOGGER.debug(
-                "Device list not populated after coordinator refresh, skipping scan"
-            )
+            _LOGGER.debug("Device list not populated during device scan, skipping")
             return
 
         runtime_data = config_entry.runtime_data
@@ -486,7 +509,7 @@ async def async_setup_entry(
             device_type = device["deviceType"]
             if device_sn in runtime_data.devices:
                 continue
-            if device_type not in SUPPORTED_DEVICE_TYPES:
+            if device_type not in supported_device_types:
                 _LOGGER.debug(
                     "New device %s with type %s is not supported, skipping",
                     device_sn,

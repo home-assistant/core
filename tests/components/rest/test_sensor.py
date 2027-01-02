@@ -5,6 +5,7 @@ import logging
 import ssl
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 from pytest_homeassistant.common import get_fixture_path
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -738,6 +739,60 @@ async def test_update_with_json_attrs_no_data(
     assert state.state == STATE_UNKNOWN
     assert state.attributes == {"unit_of_measurement": "MB", "friendly_name": "foo"}
     assert "Empty reply" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected_error"),
+    [
+        pytest.param(
+            TimeoutError(),
+            "Timeout while fetching data: http://localhost",
+            id="timeout",
+        ),
+        pytest.param(
+            aiohttp.ClientError("offline"),
+            "Error fetching data: http://localhost",
+            id="client_error",
+        ),
+    ],
+)
+async def test_update_with_json_attrs_failed_request(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    aioclient_mock: AiohttpClientMocker,
+    exception: Exception,
+    expected_error: str,
+) -> None:
+    """Test a failed request is not reported as an empty reply."""
+    aioclient_mock.get("http://localhost", json={"key": "value"})
+    assert await async_setup_component(
+        hass,
+        SENSOR_DOMAIN,
+        {
+            SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "json_attributes": ["key"],
+                "name": "foo",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.foo").attributes["key"] == "value"
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get("http://localhost", exc=exception)
+    await async_setup_component(hass, "homeassistant", {})
+    await hass.services.async_call(
+        "homeassistant",
+        HomeAssistantService.UPDATE_ENTITY,
+        {ATTR_ENTITY_ID: "sensor.foo"},
+        blocking=True,
+    )
+
+    assert hass.states.get("sensor.foo").state == STATE_UNAVAILABLE
+    assert expected_error in caplog.text
+    assert "Empty reply" not in caplog.text
 
 
 async def test_update_with_json_attrs_not_dict(

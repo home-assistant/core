@@ -55,7 +55,7 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
         None is unknown, 0 is closed, 100 is fully open.
         """
         position = None
-        if self.roller.type != 7:
+        if self.roller.type != 7 and self.roller.closed_percent is not None:
             position = 100 - self.roller.closed_percent
         return position
 
@@ -67,7 +67,7 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
         None is unknown, 0 is closed, 100 is fully open.
         """
         position = None
-        if self.roller.type in (7, 10):
+        if self.roller.type in (7, 10) and self.roller.closed_percent is not None:
             position = 100 - self.roller.closed_percent
         return position
 
@@ -76,14 +76,14 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
     def supported_features(self) -> CoverEntityFeature:
         """Flag supported features."""
         supported_features = CoverEntityFeature(0)
-        if self.current_cover_position is not None:
+        if self.roller.type != 7:
             supported_features |= (
                 CoverEntityFeature.OPEN
                 | CoverEntityFeature.CLOSE
                 | CoverEntityFeature.STOP
                 | CoverEntityFeature.SET_POSITION
             )
-        if self.current_cover_tilt_position is not None:
+        if self.roller.type in (7, 10):
             supported_features |= (
                 CoverEntityFeature.OPEN_TILT
                 | CoverEntityFeature.CLOSE_TILT
@@ -95,9 +95,11 @@ class AcmedaCover(AcmedaEntity, CoverEntity):
 
     @property
     @override
-    def is_closed(self) -> bool:
+    def is_closed(self) -> bool | None:
         """Return if the cover is closed."""
-        return self.roller.closed_percent == 100  # type: ignore[no-any-return]
+        if self.roller.closed_percent is None:
+            return None
+        return self.roller.closed_percent == 100
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:

@@ -68,7 +68,7 @@ async def test_active_alert(
         partial=True,
     )
     # The sensor starts from the alert fetched during setup, without a second fetch.
-    mock_meteoalert.return_value.async_get_alert.assert_called_once()
+    mock_meteoalert.return_value.async_get_alerts.assert_called_once()
     assert hass.states.get(ENTITY_ID) == snapshot
     assert entity_registry.async_get(ENTITY_ID).unique_id == (
         mock_config_entry.entry_id
@@ -76,13 +76,13 @@ async def test_active_alert(
 
 
 @pytest.mark.parametrize(
-    "alert",
+    "alerts",
     [
-        pytest.param({}, id="no_alert"),
+        pytest.param([], id="no_alert"),
         pytest.param(
-            ALERT | {"expires": "2026-01-01T11:59:59+00:00"}, id="expired_alert"
+            [ALERT | {"expires": "2026-01-01T11:59:59+00:00"}], id="expired_alert"
         ),
-        pytest.param(ALERT | {"expires": "not a date"}, id="invalid_expires"),
+        pytest.param([ALERT | {"expires": "not a date"}], id="invalid_expires"),
     ],
 )
 async def test_no_active_alert(
@@ -90,10 +90,10 @@ async def test_no_active_alert(
     mock_config_entry: MockConfigEntry,
     mock_meteoalert: MagicMock,
     snapshot: SnapshotAssertion,
-    alert: dict[str, Any],
+    alerts: list[dict[str, Any]],
 ) -> None:
     """Test the sensor is off, without alert attributes, if no alert is valid."""
-    mock_meteoalert.return_value.async_get_alert.return_value = alert
+    mock_meteoalert.return_value.async_get_alerts.return_value = alerts
 
     await _setup(hass, mock_config_entry)
 
@@ -109,7 +109,7 @@ async def test_alert_without_expires(
     """Test an alert without an expiration time is active until the feed drops it."""
     alert = dict(ALERT)
     del alert["expires"]
-    mock_meteoalert.return_value.async_get_alert.return_value = alert
+    mock_meteoalert.return_value.async_get_alerts.return_value = [alert]
 
     await _setup(hass, mock_config_entry)
 
@@ -118,7 +118,7 @@ async def test_alert_without_expires(
     assert state.attributes["event"] == ALERT["event"]
     assert "expires" not in state.attributes
 
-    mock_meteoalert.return_value.async_get_alert.return_value = {}
+    mock_meteoalert.return_value.async_get_alerts.return_value = []
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -147,6 +147,33 @@ async def test_alert_expires(
     assert "event" not in state.attributes
 
 
+async def test_next_alert_after_first_expires(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_meteoalert: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the sensor stays on with the next alert once the first one expires."""
+    next_alert = ALERT | {
+        "event": "Moderate rain warning",
+        "expires": "2026-01-01T20:00:00+00:00",
+    }
+    mock_meteoalert.return_value.async_get_alerts.return_value = [ALERT, next_alert]
+    await _setup(hass, mock_config_entry)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes["event"] == ALERT["event"]
+
+    freezer.move_to("2026-01-01T18:00:01+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes["event"] == next_alert["event"]
+
+
 async def test_alert_withdrawn(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -158,7 +185,7 @@ async def test_alert_withdrawn(
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    mock_meteoalert.return_value.async_get_alert.return_value = {}
+    mock_meteoalert.return_value.async_get_alerts.return_value = []
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -185,8 +212,8 @@ async def test_unavailable_when_update_fails(
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
-    caplog.set_level(logging.INFO)
-    mock_meteoalert.return_value.async_get_alert.side_effect = exception
+    caplog.set_level(logging.DEBUG, "homeassistant.components.meteoalarm")
+    mock_meteoalert.return_value.async_get_alerts.side_effect = exception
     for _ in range(2):
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass)
@@ -204,12 +231,13 @@ async def test_unavailable_when_update_fails(
     assert [(record.levelno, record.getMessage()) for record in records] == [
         (
             logging.INFO,
-            f"meteoalarm is unavailable: Error fetching MeteoAlarm data: {exception}",
+            "meteoalarm is unavailable: The MeteoAlarm warnings can't be updated",
         )
     ]
     assert "Traceback" not in caplog.text
+    assert f"Could not update the MeteoAlarm warnings: {exception}" in caplog.text
 
-    mock_meteoalert.return_value.async_get_alert.side_effect = None
+    mock_meteoalert.return_value.async_get_alerts.side_effect = None
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)

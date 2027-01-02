@@ -159,7 +159,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VizioConfigEntry) -> Non
 
     # Create apps coordinator for TVs (shared across entries)
     if device_class == MediaPlayerDeviceClass.TV and DATA_APPS not in hass.data:
-        apps_coordinator = VizioAppsDataUpdateCoordinator(hass, Store(hass, 1, DOMAIN))
+        apps_coordinator = VizioAppsDataUpdateCoordinator(
+            hass, Store(hass, 1, DOMAIN, owner=DOMAIN)
+        )
         await apps_coordinator.async_setup()
         hass.data[DATA_APPS] = apps_coordinator
         await apps_coordinator.async_refresh()

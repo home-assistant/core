@@ -6,15 +6,47 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from pytest_homeassistant.common import (
+    async_capture_events,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from sfrbox_api.exceptions import SFRBoxError
 from sfrbox_api.models import VoipCallHistoryCall, VoipCallHistoryList
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.event import EventEntityStateAttribute
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import (
+    EVENT_STATE_CHANGED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+ENTITY_ID = "event.sfr_box_voip_call_history"
+
+# Newest first, to check that the calls are sorted
+NEW_CALLS = VoipCallHistoryList(
+    calls=[
+        VoipCallHistoryCall(
+            type="voip",
+            direction="incoming",
+            number="0234567890",
+            length=10,
+            date=1774309800,
+        ),
+        VoipCallHistoryCall(
+            type="voip",
+            direction="incoming",
+            number="0123456789",
+            length=10,
+            date=1774309700,
+        ),
+    ]
+)
 
 pytestmark = pytest.mark.usefixtures(
     "system_get_info",
@@ -61,13 +93,12 @@ async def test_events_trigger_on_coordinator_update(
     await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
     await hass.async_block_till_done()
 
-    entity_id = "event.sfr_box_voip_call_history"
-    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
 
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
 
     outgoing_call = VoipCallHistoryCall(
         type="voip",
@@ -80,7 +111,7 @@ async def test_events_trigger_on_coordinator_update(
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    state = hass.states.get(entity_id)
+    state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "2026-01-01T12:02:00.000+00:00"
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "outgoing"
@@ -105,7 +136,7 @@ async def test_events_trigger_on_coordinator_update(
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    state = hass.states.get(entity_id)
+    state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "2026-01-01T12:03:00.000+00:00"
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "missed"
@@ -114,3 +145,111 @@ async def test_events_trigger_on_coordinator_update(
     assert state.attributes["number"] == "0234567890"
     assert state.attributes["length"] == -1
     assert state.attributes["date"] == 1774309800
+
+
+async def test_multiple_new_calls(
+    hass: HomeAssistant,
+    config_entry_with_auth: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    voip_get_call_history_list: AsyncMock,
+) -> None:
+    """Test that each new call is recorded, from oldest to newest."""
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    await hass.async_block_till_done()
+
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    voip_get_call_history_list.return_value = NEW_CALLS
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [
+        event.data["new_state"].attributes["number"] for event in state_changes
+    ] == ["0123456789", "0234567890"]
+
+
+async def test_new_calls_after_unavailable(
+    hass: HomeAssistant,
+    config_entry_with_auth: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    voip_get_call_history_list: AsyncMock,
+) -> None:
+    """Test that the entity recovers before new calls are recorded."""
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    await hass.async_block_till_done()
+
+    voip_get_call_history_list.side_effect = SFRBoxError
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    voip_get_call_history_list.side_effect = None
+    voip_get_call_history_list.return_value = NEW_CALLS
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Triggers ignore the first change, as it comes from unavailable
+    assert [
+        event.data["new_state"].attributes.get("number") for event in state_changes
+    ] == [None, "0123456789", "0234567890"]
+
+
+async def test_availability_without_calls(
+    hass: HomeAssistant,
+    config_entry_with_auth: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    voip_get_call_history_list: AsyncMock,
+) -> None:
+    """Test that availability is updated when the call history is empty."""
+    voip_get_call_history_list.return_value = VoipCallHistoryList(calls=[])
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+
+    voip_get_call_history_list.side_effect = SFRBoxError
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    voip_get_call_history_list.side_effect = None
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+
+
+async def test_initial_failure(
+    hass: HomeAssistant,
+    config_entry_with_auth: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    voip_get_call_history_list: AsyncMock,
+) -> None:
+    """Test that a failure at startup does not block the setup."""
+    voip_get_call_history_list.side_effect = SFRBoxError
+    await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry_with_auth.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    # The first calls received are not new
+    voip_get_call_history_list.side_effect = None
+    voip_get_call_history_list.return_value = VoipCallHistoryList(
+        calls=NEW_CALLS.calls[1:]
+    )
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+
+    state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
+    voip_get_call_history_list.return_value = NEW_CALLS
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [
+        event.data["new_state"].attributes["number"] for event in state_changes
+    ] == ["0234567890"]

@@ -190,16 +190,7 @@ async def test_friendly_name(
             {"physical_address": PhysicalAddress("3.0.0.0")},
             {"physical_address": "3.0.0.0"},
         ),
-        pytest.param(
-            {},
-            {},
-            marks=pytest.mark.xfail(
-                reason=(
-                    "physical address logic returns a string"
-                    " 'None' instead of not being set."
-                )
-            ),
-        ),
+        ({}, {}),
         (
             {"physical_address": PhysicalAddress("3.0.0.0"), "vendor_id": 5},
             {"physical_address": "3.0.0.0", "vendor_id": 5, "vendor_name": None},

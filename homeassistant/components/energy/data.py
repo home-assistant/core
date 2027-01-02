@@ -1062,7 +1062,11 @@ class EnergyManager:
         """Initialize energy manager."""
         self._hass = hass
         self._store = _EnergyPreferencesStore(
-            hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_MINOR_VERSION
+            hass,
+            STORAGE_VERSION,
+            STORAGE_KEY,
+            minor_version=STORAGE_MINOR_VERSION,
+            owner=DOMAIN,
         )
         self.data: EnergyPreferences | None = None
         self._update_listeners: list[Callable[[], Awaitable]] = []

@@ -1,5 +1,6 @@
 """Tests for the Google Generative AI Conversation integration conversation platform."""
 
+from collections.abc import Generator
 import datetime as dt
 import json
 import logging
@@ -11,8 +12,10 @@ from google.genai import Client
 from google.genai.types import (
     GenerateContentConfig,
     GenerateContentResponse,
+    Part,
     ThinkingConfig,
     ThinkingLevel,
+    Type,
 )
 import probatio
 import pytest
@@ -41,6 +44,12 @@ from homeassistant.components.google_generative_ai_conversation.entity import (
     _format_schema,
 )
 from homeassistant.components.llm import LLMTools
+from homeassistant.components.media_player import (
+    BrowseMedia,
+    MediaClass,
+    MediaType,
+    SearchMedia,
+)
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent, llm
@@ -62,9 +71,14 @@ def freeze_the_time():
 
 
 @pytest.fixture(autouse=True)
-def mock_ulid_tools():
+def mock_ulid_tools(request: pytest.FixtureRequest) -> Generator[None]:
     """Mock generated ULIDs for tool calls."""
-    with patch("homeassistant.helpers.llm.ulid_now", return_value="mock-tool-call"):
+    kwargs: dict[str, Any] = (
+        {"side_effect": request.param}
+        if hasattr(request, "param")
+        else {"return_value": "mock-tool-call"}
+    )
+    with patch("homeassistant.helpers.llm.ulid_now", **kwargs):
         yield
 
 
@@ -307,6 +321,74 @@ async def test_function_call(
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.usefixtures("mock_ulid_tools")
+async def test_tool_result_objects(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test times and objects in a tool result are sent as JSON."""
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [
+                                {"function_call": {"name": "test_tool", "args": {}}}
+                            ],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": [{"text": "Done"}], "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+    ]
+    album = BrowseMedia(
+        media_class=MediaClass.ALBUM,
+        media_content_id="album_1",
+        media_content_type=MediaType.ALBUM,
+        title="Low",
+        can_play=True,
+        can_expand=False,
+    )
+    mock_chat_log.mock_tool_results(
+        {
+            "mock-tool-call": {
+                "time": dt.time(16, 24, 17),
+                "response": {"media_player.test": SearchMedia(result=[album])},
+            }
+        }
+    )
+
+    await conversation.async_converse(
+        hass,
+        "Please search for an album",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.google_ai_conversation",
+    )
+
+    [part] = mock_send_message_stream.mock_calls[1][2]["message"]
+    data = part.function_response.response["data"]
+    assert data["time"] == "16:24:17"
+    [result] = data["response"]["media_player.test"]["result"]
+    assert result["title"] == "Low"
+    assert result["media_content_id"] == "album_1"
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.usefixtures("mock_ulid_tools")
 async def test_tool_arguments_unchanged(
     hass: HomeAssistant,
     mock_chat_log: MockChatLog,  # noqa: F811
@@ -429,17 +511,20 @@ async def test_google_search_tool_is_sent(
 
 
 @pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
-async def test_nullable_enum_tool_parameter(
+async def test_tool_parameters(
     hass: HomeAssistant,
     mock_chat_create: AsyncMock,
     mock_send_message_stream: AsyncMock,
 ) -> None:
-    """Test a tool parameter that is null or one of some values is sent to the model."""
+    """Test nullable and undefined object tool parameters are sent to the model."""
     mock_tool = AsyncMock()
     mock_tool.name = "test_tool"
     mock_tool.description = "Test function"
     mock_tool.parameters = probatio.Schema(
-        {probatio.Optional("hidden_by"): probatio.Any(None, "user")}
+        {
+            probatio.Optional("hidden_by"): probatio.Any(None, "user"),
+            probatio.Optional("data"): dict,
+        }
     )
     mock_send_message_stream.return_value = [
         [
@@ -476,6 +561,9 @@ async def test_nullable_enum_tool_parameter(
     parameter = declaration.parameters.properties["hidden_by"]
     assert parameter.enum == ["user"]
     assert parameter.nullable
+    parameter = declaration.parameters.properties["data"]
+    assert parameter.type is Type.OBJECT
+    assert parameter.properties is None
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -778,6 +866,29 @@ async def test_conversation_agent(
 async def test_format_schema(openapi, genai_schema) -> None:
     """Test _format_schema."""
     assert _format_schema(openapi) == genai_schema
+
+
+async def test_format_schema_allow_undefined_objects() -> None:
+    """Test _format_schema keeps objects with undefined properties."""
+    undefined_object = {"type": "object", "additionalProperties": True}
+    assert _format_schema(
+        {
+            "type": "object",
+            "properties": {
+                "direct": undefined_object,
+                "in_list": {"type": "array", "items": undefined_object},
+                "in_all_of": {"allOf": [undefined_object]},
+            },
+        },
+        allow_undefined_objects=True,
+    ) == {
+        "type": "OBJECT",
+        "properties": {
+            "direct": {"type": "OBJECT"},
+            "in_list": {"type": "ARRAY", "items": {"type": "OBJECT"}},
+            "in_all_of": {"type": "OBJECT"},
+        },
+    }
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -1133,6 +1244,237 @@ async def test_token_stats_reported(
         "cached_input_tokens": 5,
         "output_tokens": 20,
     }
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "mock_ulid_tools", [["tool-call-0", "tool-call-1"]], indirect=True
+)
+@pytest.mark.parametrize(
+    ("tool_parts", "expected_tool_calls"),
+    [
+        pytest.param(
+            [
+                {
+                    "function_call": {"name": "tool_a", "args": {}},
+                    "thought_signature": b"_tool_sig_0",
+                },
+                {
+                    "function_call": {"name": "tool_b", "args": {}},
+                    "thought_signature": b"_tool_sig_1",
+                },
+            ],
+            [("tool_a", b"_tool_sig_0"), ("tool_b", b"_tool_sig_1")],
+            id="both_signed",
+        ),
+        pytest.param(
+            [
+                {"function_call": {"name": "tool_a", "args": {}}},
+                {
+                    "function_call": {"name": "tool_b", "args": {}},
+                    "thought_signature": b"_tool_sig_1",
+                },
+            ],
+            [("tool_a", None), ("tool_b", b"_tool_sig_1")],
+            id="second_signed_only",
+        ),
+    ],
+)
+async def test_parallel_tool_call_thought_signatures(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+    mock_chat_create: AsyncMock,
+    tool_parts: list[dict[str, Any]],
+    expected_tool_calls: list[tuple[str, bytes | None]],
+) -> None:
+    """Test thought_signature indexing across parallel tool calls."""
+    agent_id = "conversation.google_ai_conversation"
+    mock_chat_log.mock_tool_results(
+        {"tool-call-0": {"result": "ok_a"}, "tool-call-1": {"result": "ok_b"}}
+    )
+
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {"parts": tool_parts, "role": "model"},
+                        "finish_reason": "STOP",
+                    }
+                ],
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [{"text": "All done."}],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ],
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [{"text": "Follow up."}],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ],
+            ),
+        ],
+    ]
+
+    await conversation.async_converse(
+        hass,
+        "Run tools",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=agent_id,
+    )
+    await conversation.async_converse(
+        hass,
+        "Thanks",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=agent_id,
+    )
+
+    history = mock_chat_create.call_args.kwargs["history"]
+    assert history[1].parts == [
+        Part(
+            function_call={"name": name, "args": {}},
+            thought_signature=signature,
+        )
+        for name, signature in expected_tool_calls
+    ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    ("stream_chunks", "expected_speech", "expected_parts"),
+    [
+        pytest.param(
+            [
+                {
+                    "content": {
+                        "parts": [
+                            {"text": "Step 1. ", "thought": True},
+                            {"text": "All done."},
+                        ],
+                        "role": "model",
+                    },
+                },
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": "",
+                                "thought": True,
+                                "thought_signature": b"_empty_thought_sig",
+                            },
+                            {"text": "Step 2.", "thought": True},
+                            {
+                                "text": "",
+                                "thought_signature": b"_trailing_text_sig",
+                            },
+                        ],
+                        "role": "model",
+                    },
+                    "finish_reason": "STOP",
+                },
+            ],
+            "All done.",
+            [
+                Part(text="All done."),
+                Part(text="", thought_signature=b"_trailing_text_sig"),
+                Part(text="Step 1. ", thought=True),
+                Part(
+                    text="",
+                    thought=True,
+                    thought_signature=b"_empty_thought_sig",
+                ),
+                Part(text="Step 2.", thought=True),
+            ],
+            id="trailing_text_and_mid_thought",
+        ),
+        pytest.param(
+            [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": "",
+                                "thought_signature": b"_only_sig",
+                            },
+                        ],
+                        "role": "model",
+                    },
+                    "finish_reason": "STOP",
+                },
+            ],
+            "",
+            [Part(text="", thought_signature=b"_only_sig")],
+            id="empty_only_signed_text",
+        ),
+    ],
+)
+async def test_empty_part_thought_signatures(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+    mock_chat_create: AsyncMock,
+    stream_chunks: list[dict[str, Any]],
+    expected_speech: str,
+    expected_parts: list[Part],
+) -> None:
+    """Test thought_signature preservation on empty text and thought parts."""
+    agent_id = "conversation.google_ai_conversation"
+    mock_send_message_stream.return_value = [
+        [GenerateContentResponse(candidates=[chunk]) for chunk in stream_chunks],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [{"text": "Follow up."}],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ],
+            ),
+        ],
+    ]
+
+    result = await conversation.async_converse(
+        hass,
+        "Hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=agent_id,
+    )
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert result.response.as_dict()["speech"]["plain"]["speech"] == expected_speech
+
+    await conversation.async_converse(
+        hass,
+        "Thanks",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=agent_id,
+    )
+
+    history = mock_chat_create.call_args.kwargs["history"]
+    assert history[1].parts == expected_parts
 
 
 @pytest.mark.parametrize("prefix", ["", "models/"])

@@ -8,7 +8,10 @@ from habluetooth import BluetoothServiceInfoBleak
 import probatio
 from pynecil import CommunicationError, Pynecil
 
-from homeassistant.components.bluetooth.api import async_discovered_service_info
+from homeassistant.components.bluetooth.api import (
+    async_discovered_service_info,
+    async_request_active_scan,
+)
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS
 
@@ -96,6 +99,10 @@ class IronOSConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title=title, data={})
             finally:
                 await device.disconnect()
+        else:
+            # The service UUID is only in the scan response,
+            # which passive scanning does not receive.
+            await async_request_active_scan(self.hass)
 
         current_addresses = self._async_current_ids(include_ignore=False)
         for discovery_info in async_discovered_service_info(self.hass, True):

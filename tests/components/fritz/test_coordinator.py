@@ -41,6 +41,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_SSL,
     CONF_USERNAME,
+    STATE_HOME,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -51,7 +52,10 @@ from .const import (
     MOCK_FB_SERVICES,
     MOCK_HOST_FRITZBOX,
     MOCK_HOST_PRINTER,
+    MOCK_HOST_REPEATER,
+    MOCK_MESH_DATA,
     MOCK_MESH_MASTER_MAC,
+    MOCK_MESH_SLAVE_MAC,
     MOCK_SERIAL_NUMBER,
     MOCK_STATUS_DEVICE_INFO_DATA,
     MOCK_USER_DATA,
@@ -881,3 +885,195 @@ async def test_old_discovery_does_not_self_reference_box(
     assert devices
     for device in devices:
         assert device.via_device_id != device.id
+
+
+@pytest.mark.parametrize(
+    (
+        "is_meshed",
+        "node_info",
+        "expected_manufacturer",
+        "expected_model",
+        "expected_sw_version",
+    ),
+    [
+        pytest.param(
+            True,
+            {
+                "device_manufacturer": "AVM",
+                "device_model": "FRITZ!Box 7490",
+                "device_firmware_version": "113.07.29",
+            },
+            "AVM",
+            "FRITZ!Box 7490",
+            "7.29",
+            id="meshed",
+        ),
+        pytest.param(
+            True,
+            {
+                "device_manufacturer": "",
+                "device_model": "",
+                "device_firmware_version": "",
+            },
+            "FRITZ!",
+            "FRITZ!Box Tracked device",
+            None,
+            id="meshed_without_infos",
+        ),
+        pytest.param(
+            False,
+            {
+                "device_manufacturer": "AVM",
+                "device_model": "FRITZ!Box 7490",
+                "device_firmware_version": "113.07.29",
+            },
+            "FRITZ!",
+            "FRITZ!Box Tracked device",
+            None,
+            id="not_meshed",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
+async def test_connected_device_registry_infos(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    fh_class_mock: type[FritzHosts],
+    is_meshed: bool,
+    node_info: dict[str, str],
+    expected_manufacturer: str,
+    expected_model: str,
+    expected_sw_version: str | None,
+) -> None:
+    """Test only active mesh components provide their own device infos."""
+    mesh_data = deepcopy(MOCK_MESH_DATA)
+    mesh_data["nodes"][2].update({"is_meshed": is_meshed, **node_info})
+    fh_class_mock.get_mesh_topology.return_value = mesh_data
+    fh_class_mock.get_hosts_attributes.return_value = [
+        MOCK_HOST_FRITZBOX,
+        MOCK_HOST_REPEATER,
+    ]
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    router = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
+    )
+    assert router
+    repeater = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, dr.format_mac(MOCK_MESH_SLAVE_MAC)), entry.entry_id
+    )
+    assert repeater
+    assert repeater.name == "fritz-repeater"
+    assert repeater.manufacturer == expected_manufacturer
+    assert repeater.model == expected_model
+    assert repeater.sw_version == expected_sw_version
+    assert repeater.via_device_id == router.id
+
+
+@pytest.mark.usefixtures(
+    "fc_class_mock", "fs_class_mock", "entity_registry_enabled_by_default"
+)
+async def test_meshed_device_added_at_runtime(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    fh_class_mock: type[FritzHosts],
+) -> None:
+    """Test a mesh component is added once it is listed in the hosts."""
+    fh_class_mock.get_hosts_attributes.return_value = [MOCK_HOST_FRITZBOX]
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    repeater_connection = (
+        dr.CONNECTION_NETWORK_MAC,
+        dr.format_mac(MOCK_MESH_SLAVE_MAC),
+    )
+    assert (
+        device_registry.async_get_device_by_connection(
+            repeater_connection, entry.entry_id
+        )
+        is None
+    )
+    assert hass.states.get("device_tracker.fritz_repeater") is None
+
+    fh_class_mock.get_hosts_attributes.return_value = [
+        MOCK_HOST_FRITZBOX,
+        MOCK_HOST_REPEATER,
+    ]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    repeater = device_registry.async_get_device_by_connection(
+        repeater_connection, entry.entry_id
+    )
+    assert repeater
+    assert repeater.manufacturer == "AVM"
+    assert repeater.model == "FRITZ!Box 7490"
+    assert repeater.sw_version == "7.29"
+    assert (state := hass.states.get("device_tracker.fritz_repeater"))
+    assert state.state == STATE_HOME
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
+async def test_meshed_device_firmware_update(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    fh_class_mock: type[FritzHosts],
+) -> None:
+    """Test the device registry is only updated when the firmware changed."""
+    mesh_data = deepcopy(MOCK_MESH_DATA)
+    fh_class_mock.get_mesh_topology.return_value = mesh_data
+    fh_class_mock.get_hosts_attributes.return_value = [
+        MOCK_HOST_FRITZBOX,
+        MOCK_HOST_REPEATER,
+    ]
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    repeater = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, dr.format_mac(MOCK_MESH_SLAVE_MAC)), entry.entry_id
+    )
+    assert repeater
+    assert repeater.sw_version == "7.29"
+
+    async def scan_with_firmware(firmware: str) -> None:
+        """Run a scan with the repeater reporting the given firmware."""
+        mesh_data["nodes"][2]["device_firmware_version"] = firmware
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    with patch.object(
+        device_registry,
+        "async_update_device",
+        wraps=device_registry.async_update_device,
+    ) as update_device:
+        await scan_with_firmware("113.07.29")
+        update_device.assert_not_called()
+
+        await scan_with_firmware("113.07.60")
+        update_device.assert_called_once_with(repeater.id, sw_version="7.60")
+
+        # An unchanged version doesn't trigger another update
+        await scan_with_firmware("113.07.60")
+        # await scan_with_firmware("113.07.60")
+        update_device.assert_called_once()
+
+    updated_repeater = device_registry.async_get(repeater.id)
+    assert updated_repeater
+    assert updated_repeater.sw_version == "7.60"

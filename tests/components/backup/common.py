@@ -243,12 +243,13 @@ async def upload_backup_via_http(
     client: TestClient,
     agent_id: str,
     backup: AgentBackup,
-    chunks: Iterable[bytes] = (b"test",),
+    chunks: Iterable[bytes | Exception] = (b"test",),
 ) -> ClientResponse:
     """Upload a backup to an agent through the backup upload view.
 
     The manager reads the uploaded backup as `backup` and streams it to the
-    agent as `chunks`, one stream chunk per item.
+    agent as `chunks`, one stream chunk per item. An exception in `chunks` is
+    raised when the manager reads that far.
     """
     with (
         patch(

@@ -2,19 +2,26 @@
 
 from collections.abc import Awaitable
 from enum import StrEnum
+from functools import partial
 import logging
 import re
 from typing import Any
 
 import probatio
-from tesla_fleet_api.const import NavigationOrder
+from tesla_fleet_api.const import NavigationOrder, Scope
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall.dispatch import DispatchRoute
 from tesla_fleet_api.teslemetry import EnergySite
 
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CommonServiceArgument
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
@@ -22,9 +29,11 @@ from homeassistant.helpers import (
     issue_registry as ir,
     service,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED, ISSUE_REMOTE_SERVICES_DISABLED
 from .helpers import (
+    async_call_with_token_refresh,
     cloud_energy_site,
     energy_site_not_paired_issue_id,
     handle_command,
@@ -50,6 +59,7 @@ class TeslemetryService(StrEnum):
     REMOVE_PRECONDITION_SCHEDULE = "remove_precondition_schedule"
     DISPATCH_BATTERY_POWER = "dispatch_battery_power"
     RESUME_BATTERY_OPERATION = "resume_battery_operation"
+    GET_CHARGING_HISTORY = "get_charging_history"
 
 
 class TeslemetryServiceArgument(StrEnum):
@@ -266,6 +276,82 @@ async def async_resume_battery_operation(call: ServiceCall) -> None:
     )
 
 
+async def async_get_charging_history(call: ServiceCall) -> ServiceResponse:
+    """Return the Supercharger sessions of a vehicle."""
+    device, config = async_get_device_and_config_for_service_call(call.hass, call)
+    vehicle = async_get_vehicle_for_entry(call.hass, device, config)
+
+    if Scope.VEHICLE_CHARGING_CMDS not in config.runtime_data.scopes:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="missing_scope",
+            translation_placeholders={"scope": Scope.VEHICLE_CHARGING_CMDS},
+        )
+
+    sessions = await handle_command(
+        call.hass,
+        config,
+        async_call_with_token_refresh(
+            call.hass,
+            config,
+            partial(
+                config.runtime_data.metadata_coordinator.teslemetry.charging.sessions_history,
+                vin=vehicle.vin,
+                start=call.data.get(TeslemetryServiceArgument.START_TIME),
+                end=call.data.get(TeslemetryServiceArgument.END_TIME),
+            ),
+        ),
+    )
+    return {
+        "sessions": [
+            {
+                "session_id": session.session_id,
+                "vin": session.vin,
+                "site_location_name": session.site_location_name,
+                "charge_start_date_time": session.charge_start_date_time.isoformat()
+                if session.charge_start_date_time
+                else None,
+                "charge_stop_date_time": session.charge_stop_date_time.isoformat()
+                if session.charge_stop_date_time
+                else None,
+                "unlatch_date_time": session.unlatch_date_time.isoformat()
+                if session.unlatch_date_time
+                else None,
+                "country_code": session.country_code,
+                "billing_type": session.billing_type,
+                "energy": session.energy,
+                "costs": {**session.costs},
+                "fees": [
+                    {
+                        "session_fee_id": fee.session_fee_id,
+                        "fee_type": fee.fee_type,
+                        "currency_code": fee.currency_code,
+                        "pricing_type": fee.pricing_type,
+                        "uom": fee.uom,
+                        "rate_base": fee.rate_base,
+                        "usage_base": fee.usage_base,
+                        "total_base": fee.total_base,
+                        "total_due": fee.total_due,
+                        "net_due": fee.net_due,
+                        "is_paid": fee.is_paid,
+                        "status": fee.status,
+                    }
+                    for fee in session.fees
+                ],
+                "invoices": [
+                    {
+                        "file_name": invoice.file_name,
+                        "content_id": invoice.content_id,
+                        "invoice_type": invoice.invoice_type,
+                    }
+                    for invoice in session.invoices
+                ],
+            }
+            for session in sessions
+        ]
+    }
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Set up the Teslemetry services."""
@@ -281,9 +367,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             vehicle.api.navigation_gps_request(
                 lat=call.data[TeslemetryServiceArgument.GPS][CONF_LATITUDE],
                 lon=call.data[TeslemetryServiceArgument.GPS][CONF_LONGITUDE],
-                order=NAVIGATION_ORDERS[
-                    call.data.get(TeslemetryServiceArgument.ORDER, 0)
-                ],
+                order=call.data[TeslemetryServiceArgument.ORDER],
             ),
         )
 
@@ -298,8 +382,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     probatio.Required(CONF_LATITUDE): cv.latitude,
                     probatio.Required(CONF_LONGITUDE): cv.longitude,
                 },
-                probatio.Optional(TeslemetryServiceArgument.ORDER): probatio.All(
-                    cv.positive_int, probatio.In(NAVIGATION_ORDERS)
+                probatio.Optional(
+                    TeslemetryServiceArgument.ORDER, default=NavigationOrder.REPLACE
+                ): probatio.Any(
+                    probatio.Coerce(NavigationOrder),
+                    probatio.All(
+                        cv.positive_int,
+                        probatio.In(NAVIGATION_ORDERS),
+                        NAVIGATION_ORDERS.__getitem__,
+                    ),
                 ),
             }
         ),
@@ -762,4 +853,23 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
             }
         ),
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        async_get_charging_history,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
+                # The library reads a time without an offset as UTC, not local time.
+                probatio.Optional(TeslemetryServiceArgument.START_TIME): probatio.All(
+                    cv.datetime, dt_util.as_utc
+                ),
+                probatio.Optional(TeslemetryServiceArgument.END_TIME): probatio.All(
+                    cv.datetime, dt_util.as_utc
+                ),
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
     )

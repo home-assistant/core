@@ -51,6 +51,9 @@
     "column": {
       "name": "Column {column}"
     },
+    "phase": {
+      "name": "Phase {number}"
+    },
     "position_bottom": {
       "name": "Bottom"
     },
@@ -95,6 +98,9 @@
     },
     "row_column": {
       "name": "Row {row}, column {column}"
+    },
+    "total": {
+      "name": "Total"
     }
   },
   "entity": {
@@ -249,6 +255,17 @@
           "event_type": {
             "state": {
               "initial_press": "Pressed",
+              "switch_latched": "Switch latched"
+            }
+          }
+        }
+      },
+      "button_deprecated": {
+        "name": "Button (deprecated)",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "initial_press": "[%key:component::matter::entity::event::button::state_attributes::event_type::state::initial_press%]",
               "long_press": "Held down",
               "long_release": "Released after being held down",
               "multi_press_1": "Pressed once",
@@ -259,9 +276,28 @@
               "multi_press_6": "Pressed 6 times",
               "multi_press_7": "Pressed 7 times",
               "multi_press_8": "Pressed 8 times",
-              "short_release": "Released after being pressed",
-              "switch_latched": "Switch latched"
+              "short_release": "Released after being pressed"
             }
+          }
+        }
+      },
+      "rotary": {
+        "name": "Rotary",
+        "state_attributes": {
+          "direction": {
+            "name": "Direction",
+            "state": {
+              "clockwise": "Clockwise",
+              "counter_clockwise": "Counter-clockwise"
+            }
+          },
+          "event_type": {
+            "state": {
+              "rotation": "Rotation"
+            }
+          },
+          "steps": {
+            "name": "Steps"
           }
         }
       }
@@ -463,6 +499,9 @@
       },
       "pump_setpoint": {
         "name": "Setpoint"
+      },
+      "segment_count": {
+        "name": "Segment count"
       },
       "sensitivity_level": {
         "name": "Sensitivity"
@@ -1293,6 +1332,9 @@
       "led_indicator": {
         "name": "LED indicator"
       },
+      "livestream_privacy": {
+        "name": "Livestream privacy"
+      },
       "music_sync": {
         "name": "Music sync"
       },
@@ -1307,6 +1349,9 @@
       },
       "privacy_mode_button": {
         "name": "Privacy mode button"
+      },
+      "recording_privacy": {
+        "name": "Recording privacy"
       },
       "reverse_motor_direction": {
         "name": "Reverse motor direction"
@@ -1395,6 +1440,102 @@
     "message_too_long": {
       "message": "The message is too long: the device accepts at most {max_bytes} bytes of text."
     },
+    "preset_active_not_removable": {
+      "message": "The active preset cannot be removed. Select another preset first."
+    },
+    "preset_builtin_not_removable": {
+      "message": "Built-in presets cannot be removed."
+    },
+    "preset_cooling_setpoint_not_supported": {
+      "message": "This thermostat does not support cooling, so a preset can't have a cooling setpoint."
+    },
+    "preset_cooling_setpoint_out_of_range": {
+      "message": "The cooling setpoint must be between {min} and {max} °C on this thermostat."
+    },
+    "preset_cooling_setpoint_required": {
+      "message": "A cooling setpoint is required for a new preset on this thermostat."
+    },
+    "preset_heating_setpoint_not_supported": {
+      "message": "This thermostat does not support heating, so a preset can't have a heating setpoint."
+    },
+    "preset_heating_setpoint_out_of_range": {
+      "message": "The heating setpoint must be between {min} and {max} °C on this thermostat."
+    },
+    "preset_heating_setpoint_required": {
+      "message": "A heating setpoint is required for a new preset on this thermostat."
+    },
+    "preset_limit_reached": {
+      "message": "The thermostat already has its maximum of {limit} presets."
+    },
+    "preset_name_missing": {
+      "message": "Another preset of this scenario has no name. Give this one a name."
+    },
+    "preset_name_not_supported": {
+      "message": "This thermostat can't name presets of this scenario."
+    },
+    "preset_name_not_unique": {
+      "message": "Preset names must be unique within the same scenario."
+    },
+    "preset_name_required": {
+      "message": "A name is required for a user-defined preset."
+    },
+    "preset_not_editable": {
+      "message": "`{preset_mode}` is not an editable preset."
+    },
+    "preset_not_found_on_device": {
+      "message": "The preset no longer exists on the thermostat. Refresh and try again."
+    },
+    "preset_not_removable": {
+      "message": "`{preset_mode}` is not a removable preset."
+    },
+    "preset_scenario_limit_reached": {
+      "message": "The thermostat already has its maximum of {limit} presets for this scenario."
+    },
+    "preset_scenario_names_unsupported": {
+      "message": "This thermostat can't name presets of this scenario and already has an unnamed one."
+    },
+    "preset_scenario_not_editable": {
+      "message": "The preset scenario cannot be changed on an existing preset."
+    },
+    "preset_scenario_not_supported": {
+      "message": "The thermostat does not support presets of this scenario."
+    },
+    "preset_scenario_required": {
+      "message": "A preset scenario is required to add a preset."
+    },
+    "preset_server_too_old": {
+      "message": "The Matter server is too old to update thermostat presets. Update the Matter server."
+    },
+    "preset_setpoint_deadband": {
+      "message": "The cooling setpoint must be at least {deadband} °C above the heating setpoint on this thermostat."
+    },
+    "preset_unknown": {
+      "message": "Unknown preset mode `{preset_mode}`."
+    },
+    "preset_update_failed": {
+      "message": "Failed to update the thermostat presets. Check the logs for details."
+    },
+    "preset_user_defined_names_unsupported": {
+      "message": "This thermostat can't name user-defined presets, so it can't add one."
+    },
+    "preset_write_busy": {
+      "message": "Failed to update presets: another preset change is already running on the thermostat. Try again."
+    },
+    "preset_write_data_version_mismatch": {
+      "message": "Failed to update presets: the thermostat's presets changed while they were being read. Try again."
+    },
+    "preset_write_failed": {
+      "message": "Failed to update presets: thermostat returned status `{status}`."
+    },
+    "preset_write_invalid_in_state": {
+      "message": "Failed to update presets: the thermostat refused the change, for example because a schedule uses the preset, or the atomic write expired."
+    },
+    "presets_not_reported": {
+      "message": "The thermostat did not report its presets."
+    },
+    "presets_not_supported": {
+      "message": "This thermostat does not support presets."
+    },
     "schedule_date_out_of_range": {
       "message": "Invalid schedule date: start and end time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
     },
@@ -1409,6 +1550,27 @@
     },
     "setpoint_write_failed": {
       "message": "Failed to change {name}: the device returned status {status}."
+    },
+    "thermostat_schedule_data_missing": {
+      "message": "The thermostat did not report all required schedule data."
+    },
+    "thermostat_schedule_name_ambiguous": {
+      "message": "More than one schedule has this name. Use the schedule handle instead."
+    },
+    "thermostat_schedule_not_found": {
+      "message": "No schedule with this name or handle was found on the thermostat."
+    },
+    "thermostat_schedules_not_supported": {
+      "message": "The thermostat does not support Matter schedules."
+    },
+    "thermostat_setpoint_hold_duration_not_supported": {
+      "message": "The thermostat does not support timed setpoint holds. Omit the duration to hold the setpoint without a time limit."
+    },
+    "thermostat_setpoint_hold_failed": {
+      "message": "Failed to change the setpoint hold: the thermostat returned status {status}."
+    },
+    "thermostat_setpoint_hold_not_supported": {
+      "message": "The thermostat does not support setpoint holds."
     }
   },
   "issues": {
@@ -1459,6 +1621,16 @@
         }
       },
       "name": "Clear lock user"
+    },
+    "clear_thermostat_preset": {
+      "description": "Removes a preset from a thermostat.",
+      "fields": {
+        "preset_mode": {
+          "description": "The preset to remove, as shown in the entity's preset_mode/preset_modes.",
+          "name": "Preset mode"
+        }
+      },
+      "name": "Clear thermostat preset"
     },
     "clear_week_day_schedule": {
       "description": "Deletes a week day schedule from a lock user. Use week day index 254 to clear all schedules for the user.",
@@ -1519,6 +1691,10 @@
     "get_lock_users": {
       "description": "Returns all users configured on a lock with their credentials.",
       "name": "Get lock users"
+    },
+    "get_thermostat_schedules": {
+      "description": "Returns the schedules stored on the thermostat, the active schedule handle, and the schedule limits. Setpoints are in degrees Celsius.",
+      "name": "Get thermostat schedules"
     },
     "get_week_day_schedule": {
       "description": "Returns a week day schedule for a lock user.",
@@ -1631,6 +1807,60 @@
         }
       },
       "name": "Set lock user"
+    },
+    "set_thermostat_active_schedule": {
+      "description": "Activates a schedule stored on the thermostat. Specify either its handle or its name.",
+      "fields": {
+        "schedule_handle": {
+          "description": "The base64 handle returned by the Get thermostat schedules action.",
+          "name": "Schedule handle"
+        },
+        "schedule_name": {
+          "description": "The exact name of the schedule. Use the handle if multiple schedules have the same name.",
+          "name": "Schedule name"
+        }
+      },
+      "name": "Set thermostat active schedule"
+    },
+    "set_thermostat_preset": {
+      "description": "Creates a new thermostat preset, or edits an existing one.",
+      "fields": {
+        "cooling_setpoint": {
+          "description": "Required when creating a preset on a thermostat that supports cooling. When editing, leave empty to keep the current value.",
+          "name": "Cooling setpoint"
+        },
+        "heating_setpoint": {
+          "description": "Required when creating a preset on a thermostat that supports heating. When editing, leave empty to keep the current value.",
+          "name": "Heating setpoint"
+        },
+        "name": {
+          "description": "The display name for the preset. Only accepted for scenarios the thermostat can name.",
+          "name": "Name"
+        },
+        "preset_mode": {
+          "description": "The existing preset to edit, as shown in the entity's preset_mode/preset_modes. Leave empty to add a new preset.",
+          "name": "Preset mode"
+        },
+        "preset_scenario": {
+          "description": "The scenario for a new preset. Required when adding a preset; cannot be changed on an existing one.",
+          "name": "Preset scenario"
+        }
+      },
+      "name": "Set thermostat preset"
+    },
+    "set_thermostat_setpoint_hold": {
+      "description": "Holds or releases the current temperature setpoint for the thermostat's current mode.",
+      "fields": {
+        "duration": {
+          "description": "How long to hold the setpoint, in minutes. Leave empty for a hold without a time limit.",
+          "name": "Duration"
+        },
+        "enabled": {
+          "description": "Turn on to hold the current setpoint or off to release it.",
+          "name": "Enabled"
+        }
+      },
+      "name": "Set thermostat setpoint hold"
     },
     "set_week_day_schedule": {
       "description": "Adds or replaces a week day schedule for a lock user. Only restricts access for a user whose type supports a week day schedule; the lock may change the user's type to apply it.",

@@ -48,6 +48,7 @@ TEMPERATURES: dict[ARTemperatureType, str] = {
     ARTemperatureType.CPU: SENSORS_TEMPERATURES[2],
     ARTemperatureType.RADIO_5G2: SENSORS_TEMPERATURES[3],
     ARTemperatureType.RADIO_6G1: SENSORS_TEMPERATURES[4],
+    ARTemperatureType.RADIO_6G2: SENSORS_TEMPERATURES[5],
 }
 UPTIME: dict[ARClockField, str] = {
     ARClockField.BOOTTIME: SENSORS_UPTIME[0],

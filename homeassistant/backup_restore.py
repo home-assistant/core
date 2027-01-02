@@ -93,6 +93,25 @@ def _extract_member(
     return fileobj
 
 
+def _reject_unexpected_entries(
+    path: Path, *, files: Iterable[str] = (), folders: Iterable[str] = ()
+) -> None:
+    """Raise if an entry read from an extracted backup has the wrong type.
+
+    Entries may be missing, but must not be a symlink or a special file.
+    """
+    for names, kind, is_kind in (
+        (files, "file", Path.is_file),
+        (folders, "folder", Path.is_dir),
+    ):
+        for name in names:
+            entry = path / name
+            if entry.exists(follow_symlinks=False) and not is_kind(
+                entry, follow_symlinks=False
+            ):
+                raise ValueError(f"Backup entry {name} must be a regular {kind}")
+
+
 def _extract_backup(
     config_dir: Path,
     restore_content: RestoreBackupFileContent,
@@ -130,9 +149,16 @@ def _extract_backup(
             gzip=backup_meta["compressed"],
             password=restore_content.password,
         ) as istf:
+            # The filter rejects path traversal, absolute names and hard links
+            # to outside of the folder, aborting restore of potentially crafted
+            # backups.
             istf.extractall(
                 path=Path(tempdir, "homeassistant"),
-                filter="tar",
+                filter=securetar.backup_tar_filter,
+            )
+            # A symlink in place of the data folder would be followed
+            _reject_unexpected_entries(
+                Path(tempdir, "homeassistant"), folders=("data",)
             )
             if restore_content.restore_homeassistant:
                 keep = list(KEEP_BACKUPS)
@@ -147,6 +173,10 @@ def _extract_backup(
                     ignore_dangling_symlinks=True,
                 )
             elif restore_content.restore_database:
+                # Symlinks would be followed and special files can block reads
+                _reject_unexpected_entries(
+                    Path(tempdir, "homeassistant", "data"), files=KEEP_DATABASE
+                )
                 for entry in KEEP_DATABASE:
                     entrypath = config_dir / entry
 

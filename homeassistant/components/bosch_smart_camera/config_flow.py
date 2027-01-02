@@ -66,7 +66,7 @@ class BoschCameraFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
     @override
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create the entry after checking the camera API accepts the token."""
-        access_token = data["token"]["access_token"]
+        access_token: str = data["token"]["access_token"]
         try:
             account_id = account_id_from_token(access_token)
         except BoschCameraAuthError:

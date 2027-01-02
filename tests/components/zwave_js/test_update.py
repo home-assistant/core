@@ -11,6 +11,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    load_json_object_fixture,
     mock_restore_cache,
     mock_restore_cache_with_extra_data,
 )
@@ -2472,3 +2473,70 @@ async def test_beta_firmware_switch_off_restored_beta_offer_during_startup(
     assert state
     assert state.state == STATE_OFF
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "10.7"
+
+
+def _controller_state_with_sdk_version(sdk_version: str | None) -> dict[str, Any]:
+    """Return the controller state fixture data with an SDK version."""
+    controller_state = load_json_object_fixture("controller_state.json", DOMAIN)
+    controller_state["controller"]["sdkVersion"] = sdk_version
+    return controller_state
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.parametrize(
+    "controller_state",
+    [
+        pytest.param(
+            _controller_state_with_sdk_version(sdk_version="6.49.0"), id="too_old"
+        ),
+        pytest.param(
+            _controller_state_with_sdk_version(sdk_version=None), id="unknown"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("integration")
+async def test_no_controller_update_entity_for_sdk_version(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+) -> None:
+    """Test no controller update entity or beta firmware switch for the SDK version."""
+    base_unique_id = f"{client.driver.controller.home_id}.1"
+
+    assert hass.states.get(CONTROLLER_UPDATE_ENTITY) is None
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.UPDATE, DOMAIN, f"{base_unique_id}.firmware_update"
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SWITCH, DOMAIN, f"{base_unique_id}.beta_firmware"
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures("multisensor_6", "integration")
+async def test_no_node_update_entity_without_firmware_update_cc(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+) -> None:
+    """Test no update entity or beta firmware switch without Firmware Update MD CC."""
+    base_unique_id = f"{client.driver.controller.home_id}.{multisensor_6.node_id}"
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.UPDATE, DOMAIN, f"{base_unique_id}.firmware_update"
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SWITCH, DOMAIN, f"{base_unique_id}.beta_firmware"
+        )
+        is None
+    )

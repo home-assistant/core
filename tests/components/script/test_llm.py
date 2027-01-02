@@ -1,9 +1,12 @@
 """Tests for the script LLM tools platform."""
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockUser
 
 from homeassistant.components import llm as llm_component
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
@@ -18,6 +21,7 @@ from homeassistant.helpers import (
     llm,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 from homeassistant.util.json import JsonObjectType
 
 ENTITY_ID = "script.test_script"
@@ -170,6 +174,9 @@ async def test_home_assistant_api_tools(hass: HomeAssistant) -> None:
     assert [tool.name for tool in tools.tools] == [
         "script__list_scripts",
         "script__get_config",
+        "script__create_script",
+        "script__update_script",
+        "script__delete_script",
     ]
 
 
@@ -290,3 +297,90 @@ async def test_get_config_of_blueprint_script(hass: HomeAssistant) -> None:
 
     assert hass.states.get("script.from_blueprint").state == "off"
     assert result.data["config"] == {"use_blueprint": use_blueprint}
+
+
+async def test_edit_script(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Create, read, update and delete through the API."""
+    hass.config.config_dir = str(tmp_path)
+    # Saving reloads the scripts from the configuration.
+    (tmp_path / "configuration.yaml").write_text("script: !include scripts.yaml\n")
+    path = tmp_path / "scripts.yaml"
+    llm_context = _llm_context()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+
+    async def call(tool: str, args: JsonObjectType) -> JsonObjectType:
+        result = await api.async_call_tool(llm.ToolInput(f"script__{tool}", args))
+        await hass.async_block_till_done()
+        return result.data
+
+    config = {"alias": "Moon", "sequence": []}
+    invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
+    result = await api.async_call_tool(
+        llm.ToolInput("script__create_script", {"script_id": "moon", **invalid})
+    )
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
+    assert not path.exists()
+
+    created = await call(
+        "create_script", {"script_id": "moon", "config": json.dumps(config)}
+    )
+    assert created == {"script_id": "moon", "entity_id": "script.moon"}
+    with pytest.raises(HomeAssistantError, match="already exists"):
+        await call("create_script", {"script_id": "moon", "config": json.dumps(config)})
+    stored = config
+    assert yaml_util.parse_yaml(path.read_text()) == {"moon": stored}
+    assert hass.states.get("script.moon") is not None
+
+    target = {"entity_id": "script.moon"}
+    read = await call("get_config", target)
+    assert read["config"] == stored
+    revision = {**target, "config_version": read["config_version"]}
+
+    contents = path.read_text()
+    path.write_text("[")
+    assert "config_version" not in await call("get_config", target)
+    path.write_text(contents)
+
+    unknown = {**revision, "entity_id": "script.unknown"}
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("update_script", {**unknown, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("delete_script", unknown)
+
+    result = await api.async_call_tool(
+        llm.ToolInput("script__update_script", {**revision, **invalid})
+    )
+    assert result.error
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
+
+    updated = {**stored, "icon": "mdi:moon-full"}
+    await call("update_script", {**revision, "config": json.dumps(updated)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("update_script", {**revision, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("delete_script", revision)
+    assert yaml_util.parse_yaml(path.read_text()) == {"moon": updated}
+
+    read = await call("get_config", target)
+    assert read["config"] == updated
+    deleted = await call(
+        "delete_script", {**target, "config_version": read["config_version"]}
+    )
+    assert deleted["deleted_config"] == updated
+    assert yaml_util.parse_yaml(path.read_text()) == {}
+    assert entity_registry.async_get("script.moon") is None
+
+    # Without the include, the saved script never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call(
+        "create_script", {"script_id": "sun", "config": json.dumps(config)}
+    )
+    assert list(created) == ["script_id"]

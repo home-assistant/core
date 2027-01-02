@@ -1,8 +1,17 @@
 {
   "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
+    },
     "step": {
-      "confirm": {
-        "description": "[%key:common::config_flow::description::confirm_setup%]"
+      "user": {
+        "data": {
+          "device": "[%key:common::config_flow::data::device%]"
+        },
+        "data_description": {
+          "device": "The Govee light to set up. Only lights with LAN control enabled in the Govee app that are not set up yet are listed."
+        }
       }
     }
   },
@@ -158,8 +167,11 @@
     "bind_failed": {
       "message": "Could not listen for Govee devices: {error}"
     },
-    "no_devices_found": {
-      "message": "[%key:common::config_flow::abort::no_devices_found%]"
+    "device_not_responding": {
+      "message": "The light did not respond"
+    },
+    "no_devices_registered": {
+      "message": "Cannot migrate the configuration because no lights are registered. Remove it and add your lights again."
     },
     "no_listening_addresses": {
       "message": "No enabled network adapter has an IPv4 address to listen on"

@@ -4,7 +4,6 @@ import asyncio
 import base64
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, replace
-import datetime as dt
 import mimetypes
 from pathlib import Path
 import re
@@ -12,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from google.genai import Client
 from google.genai.errors import APIError, ClientError
+from google.genai.interactions import Usage as InteractionUsage
 from google.genai.types import (
     AutomaticFunctionCallingConfig,
     Content,
@@ -21,6 +21,7 @@ from google.genai.types import (
     FunctionDeclaration,
     GenerateContentConfig,
     GenerateContentResponse,
+    GenerateContentResponseUsageMetadata,
     GoogleSearch,
     HarmCategory,
     Part,
@@ -31,15 +32,19 @@ from google.genai.types import (
     ThinkingLevel,
     Tool,
     ToolListUnion,
+    UsageMetadata,
 )
 import probatio
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, llm
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.json import json_dumps
+from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import (
     CONF_CHAT_MODEL,
@@ -56,15 +61,19 @@ from .const import (
     CONF_USE_GOOGLE_SEARCH_TOOL,
     DOMAIN,
     FILE_POLLING_INTERVAL_SECONDS,
+    LIVE_MODEL,
     LOGGER,
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
     RECOMMENDED_MAX_TOKENS,
+    RECOMMENDED_STT_MODEL,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_THINKING_BUDGET,
     RECOMMENDED_THINKING_LEVEL,
     RECOMMENDED_TOP_K,
     RECOMMENDED_TOP_P,
+    RECOMMENDED_TTS_MODEL,
+    SIGNAL_USAGE,
     TIMEOUT_MILLIS,
 )
 
@@ -292,14 +301,18 @@ def _camel_to_snake(name: str) -> str:
     return "".join(["_" + c.lower() if c.isupper() else c for c in name]).lstrip("_")
 
 
-def _format_schema(schema: dict[str, Any]) -> Schema:
+def _format_schema(
+    schema: dict[str, Any], *, allow_undefined_objects: bool = False
+) -> Schema:
     """Format the schema to be compatible with Gemini API."""
     if subschemas := schema.get("allOf"):
         for subschema in subschemas:  # Gemini API does not support allOf keys
             if "type" in subschema:  # Fallback to first subschema with 'type' field
-                return _format_schema(subschema)
+                return _format_schema(
+                    subschema, allow_undefined_objects=allow_undefined_objects
+                )
         return _format_schema(
-            subschemas[0]
+            subschemas[0], allow_undefined_objects=allow_undefined_objects
         )  # Or, if not found, to any of the subschemas
 
     result = {}
@@ -323,9 +336,12 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
         elif key == "enum":
             val = [item for item in val if item is not None]
         elif key == "items":
-            val = _format_schema(val)
+            val = _format_schema(val, allow_undefined_objects=allow_undefined_objects)
         elif key == "properties":
-            val = {k: _format_schema(v) for k, v in val.items()}
+            val = {
+                k: _format_schema(v, allow_undefined_objects=allow_undefined_objects)
+                for k, v in val.items()
+            }
         result[key] = val
 
     if result.get("enum") and result.get("type") != "STRING":
@@ -335,8 +351,14 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
         result["type"] = "STRING"
         result["enum"] = [str(item) for item in result["enum"]]
 
-    if result.get("type") == "OBJECT" and not result.get("properties"):
-        # An object with undefined properties is not supported by Gemini API.
+    if (
+        not allow_undefined_objects
+        and result.get("type") == "OBJECT"
+        and not result.get("properties")
+    ):
+        # Gemini only fills an object with undefined properties in the tool calls of
+        # normal requests. In structured output it leaves the object empty, and Live
+        # models refuse to call the tool.
         # Fallback to JSON string. This will probably fail for most tools that want it,
         # but we don't have a better fallback strategy so far.
         result["properties"] = {"json": {"type": "STRING"}}
@@ -345,13 +367,17 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
 
 
 def _format_tool(
-    tool: llm.Tool, custom_serializer: Callable[[Any], Any] | None
+    tool: llm.Tool,
+    custom_serializer: Callable[[Any], Any] | None,
+    *,
+    allow_undefined_objects: bool = False,
 ) -> Tool:
     """Format tool specification."""
 
     if tool.parameters.schema:
         parameters = _format_schema(
-            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer)
+            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer),
+            allow_undefined_objects=allow_undefined_objects,
         )
     else:
         parameters = None
@@ -367,15 +393,9 @@ def _format_tool(
     )
 
 
-def _validate_tool_results(value: Any) -> Any:
-    """Recursively convert non-json-serializable types."""
-    if isinstance(value, (dt.time, dt.date)):
-        return value.isoformat()
-    if isinstance(value, list):
-        return [_validate_tool_results(item) for item in value]
-    if isinstance(value, dict):
-        return {k: _validate_tool_results(v) for k, v in value.items()}
-    return value
+def _validate_tool_results(value: JsonObjectType) -> JsonObjectType:
+    """Convert values that the Google SDK cannot serialize, such as dates and objects."""
+    return json_loads_object(json_dumps(value))
 
 
 def _create_google_tool_response_parts(
@@ -454,18 +474,18 @@ def _convert_content(
     )
     details: PartDetails | None = None
 
-    if content.content:
+    if (text := content.content or "") or any(
+        d.part_type == "text" for d in part_details
+    ):
         index = 0
         for details in part_details:
             if details.part_type == "text":
                 if index < details.index:
-                    parts.append(
-                        Part.from_text(text=content.content[index : details.index])
-                    )
+                    parts.append(Part.from_text(text=text[index : details.index]))
                     index = details.index
                 parts.append(
                     Part.from_text(
-                        text=content.content[index : index + details.length],
+                        text=text[index : index + details.length],
                     )
                 )
                 if details.thought_signature:
@@ -473,24 +493,22 @@ def _convert_content(
                         details.thought_signature
                     )
                 index += details.length
-        if index < len(content.content):
-            parts.append(Part.from_text(text=content.content[index:]))
+        if index < len(text):
+            parts.append(Part.from_text(text=text[index:]))
 
-    if content.thinking_content:
+    if (thinking := content.thinking_content or "") or any(
+        d.part_type == "thought" for d in part_details
+    ):
         index = 0
         for details in part_details:
             if details.part_type == "thought":
                 if index < details.index:
-                    parts.append(
-                        Part.from_text(
-                            text=content.thinking_content[index : details.index]
-                        )
-                    )
+                    parts.append(Part.from_text(text=thinking[index : details.index]))
                     parts[-1].thought = True
                     index = details.index
                 parts.append(
                     Part.from_text(
-                        text=content.thinking_content[index : index + details.length],
+                        text=thinking[index : index + details.length],
                     )
                 )
                 parts[-1].thought = True
@@ -499,8 +517,8 @@ def _convert_content(
                         details.thought_signature
                     )
                 index += details.length
-        if index < len(content.thinking_content):
-            parts.append(Part.from_text(text=content.thinking_content[index:]))
+        if index < len(thinking):
+            parts.append(Part.from_text(text=thinking[index:]))
             parts[-1].thought = True
 
     if content.tool_calls:
@@ -527,17 +545,95 @@ def _convert_content(
     return Content(role="model", parts=parts)
 
 
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    """Token usage reported by a Google Generative AI response."""
+
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    thought_tokens: int = 0
+
+    @classmethod
+    def from_generate_content_usage(
+        cls, usage: GenerateContentResponseUsageMetadata
+    ) -> TokenUsage:
+        """Create TokenUsage from generate_content response usage metadata."""
+        return cls(
+            input_tokens=(
+                (usage.prompt_token_count or 0)
+                + (usage.tool_use_prompt_token_count or 0)
+            ),
+            cached_input_tokens=usage.cached_content_token_count or 0,
+            output_tokens=usage.candidates_token_count or 0,
+            thought_tokens=usage.thoughts_token_count or 0,
+        )
+
+    @classmethod
+    def from_live_usage(cls, usage: UsageMetadata) -> TokenUsage:
+        """Create TokenUsage from Live API usage metadata."""
+        return cls(
+            input_tokens=(
+                (usage.prompt_token_count or 0)
+                + (usage.tool_use_prompt_token_count or 0)
+            ),
+            cached_input_tokens=usage.cached_content_token_count or 0,
+            output_tokens=usage.response_token_count or 0,
+            thought_tokens=usage.thoughts_token_count or 0,
+        )
+
+    @classmethod
+    def from_interaction_usage(cls, usage: InteractionUsage) -> TokenUsage:
+        """Create TokenUsage from Interactions API usage metadata."""
+        return cls(
+            input_tokens=(
+                (usage.total_input_tokens or 0) + (usage.total_tool_use_tokens or 0)
+            ),
+            cached_input_tokens=usage.total_cached_tokens or 0,
+            output_tokens=usage.total_output_tokens or 0,
+            thought_tokens=usage.total_thought_tokens or 0,
+        )
+
+
+_DEFAULT_MODELS: dict[str, str] = {
+    "live": LIVE_MODEL,
+    "stt": RECOMMENDED_STT_MODEL,
+    "tts": RECOMMENDED_TTS_MODEL,
+}
+
+
+def get_default_model(subentry_type: str) -> str:
+    """Return the default model for a subentry type."""
+    return _DEFAULT_MODELS.get(subentry_type, RECOMMENDED_CHAT_MODEL)
+
+
+def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
+    """Return the device info for a subentry."""
+    return dr.DeviceInfo(
+        identifiers={(DOMAIN, subentry.subentry_id)},
+        name=subentry.title,
+        manufacturer="Google",
+        model=subentry.data.get(
+            CONF_CHAT_MODEL, get_default_model(subentry.subentry_type)
+        ).split("/")[-1],
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
+
+
 async def _transform_stream(
     chat_log: conversation.ChatLog,
     result: AsyncIterator[GenerateContentResponse],
+    usage_callback: Callable[[TokenUsage], None] | None = None,
 ) -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
     new_message = True
     part_details: list[PartDetails] = []
+    last_usage: GenerateContentResponseUsageMetadata | None = None
     try:
         async for response in result:
             LOGGER.debug("Received response chunk: %s", response)
 
             if (usage := response.usage_metadata) is not None:
+                last_usage = usage
                 chat_log.async_trace(
                     {
                         "stats": {
@@ -599,17 +695,19 @@ async def _transform_stream(
             for part in response_parts:
                 chunk: conversation.AssistantContentDeltaDict = {}
 
-                if part.text:
+                if part.text is not None:
                     if part.thought:
-                        chunk["thinking_content"] = part.text
                         part_type: Literal["thought", "text"] = "thought"
                         part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
-                        chunk["content"] = part.text
                         part_type = "text"
                         part_index = content_index
                         content_index += len(part.text)
+                    if part.text and part.thought:
+                        chunk["thinking_content"] = part.text
+                    elif part.text:
+                        chunk["content"] = part.text
                     if part.thought_signature:
                         part_details.append(
                             PartDetails(
@@ -639,8 +737,10 @@ async def _transform_stream(
                                 ).decode("utf-8"),
                             )
                         )
+                    tool_call_index += 1
 
-                yield chunk
+                if chunk:
+                    yield chunk
 
         if part_details:
             yield {"native": ContentDetails(part_details=part_details)}
@@ -657,6 +757,9 @@ async def _transform_stream(
             message = type(err).__name__
         error = f"{ERROR_GETTING_RESPONSE}: {message}"
         raise HomeAssistantError(error) from err
+    finally:
+        if last_usage is not None and usage_callback is not None:
+            usage_callback(TokenUsage.from_generate_content_usage(last_usage))
 
 
 class GoogleGenerativeAILLMBaseEntity(Entity):
@@ -666,21 +769,21 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         self,
         entry: GoogleGenerativeAIConfigEntry,
         subentry: ConfigSubentry,
-        default_model: str = RECOMMENDED_CHAT_MODEL,
     ) -> None:
         """Initialize the agent."""
         self.entry = entry
         self.subentry = subentry
-        self.default_model = default_model
+        self.default_model = get_default_model(subentry.subentry_type)
         self._attr_name = subentry.title
         self._genai_client = entry.runtime_data
         self._attr_unique_id = subentry.subentry_id
-        self._attr_device_info = dr.DeviceInfo(
-            identifiers={(DOMAIN, subentry.subentry_id)},
-            name=subentry.title,
-            manufacturer="Google",
-            model=subentry.data.get(CONF_CHAT_MODEL, default_model).split("/")[-1],
-            entry_type=dr.DeviceEntryType.SERVICE,
+        self._attr_device_info = get_device_info(subentry)
+
+    @callback
+    def _async_report_usage(self, usage: TokenUsage) -> None:
+        """Send token usage to the diagnostic sensors of this subentry."""
+        async_dispatcher_send(
+            self.hass, SIGNAL_USAGE.format(self.subentry.subentry_id), usage
         )
 
     async def _async_handle_chat_log(
@@ -696,7 +799,11 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         tools: ToolListUnion | None = None
         if chat_log.llm_api:
             tools = [
-                _format_tool(tool, chat_log.llm_api.custom_serializer)
+                _format_tool(
+                    tool,
+                    chat_log.llm_api.custom_serializer,
+                    allow_undefined_objects=True,
+                )
                 for tool in chat_log.llm_api.tools
             ]
 
@@ -828,7 +935,11 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
                         content
                         async for content in chat_log.async_add_delta_content_stream(
                             self.entity_id,
-                            _transform_stream(chat_log, chat_response_generator),
+                            _transform_stream(
+                                chat_log,
+                                chat_response_generator,
+                                self._async_report_usage,
+                            ),
                         )
                         if isinstance(content, conversation.ToolResultContent)
                     ]

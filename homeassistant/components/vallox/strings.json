@@ -1,10 +1,8 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "unique_id_mismatch": "The Vallox unit at this address could not be matched to this entry. Check the address. If it is correct, remove the entry and add the unit again."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -142,6 +140,12 @@
     }
   },
   "exceptions": {
+    "different_unit": {
+      "message": "The Vallox unit at {host} is not the one that was originally set up. If your unit has a new address, reconfigure this entry. If you replaced your unit, remove this entry and add the new one."
+    },
+    "duplicate_entry": {
+      "message": "This unit is already set up in the entry for {host}. Remove one of the two entries. If you keep this one, reload it afterwards."
+    },
     "failed_to_set_fan_speed_for_profile": {
       "message": "Failed to set fan speed to {fan_speed}% for profile {profile}"
     },
@@ -162,6 +166,9 @@
     },
     "preset_without_fan_speed": {
       "message": "The {preset_mode} preset has no fan speed setting"
+    },
+    "unknown_unit": {
+      "message": "The Vallox unit at {host} could not be matched to this entry. If your unit has a new address, change it back to {host}. If that is not possible, or if you replaced your unit, remove this entry and add your unit again."
     }
   },
   "issues": {

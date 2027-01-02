@@ -63,6 +63,11 @@ from . import API_ERROR_500, CLIENT_ERROR_API_KEY_INVALID
 
 def get_models_pager():
     """Return a generator that yields the models."""
+    model_35_flash_lite = Mock(
+        supported_actions=["generateContent"],
+    )
+    model_35_flash_lite.name = "models/gemini-3.5-flash-lite"
+
     model_25_flash = Mock(
         supported_actions=["generateContent"],
     )
@@ -94,6 +99,7 @@ def get_models_pager():
     model_38_flash_tts.name = "models/gemini-3.8-flash-tts"
 
     async def models_pager():
+        yield model_35_flash_lite
         yield model_25_flash
         yield model_20_flash
         yield model_15_flash
@@ -1123,9 +1129,8 @@ async def test_sampling_options_model_switch_and_reset(
     config = mock_genai_transport.call_args.kwargs["http_request"].data[
         "generationConfig"
     ]
-    assert config["temperature"] == 1.0
-    assert config["topP"] == RECOMMENDED_TOP_P
-    assert config["topK"] == RECOMMENDED_TOP_K
+    assert not {"temperature", "topP", "topK"}.intersection(config)
+    assert config["thinkingConfig"] == default
 
 
 @pytest.mark.usefixtures("mock_init_component")

@@ -71,7 +71,7 @@ class MatterConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Matter."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Set up flow instance."""
@@ -309,7 +309,7 @@ class MatterConfigFlow(ConfigFlow, domain=DOMAIN):
         if addon_info.state is AddonState.RUNNING:
             return await self.async_step_finish_addon_setup()
 
-        if addon_info.state is AddonState.NOT_RUNNING:
+        if addon_info.state in (AddonState.NOT_RUNNING, AddonState.STARTING):
             return await self.async_step_start_addon()
 
         return await self.async_step_install_addon()

@@ -2,7 +2,9 @@
 
 from datetime import timedelta
 
+from e3dc_ess_modbus import WallboxControl
 from e3dc_ess_modbus.model import register
+from e3dc_ess_modbus.wallbox import WALLBOX_0_CTRL
 from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import IllegalDataAddressError
 from modbus_connection.mock import MockModbusUnit
@@ -125,7 +127,7 @@ async def test_sensor_follows_poll(
     ("holding", "entity_ids"),
     [
         pytest.param(
-            {40088: 0},  # No wallbox available
+            {WALLBOX_0_CTRL: 0},  # No wallbox available
             [
                 WALLBOX_POWER,
                 "sensor.e3_dc_s10_x_wallbox_solar_power",
@@ -274,7 +276,7 @@ def _part_devices(
             {
                 40113: 4,  # Power meter slot 2 measures external consumption
                 41052: 2302,  # Inverter slot 1 voltage L1, in 0.1 V
-                40090: 0b1,  # Wallbox 2 available
+                WALLBOX_0_CTRL + 2: WallboxControl.AVAILABLE,
             },
             {
                 "power_meter_2": ("Power meter 2", "via"),
@@ -339,8 +341,8 @@ async def test_part_devices(
             id="grid_meter",
         ),
         pytest.param(
-            {40088: 0},  # No wallbox available
-            {40088: 0b1},  # Wallbox 0 available
+            {WALLBOX_0_CTRL: 0},  # No wallbox available
+            {WALLBOX_0_CTRL: WallboxControl.AVAILABLE},
             timedelta(seconds=SCAN_INTERVAL),
             WALLBOX_POWER,
             id="wallbox",
@@ -397,7 +399,7 @@ async def test_added_when_reported(
         ),
         pytest.param(
             {},
-            {40088: 0},  # No wallbox available
+            {WALLBOX_0_CTRL: 0},  # No wallbox available
             WALLBOX_POWER,
             id="wallbox",
         ),

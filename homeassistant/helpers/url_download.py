@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from functools import partial
 import io
 import logging
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -43,7 +44,7 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_REDIRECTS = 5
 
 # Stay on when there is no total timeout, so a stalled server still fails
-_CONNECT_TIMEOUT = 10.0
+_CONNECT_TIMEOUT = 30.0
 _READ_TIMEOUT = 30.0
 _CHUNK_SIZE = 64 * 1024
 _PATH_SEPARATORS = re.compile(r"[/\\]")
@@ -51,6 +52,7 @@ _MAX_PATH_DECODES = 5
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_MEDIA_TYPES = ("image/", "video/", "audio/")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -99,6 +101,12 @@ class DownloadOptions:
     An entry that ends with "/" allows the whole type, for example "image/".
     Other entries must match exactly, for example "application/pdf".
     """
+    add_file_extension: bool = True
+    """Add the extension of an image, video or audio type to a file name without one.
+
+    Turn it off to keep the file name as the server gives it, for example when
+    users already expect the names of saved files.
+    """
     allowlist_warn_only: bool = False
     """Download URLs that aren't in allowlist_external_urls, for a deprecation period.
 
@@ -131,6 +139,8 @@ class DownloadInfo:
 
     Path parts, non-printable characters and surrounding spaces are removed.
     The name can still start with a dot or be too long for a file system.
+    With DownloadOptions.add_file_extension, a name without an extension gets
+    the extension of an image, video or audio content type.
     """
     size: int
     """The number of bytes received."""
@@ -268,6 +278,21 @@ class DownloadContentTypeError(DownloadError):
             url,
             content_type=content_type or "none",
         )
+
+
+def add_file_extension(name: str, content_type: str | None) -> str:
+    """Return the name with the extension of an image, video or audio type.
+
+    A name that already has an extension, and a name for another content type,
+    is returned unchanged.
+    """
+    if (
+        os.path.splitext(name)[1]
+        or content_type is None
+        or not content_type.lower().startswith(_MEDIA_TYPES)
+    ):
+        return name
+    return name + (mimetypes.guess_extension(content_type, strict=False) or "")
 
 
 async def async_download_url(
@@ -625,10 +650,13 @@ async def _async_read_response(
         if size > max_size:
             raise DownloadTooLargeError(url, max_size)
         await write(chunk)
+    filename = _response_file_name(response)
+    if filename is not None and options.add_file_extension:
+        filename = add_file_extension(filename, content_type)
     return DownloadInfo(
         url=str(url.with_user(None)),
         content_type=content_type,
-        filename=_response_file_name(response),
+        filename=filename,
         size=size,
     )
 

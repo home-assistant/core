@@ -1677,6 +1677,7 @@
       'nodeType': 0,
       'productId': 100,
       'productType': 258,
+      'protocol': 0,
       'ready': True,
       'roleType': 5,
       'status': 1,

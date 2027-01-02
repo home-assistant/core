@@ -155,6 +155,8 @@ def mock_myuplink_client(
         client.async_get_device_points.return_value = device_points_fixture
         client.async_get_device_points_json.return_value = load_device_points_jv_file
 
+        client.async_get_smart_home_mode.return_value = {"smartHomeMode": "Normal"}
+
         yield client
 
 

@@ -9,6 +9,7 @@ from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp import ClientError
 from tesla_fleet_api.const import VehicleDataEndpoint
 from tesla_fleet_api.exceptions import (
     Forbidden,
@@ -27,6 +28,7 @@ from tesla_fleet_api.router import (
     merge_live_status,
     merge_site_info,
 )
+from tesla_fleet_api.tesla.charging import ChargingSession
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallClient,
     PowerwallEnergySite,
@@ -74,6 +76,9 @@ def _get_retry_after(e: TeslaFleetError) -> float:
 VEHICLE_INTERVAL = timedelta(seconds=60)
 VEHICLE_WAIT = timedelta(minutes=15)
 METADATA_INTERVAL = timedelta(hours=1)
+CHARGING_HISTORY_INTERVAL = timedelta(hours=6)
+# A failed read makes the sensors unavailable, so do not wait for the next interval.
+CHARGING_HISTORY_RETRY_AFTER = timedelta(minutes=15).total_seconds()
 # A paired Powerwall's LAN gateway is not on the stream, so it is polled: the
 # live document every 5s and the slower-changing config.json every 30s.
 ENERGY_LIVE_INTERVAL = timedelta(seconds=5)
@@ -84,6 +89,7 @@ ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD = 3
 ENERGY_CONFIG_INTERVAL = timedelta(seconds=30)
 LOCAL_STATUS_INTERVAL = timedelta(seconds=10)
 LOCAL_COMPONENTS_INTERVAL = timedelta(seconds=30)
+LOCAL_CONFIG_INTERVAL = timedelta(minutes=10)
 # Teslemetry streams live_status after each 30s poll of the site, so this long
 # without one on a connected stream means Tesla stopped answering for it.
 ENERGY_LIVE_STREAM_TIMEOUT = timedelta(minutes=5)
@@ -163,6 +169,78 @@ class TeslemetryMetadataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from e
 
         return data
+
+
+class TeslemetryChargingHistoryCoordinator(
+    DataUpdateCoordinator[dict[str, list[ChargingSession]] | None]
+):
+    """Coordinator to poll the Supercharger history of the account."""
+
+    config_entry: TeslemetryConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TeslemetryConfigEntry,
+        teslemetry: Teslemetry,
+        vins: set[str],
+    ) -> None:
+        """Initialize Teslemetry Charging History coordinator."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name="Teslemetry Charging History",
+            update_interval=CHARGING_HISTORY_INTERVAL,
+        )
+        self.teslemetry = teslemetry
+        self.vins = vins
+
+    @override
+    async def _async_update_data(self) -> dict[str, list[ChargingSession]]:
+        """Fetch all Supercharger sessions, newest first, grouped by VIN."""
+        try:
+            sessions = await async_call_with_token_refresh(
+                self.hass,
+                self.config_entry,
+                self.teslemetry.charging.sessions_history,
+            )
+        except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
+            raise ConfigEntryAuthFailed from e
+        except Forbidden as e:
+            # The vehicle coordinator owns the missing_scopes repair and would
+            # clear one created here on its next poll.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed_missing_scopes",
+            ) from e
+        except (RateLimited, ServiceUnavailable, GatewayTimeout) as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"message": e.message},
+                retry_after=_get_retry_after(e),
+            ) from e
+        except TeslaFleetError as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"message": e.message},
+                retry_after=CHARGING_HISTORY_RETRY_AFTER,
+            ) from e
+        except (ClientError, TimeoutError) as e:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="not_ready_connection_error",
+                retry_after=CHARGING_HISTORY_RETRY_AFTER,
+            ) from e
+
+        # The history can include vehicles that have left the account.
+        grouped: dict[str, list[ChargingSession]] = {vin: [] for vin in self.vins}
+        for session in sessions:
+            if session.vin in grouped:
+                grouped[session.vin].append(session)
+        return grouped
 
 
 class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -840,3 +918,28 @@ class TeslemetryLocalComponentsCoordinator(TeslemetryLocalCoordinator[dict[str, 
     async def _async_fetch(self) -> dict[str, Any]:
         """Fetch the gateway components."""
         return await self.client.get_components()
+
+
+class TeslemetryLocalConfigCoordinator(TeslemetryLocalCoordinator[dict[str, Any]]):
+    """Class to poll the configuration of a locally paired Powerwall gateway."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: TeslemetryConfigEntry,
+        client: PowerwallClient,
+        site_id: int,
+    ) -> None:
+        """Initialize the local Powerwall configuration coordinator."""
+        super().__init__(
+            hass,
+            config_entry,
+            client,
+            f"Teslemetry Powerwall Config {site_id}",
+            LOCAL_CONFIG_INTERVAL,
+        )
+
+    @override
+    async def _async_fetch(self) -> dict[str, Any]:
+        """Fetch the gateway configuration."""
+        return await self.client.get_config()

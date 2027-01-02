@@ -24,6 +24,129 @@
     'type': 'object',
   })
 # ---
+# name: test_exposed_entities_tools_schema[homeassistant__expose_entities]
+  dict({
+    'annotations': dict({
+      'destructive': True,
+      'idempotent': True,
+      'open_world': True,
+      'read_only': False,
+    }),
+    'description': "Expose entities to voice assistants, or stop exposing them. An assistant can see and control the entities that are exposed to it, so only change this when the user asks for it. Do not expose locks, alarms, garage doors or other security devices unless the user names them. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Link. Returns the entity IDs that changed.",
+    'parameters': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'assistants': dict({
+          'items': dict({
+            'enum': list([
+              'cloud.alexa',
+              'cloud.google_assistant',
+              'conversation',
+            ]),
+            'type': 'string',
+          }),
+          'minItems': 1,
+          'type': 'array',
+        }),
+        'entity_ids': dict({
+          'items': dict({
+            'type': 'string',
+          }),
+          'minItems': 1,
+          'type': 'array',
+        }),
+        'should_expose': dict({
+          'description': 'True to expose the entities, false to stop exposing them.',
+          'type': 'boolean',
+        }),
+      }),
+      'required': list([
+        'entity_ids',
+        'assistants',
+        'should_expose',
+      ]),
+      'type': 'object',
+    }),
+    'title': 'Expose entities',
+  })
+# ---
+# name: test_exposed_entities_tools_schema[homeassistant__get_exposed_entities]
+  dict({
+    'annotations': dict({
+      'destructive': False,
+      'idempotent': True,
+      'open_world': False,
+      'read_only': True,
+    }),
+    'description': "Get the entities that are exposed to the voice assistants. An assistant can only see and control the entities that are exposed to it. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Link. Returns the exposed entity IDs of each assistant, and 'expose_new', which tells if Home Assistant exposes new entities of common types to that assistant. The result uses each entity's stored exposure setting, or the default if no setting is stored. An assistant cannot use a disabled entity.",
+    'parameters': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'assistants': dict({
+          'description': 'Only get these assistants (default: all).',
+          'items': dict({
+            'enum': list([
+              'cloud.alexa',
+              'cloud.google_assistant',
+              'conversation',
+            ]),
+            'type': 'string',
+          }),
+          'minItems': 1,
+          'type': 'array',
+        }),
+        'entity_ids': dict({
+          'description': 'Only check these entities. An entity that is not in the result is not exposed.',
+          'items': dict({
+            'type': 'string',
+          }),
+          'minItems': 1,
+          'type': 'array',
+        }),
+      }),
+      'type': 'object',
+    }),
+    'title': 'Get exposed entities',
+  })
+# ---
+# name: test_exposed_entities_tools_schema[homeassistant__set_expose_new_entities]
+  dict({
+    'annotations': dict({
+      'destructive': True,
+      'idempotent': True,
+      'open_world': True,
+      'read_only': False,
+    }),
+    'description': "Set if Home Assistant exposes new entities of common types, like lights and switches, to voice assistants. This also changes the existing entities without a stored exposure setting, not only new entities, so only change it when the user asks for it. Use homeassistant__get_exposed_entities before and after to see what changes. 'conversation' is Assist. 'cloud.alexa' and 'cloud.google_assistant' are Alexa and Google Assistant through Home Assistant Link. Returns the assistants that changed.",
+    'parameters': dict({
+      'additionalProperties': False,
+      'properties': dict({
+        'assistants': dict({
+          'items': dict({
+            'enum': list([
+              'cloud.alexa',
+              'cloud.google_assistant',
+              'conversation',
+            ]),
+            'type': 'string',
+          }),
+          'minItems': 1,
+          'type': 'array',
+        }),
+        'expose_new': dict({
+          'description': 'True to expose new entities, false to stop exposing them.',
+          'type': 'boolean',
+        }),
+      }),
+      'required': list([
+        'assistants',
+        'expose_new',
+      ]),
+      'type': 'object',
+    }),
+    'title': 'Set expose new entities',
+  })
+# ---
 # name: test_get_live_context_schema
   dict({
     'additionalProperties': False,

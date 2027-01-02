@@ -1,18 +1,27 @@
 """Sensor platform for Teslemetry integration."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import partial
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.charging import ChargingSession
 from tesla_fleet_api.tesla.powerwall import (
+    PV_STRING_STATES,
+    BatteryUnit,
+    BatteryUnitReadings,
+    battery_unit_readings,
     component_float,
     current_power,
+    pv_power,
     pv_string_current,
+    pv_string_state,
+    site_info,
 )
 from teslemetry_stream import TeslemetryStream, TeslemetryStreamVehicle
 from teslemetry_stream.const import CreditsEvent
@@ -32,6 +41,7 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
+    UnitOfFrequency,
     UnitOfLength,
     UnitOfPower,
     UnitOfPressure,
@@ -39,21 +49,29 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 from homeassistant.util.variance import ignore_variance
 
-from .const import ENERGY_HISTORY_FIELDS
-from .coordinator import PERIOD_START, WALL_CONNECTOR_TOTALS
+from .const import CHARGE_STATES, ENERGY_HISTORY_FIELDS
+from .coordinator import (
+    PERIOD_START,
+    WALL_CONNECTOR_TOTALS,
+    TeslemetryChargingHistoryCoordinator,
+)
 from .entity import (
+    TeslemetryChargingHistoryEntity,
     TeslemetryEnergyHistoryEntity,
     TeslemetryEnergyInfoEntity,
     TeslemetryEnergyLiveEntity,
     TeslemetryEnergyLocalComponentsEntity,
+    TeslemetryEnergyLocalConfigEntity,
     TeslemetryEnergyLocalStatusEntity,
+    TeslemetryEnergyLocalUnitEntity,
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
     TeslemetryWallConnectorEntity,
@@ -85,15 +103,6 @@ BMS_STATES = {
     "Weld": "weld",
     "Test": "test",
     "SNA": "system_not_available",
-}
-
-CHARGE_STATES = {
-    "Starting": "starting",
-    "Charging": "charging",
-    "Stopped": "stopped",
-    "Complete": "complete",
-    "Disconnected": "disconnected",
-    "NoPower": "no_power",
 }
 
 DRIVE_INVERTER_STATES = {
@@ -614,6 +623,17 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetryVehicleSensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryVehicleSensorEntityDescription(
+        key="ac_charging_power",
+        streaming_listener=lambda vehicle, callback: vehicle.listen_ACChargerPower(
+            callback
+        ),
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        device_class=SensorDeviceClass.POWER,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
@@ -1751,6 +1771,24 @@ ENERGY_LOCAL_COMPONENTS_DESCRIPTIONS: tuple[
         )
         for string in PV_STRINGS
     ),
+    *(
+        TeslemetryLocalSensorEntityDescription(
+            key=f"pv_string_{string.lower()}_state",
+            value_fn=partial(pv_string_state, string=string),
+            options=list(PV_STRING_STATES),
+            device_class=SensorDeviceClass.ENUM,
+        )
+        for string in PV_STRINGS
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="pv_power",
+        value_fn=pv_power,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+    ),
 )
 
 
@@ -1783,6 +1821,194 @@ ENERGY_LOCAL_STATUS_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, 
         suggested_display_precision=2,
         device_class=SensorDeviceClass.POWER,
         entity_registry_enabled_default=False,
+    ),
+)
+
+
+ENERGY_LOCAL_CONFIG_DESCRIPTIONS: tuple[TeslemetryLocalSensorEntityDescription, ...] = (
+    TeslemetryLocalSensorEntityDescription(
+        key="grid_code",
+        value_fn=lambda data: site_info(data).grid_code,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="country",
+        value_fn=lambda data: site_info(data).country,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalSensorEntityDescription(
+        key="distributor",
+        value_fn=lambda data: site_info(data).distributor,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class TeslemetryLocalUnitSensorEntityDescription(SensorEntityDescription):
+    """Describes a Teslemetry sensor of one battery unit read from the local gateway."""
+
+    value_fn: Callable[[BatteryUnitReadings], StateType]
+
+
+ENERGY_LOCAL_UNIT_DESCRIPTIONS: tuple[
+    TeslemetryLocalUnitSensorEntityDescription, ...
+] = (
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="energy_remaining",
+        value_fn=lambda readings: readings.energy_remaining,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="full_pack_energy",
+        value_fn=lambda readings: readings.full_pack_energy,
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="percentage_charged",
+        value_fn=lambda readings: readings.percentage_charged,
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="battery_power",
+        value_fn=lambda readings: readings.battery_power,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="ac_power",
+        value_fn=lambda readings: readings.ac_power,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="ac_voltage_ab",
+        value_fn=lambda readings: readings.ac_voltage_ab,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="ac_voltage_an",
+        value_fn=lambda readings: readings.ac_voltage_an,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="ac_voltage_bn",
+        value_fn=lambda readings: readings.ac_voltage_bn,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="ac_frequency",
+        value_fn=lambda readings: readings.ac_frequency,
+        device_class=SensorDeviceClass.FREQUENCY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfFrequency.HERTZ,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="pch_firmware",
+        value_fn=lambda readings: readings.pch_firmware,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    TeslemetryLocalUnitSensorEntityDescription(
+        key="pws_firmware",
+        value_fn=lambda readings: readings.pws_firmware,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
+def _total(values: Iterable[float | None]) -> float:
+    """Return the exact decimal sum of the known values."""
+    return float(sum(Decimal(str(value)) for value in values if value is not None))
+
+
+def _only_cost(session: ChargingSession) -> tuple[str, float] | tuple[None, None]:
+    """Return the currency and cost of a session billed in exactly one currency."""
+    return (
+        next(iter(session.costs.items())) if len(session.costs) == 1 else (None, None)
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class TeslemetryLastSuperchargerSensorEntityDescription(SensorEntityDescription):
+    """Describes a sensor of the most recent Supercharger session."""
+
+    value_fn: Callable[[ChargingSession], StateType | datetime]
+    unit_fn: Callable[[ChargingSession], str | None] | None = None
+
+
+SUPERCHARGER_COST_PREFIX = "supercharger_cost_"
+SUPERCHARGER_ENERGY_DESCRIPTION = SensorEntityDescription(
+    key="supercharger_energy",
+    device_class=SensorDeviceClass.ENERGY,
+    # A corrected invoice can lower the total.
+    state_class=SensorStateClass.TOTAL,
+    native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+    suggested_display_precision=2,
+)
+LAST_SUPERCHARGER_DESCRIPTIONS: tuple[
+    TeslemetryLastSuperchargerSensorEntityDescription, ...
+] = (
+    TeslemetryLastSuperchargerSensorEntityDescription(
+        key="last_supercharger_session",
+        # Tesla's times are UTC when they carry no offset.
+        value_fn=lambda session: (
+            stop.replace(tzinfo=stop.tzinfo or dt_util.UTC)
+            if (stop := session.charge_stop_date_time)
+            else None
+        ),
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    TeslemetryLastSuperchargerSensorEntityDescription(
+        key="last_supercharger_energy",
+        value_fn=lambda session: session.energy,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLastSuperchargerSensorEntityDescription(
+        key="last_supercharger_cost",
+        value_fn=lambda session: _only_cost(session)[1],
+        unit_fn=lambda session: _only_cost(session)[0],
+        device_class=SensorDeviceClass.MONETARY,
+        suggested_display_precision=2,
+    ),
+    TeslemetryLastSuperchargerSensorEntityDescription(
+        key="last_supercharger_location",
+        value_fn=lambda session: session.site_location_name,
     ),
 )
 
@@ -1906,6 +2132,33 @@ async def async_setup_entry(
         or description.value_fn(coordinator.data) is not None
     )
 
+    entities.extend(
+        TeslemetryEnergyLocalConfigSensorEntity(energysite, description)
+        for energysite in entry.runtime_data.energysites
+        if (config_coordinator := energysite.local_config_coordinator)
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+        # Without a first config, add every sensor so they recover with the gateway.
+        if config_coordinator.data is None
+        or description.value_fn(config_coordinator.data) is not None
+    )
+
+    # A paired site keeps its subentry while its gateway is unreachable.
+    unpaired_unique_ids = {
+        f"{energysite.id}-{description.key}"
+        for energysite in entry.runtime_data.energysites
+        if energysite.subentry_id is None
+        for description in ENERGY_LOCAL_CONFIG_DESCRIPTIONS
+    }
+    entity_registry = er.async_get(hass)
+    # Another account's entry can own the sensors of a site they share.
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.domain == Platform.SENSOR and entity.unique_id in unpaired_unique_ids:
+            entity_registry.async_remove(entity.entity_id)
+
+    for energysite in entry.runtime_data.energysites:
+        if energysite.local_components_coordinator is not None:
+            _async_add_local_unit_sensors(entry, energysite, async_add_entities)
+
     if entry.runtime_data.stream is not None:
         entities.extend(
             (
@@ -1918,6 +2171,14 @@ async def async_setup_entry(
             )
         )
 
+    history_coordinator = entry.runtime_data.charging_history_coordinator
+    if history_coordinator is not None:
+        entities.extend(
+            _async_setup_supercharger_sensors(
+                hass, entry, history_coordinator, async_add_entities
+            )
+        )
+
     async_remove_stale_vehicle_entities(
         hass,
         entry.entry_id,
@@ -1926,6 +2187,204 @@ async def async_setup_entry(
         {entity.unique_id for entity in entities if entity.unique_id},
     )
     async_add_entities(entities)
+
+
+def _supercharger_sensors(
+    vehicle: TeslemetryVehicleData,
+    coordinator: TeslemetryChargingHistoryCoordinator,
+    currencies: set[str],
+    seed_zero: bool = False,
+) -> list[SensorEntity]:
+    """Return every Supercharger sensor of a vehicle billed in these currencies."""
+    return [
+        TeslemetrySuperchargerEnergySensorEntity(vehicle, coordinator),
+        *(
+            TeslemetryLastSuperchargerSensorEntity(vehicle, coordinator, description)
+            for description in LAST_SUPERCHARGER_DESCRIPTIONS
+        ),
+        *(
+            TeslemetrySuperchargerCostSensorEntity(
+                vehicle, coordinator, currency, seed_zero
+            )
+            for currency in sorted(currencies)
+        ),
+    ]
+
+
+@callback
+def _async_setup_supercharger_sensors(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    coordinator: TeslemetryChargingHistoryCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> list[SensorEntity]:
+    """Return the registered Supercharger sensors, and add others as reads reveal them."""
+    vehicles = entry.runtime_data.vehicles
+    registered = {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if entity.domain == Platform.SENSOR
+    }
+    known: list[SensorEntity] = []
+    for vehicle in vehicles:
+        cost_prefix = f"{vehicle.vin}-{SUPERCHARGER_COST_PREFIX}"
+        currencies = {
+            unique_id.removeprefix(cost_prefix)
+            for unique_id in registered
+            if unique_id.startswith(cost_prefix)
+        }
+        known.extend(
+            sensor
+            for sensor in _supercharger_sensors(vehicle, coordinator, currencies)
+            if sensor.unique_id in registered
+        )
+    added = {sensor.unique_id for sensor in known}
+
+    @callback
+    def add_sensors() -> None:
+        if coordinator.data is None:
+            return
+        sensors: list[SensorEntity] = []
+        for vehicle in vehicles:
+            # Existing history is a starting point, but the first cost of a vehicle
+            # that is already tracked counts from zero.
+            tracked = f"{vehicle.vin}-{SUPERCHARGER_ENERGY_DESCRIPTION.key}" in added
+            if sessions := coordinator.data[vehicle.vin]:
+                sensors.extend(
+                    _supercharger_sensors(
+                        vehicle,
+                        coordinator,
+                        {
+                            currency
+                            for session in sessions
+                            for currency in session.costs
+                        },
+                        seed_zero=tracked,
+                    )
+                )
+            else:
+                sensors.append(
+                    TeslemetrySuperchargerEnergySensorEntity(vehicle, coordinator)
+                )
+        new = [sensor for sensor in sensors if sensor.unique_id not in added]
+        added.update(sensor.unique_id for sensor in new)
+        if new:
+            async_add_entities(new)
+
+    # This also keeps the coordinator polling while no sensor exists yet.
+    entry.async_on_unload(coordinator.async_add_listener(add_sensors))
+    return known
+
+
+class TeslemetrySuperchargerEnergySensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Lifetime energy billed in kWh at Superchargers for a vehicle."""
+
+    entity_description = SUPERCHARGER_ENERGY_DESCRIPTION
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(data, coordinator, self.entity_description.key)
+
+    @property
+    @override
+    def native_value(self) -> float:
+        """Return the energy of all sessions."""
+        return _total(session.energy for session in self.sessions)
+
+
+class TeslemetrySuperchargerCostSensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """Lifetime Supercharger cost in one currency for a vehicle."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+        currency: str,
+        seed_zero: bool,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(
+            data, coordinator, f"{SUPERCHARGER_COST_PREFIX}{currency.lower()}"
+        )
+        self._currency = currency.upper()
+        self._seed_zero = seed_zero
+        self._attr_translation_key = "supercharger_cost"
+        self._attr_translation_placeholders = {"currency": self._currency}
+        self._attr_native_unit_of_measurement = self._currency
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Replace a seeded zero once it has been written as the first state."""
+        await super().async_added_to_hass()
+        if self._seed_zero:
+            # Statistics count from the first state, so without a zero they would
+            # miss the first session billed in this currency.
+            handle = self.hass.loop.call_soon(self._async_finish_seed)
+            self.async_on_remove(handle.cancel)
+
+    @callback
+    def _async_finish_seed(self) -> None:
+        """Write the cost over the seeded zero."""
+        self._seed_zero = False
+        self.async_write_ha_state()
+
+    @property
+    @override
+    def native_value(self) -> float:
+        """Return the cost of all sessions billed in this currency."""
+        if self._seed_zero:
+            return 0.0
+        return _total(session.costs.get(self._currency) for session in self.sessions)
+
+
+class TeslemetryLastSuperchargerSensorEntity(
+    TeslemetryChargingHistoryEntity, SensorEntity
+):
+    """A value of the most recent Supercharger session of a vehicle."""
+
+    entity_description: TeslemetryLastSuperchargerSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryVehicleData,
+        coordinator: TeslemetryChargingHistoryCoordinator,
+        description: TeslemetryLastSuperchargerSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, coordinator, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType | datetime:
+        """Return the value of the most recent session."""
+        if not self.sessions:
+            return None
+        return self.entity_description.value_fn(self.sessions[0])
+
+    @property
+    @override
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the unit, which is the currency of the session for a cost."""
+        if self.entity_description.unit_fn is None:
+            return self.entity_description.native_unit_of_measurement
+        return (
+            self.entity_description.unit_fn(self.sessions[0]) if self.sessions else None
+        )
 
 
 class TeslemetryStreamSensorEntity(TeslemetryVehicleStreamEntity, RestoreSensor):
@@ -2157,6 +2616,29 @@ class TeslemetryEnergyInfoSensorEntity(TeslemetryEnergyInfoEntity, SensorEntity)
         self._attr_native_value = self._value
 
 
+class TeslemetryEnergyLocalConfigSensorEntity(
+    TeslemetryEnergyLocalConfigEntity, SensorEntity
+):
+    """Teslemetry energy sensor read from the local gateway configuration."""
+
+    entity_description: TeslemetryLocalSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        description: TeslemetryLocalSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        super().__init__(data, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        return self.entity_description.value_fn(self.coordinator.data)
+
+
 class TeslemetryEnergyHistorySensorEntity(TeslemetryEnergyHistoryEntity, SensorEntity):
     """Base class for Tesla Fleet energy site metric sensors."""
 
@@ -2230,6 +2712,93 @@ class TeslemetryEnergyLocalSensorEntity(
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)
+
+
+@callback
+def _async_add_local_unit_sensors(
+    entry: TeslemetryConfigEntry,
+    energysite: TeslemetryEnergyData,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add the sensors of each battery unit as the local gateway reports them."""
+    status = energysite.local_status_coordinator
+    components = energysite.local_components_coordinator
+    if TYPE_CHECKING:
+        assert status
+        assert components
+    added: set[tuple[str, str]] = set()
+    unsubscribes: list[CALLBACK_TYPE] = []
+
+    @callback
+    def stop_status_polling() -> None:
+        while unsubscribes:
+            unsubscribes.pop()()
+
+    @callback
+    def add_sensors() -> None:
+        if (
+            not components.last_update_success
+            or (units := energysite.match_battery_units()) is None
+        ):
+            return
+        stop_status_polling()
+        sensors: list[TeslemetryEnergyLocalUnitSensorEntity] = []
+        for unit_id, unit in units.items():
+            readings = battery_unit_readings(components.data, unit)
+            for description in ENERGY_LOCAL_UNIT_DESCRIPTIONS:
+                key = (unit_id, description.key)
+                if key not in added and description.value_fn(readings) is not None:
+                    added.add(key)
+                    sensors.append(
+                        TeslemetryEnergyLocalUnitSensorEntity(
+                            energysite, unit_id, unit, description
+                        )
+                    )
+        if sensors:
+            async_add_entities(sensors, config_subentry_id=energysite.subentry_id)
+
+    # Listeners run in the order they were added, and the sensors must read a new
+    # order of units only once it is matched.
+    entry.async_on_unload(components.async_add_listener(add_sensors))
+    add_sensors()
+    if energysite.local_battery_units is None:
+        # A coordinator only polls while it has listeners, and the status sensors
+        # are disabled by default.
+        unsubscribes.append(status.async_add_listener(add_sensors))
+        entry.async_on_unload(stop_status_polling)
+
+
+class TeslemetryEnergyLocalUnitSensorEntity(
+    TeslemetryEnergyLocalUnitEntity, SensorEntity
+):
+    """Teslemetry sensor of one battery unit read from the local gateway."""
+
+    entity_description: TeslemetryLocalUnitSensorEntityDescription
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        unit_id: str,
+        unit: BatteryUnit,
+        description: TeslemetryLocalUnitSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        self.entity_description = description
+        self._energysite = data
+        self._unit_id = unit_id
+        super().__init__(data, unit_id, unit, description.key)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the state of the sensor."""
+        # A unit's position in the gateway's lists can change when a battery is added.
+        units = self._energysite.local_battery_units
+        if units is None or (unit := units.get(self._unit_id)) is None:
+            return None
+        return self.entity_description.value_fn(
+            battery_unit_readings(self.coordinator.data, unit)
+        )
 
 
 class TeslemetryCreditBalanceSensor(RestoreSensor):

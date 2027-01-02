@@ -436,7 +436,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         logging.getLogger(f"{__name__}.yaml_collection"), id_manager
     )
     storage_collection = PersonStorageCollection(
-        PersonStore(hass, STORAGE_VERSION, STORAGE_KEY),
+        PersonStore(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN),
         id_manager,
         yaml_collection,
     )

@@ -11,6 +11,7 @@ from qbittorrentapi import (
     LoginFailed,
     SyncMainDataDictionary,
     TorrentInfoList,
+    Unauthorized401Error,
 )
 from qbittorrentapi.torrents import TorrentStatusesT
 
@@ -59,7 +60,7 @@ class QBittorrentDataCoordinator(DataUpdateCoordinator[SyncMainDataDictionary]):
             data, speed_limits_mode = await self.hass.async_add_executor_job(
                 self._fetch_data
             )
-        except (LoginFailed, Forbidden403Error) as exc:
+        except (LoginFailed, Forbidden403Error, Unauthorized401Error) as exc:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="login_error"
             ) from exc
@@ -95,7 +96,7 @@ class QBittorrentDataCoordinator(DataUpdateCoordinator[SyncMainDataDictionary]):
             torrents = await self.hass.async_add_executor_job(
                 lambda: self.client.torrents_info(torrent_filter)
             )
-        except (LoginFailed, Forbidden403Error) as exc:
+        except (LoginFailed, Forbidden403Error, Unauthorized401Error) as exc:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="login_error"
             ) from exc

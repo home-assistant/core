@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, override
+from typing import Any, TypedDict, override
 
 import probatio
 from xknx.telegram.address import DeviceAddressableType
@@ -77,6 +77,14 @@ class KNXSectionFlat(KNXSelectorBase):
         }
 
 
+class RegistryAreaOption(TypedDict, total=False):
+    """Value of KNXAreaSelector - one of both keys."""
+
+    area_id: str
+    # identifier of a space of the project; its area is created if missing
+    area_from_space: str
+
+
 class KNXAreaSelector(KNXSelectorBase):
     """Area picker of a new entity, offering the areas of the project too."""
 
@@ -84,7 +92,6 @@ class KNXAreaSelector(KNXSelectorBase):
     schema = probatio.Schema(
         {
             probatio.Exclusive(CONF_AREA_ID, "area"): str,
-            # identifier of a space of the project; its area is created if missing
             probatio.Exclusive(CONF_AREA_FROM_SPACE, "area"): str,
         }
     )

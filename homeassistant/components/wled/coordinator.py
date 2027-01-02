@@ -271,6 +271,10 @@ class WLEDDataUpdateCoordinator(DataUpdateCoordinator[WLEDDevice]):
                 },
             )
 
+        # The entry can be unloaded while the device responds.
+        if self._shutdown_requested:
+            return device
+
         # The first data is what the entities are set up from.
         previous: WLEDDevice | None = self.data
         if previous is None:

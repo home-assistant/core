@@ -107,29 +107,16 @@ async def test_import(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},
-        data={**IMPORT_DATA, CONF_MONITORED_CONDITIONS: ["uptime"]},
+        data={
+            **IMPORT_DATA,
+            CONF_ENTITY_NAMESPACE: "lab",
+            CONF_MONITORED_CONDITIONS: ["uptime"],
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Wifi"
     assert result["data"] == {CONF_HOST: "192.168.86.1"}
-    assert len(mock_setup_entry.mock_calls) == 1
-
-
-@pytest.mark.usefixtures("mock_default_status_response")
-async def test_import_keeps_entity_namespace(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-) -> None:
-    """Test YAML entity_namespace is stored for entity id migration."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={**IMPORT_DATA, CONF_ENTITY_NAMESPACE: "lab"},
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_ENTITY_NAMESPACE] == "lab"
     assert len(mock_setup_entry.mock_calls) == 1
 
 

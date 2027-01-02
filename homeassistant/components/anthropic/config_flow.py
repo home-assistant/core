@@ -63,7 +63,6 @@ from .const import (
     DEFAULT_CONVERSATION_NAME,
     DOMAIN,
     MIN_THINKING_BUDGET,
-    TOOL_SEARCH_UNSUPPORTED_MODELS,
     PromptCaching,
 )
 from .coordinator import async_create_client
@@ -512,6 +511,10 @@ class ConversationSubentryFlowHandler(ConfigSubentryFlow):
                     default=DEFAULT[CONF_WEB_FETCH_MAX_USES],
                     visible={"field": CONF_WEB_FETCH, "value": True},
                 ): cv.positive_int,
+                probatio.Optional(
+                    CONF_TOOL_SEARCH,
+                    default=DEFAULT[CONF_TOOL_SEARCH],
+                ): bool,
             }
         )
 
@@ -519,14 +522,6 @@ class ConversationSubentryFlowHandler(ConfigSubentryFlow):
         self.options.pop(CONF_WEB_SEARCH_REGION, None)
         self.options.pop(CONF_WEB_SEARCH_COUNTRY, None)
         self.options.pop(CONF_WEB_SEARCH_TIMEZONE, None)
-
-        if not self.model_info.id.startswith(tuple(TOOL_SEARCH_UNSUPPORTED_MODELS)):
-            step_schema[
-                probatio.Optional(
-                    CONF_TOOL_SEARCH,
-                    default=DEFAULT[CONF_TOOL_SEARCH],
-                )
-            ] = bool
 
         if user_input is not None:
             if self.options.get(CONF_THINKING_TYPE) == "enabled" and self.options[

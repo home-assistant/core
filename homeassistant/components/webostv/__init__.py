@@ -91,7 +91,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> N
     )
 
     async def async_on_stop(_event: Event) -> None:
-        """Unregister callbacks and disconnect."""
+        """Cancel the wake check, unregister callbacks and disconnect."""
+        coordinator.async_cancel_wake_check()
         client.clear_state_update_callbacks()
         await client.disconnect()
 

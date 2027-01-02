@@ -1,8 +1,9 @@
 """Representation of Z-Wave thermostats."""
 
-from typing import Any, cast, override
+import asyncio
+from typing import TYPE_CHECKING, Any, cast, override
 
-from zwave_js_server.const import CommandClass
+from zwave_js_server.const import SET_VALUE_SUCCESS, CommandClass
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_CURRENT_TEMP_PROPERTY,
     THERMOSTAT_HUMIDITY_PROPERTY,
@@ -29,18 +30,19 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, EVENT_METADATA_UPDATED
+from .const import DOMAIN, EVENT_METADATA_UPDATED, EVENT_VALUE_UPDATED
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
-from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .entity import ZWaveBaseEntity, ZwaveDiscoveryInfo
 from .helpers import get_value_of_zwave_value
 from .models import (
     FirmwareVersionRange,
-    NewZWaveDiscoverySchema,
     ValueType,
+    ZWaveDiscoverySchema,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
@@ -117,7 +119,7 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_climate(info: NewZwaveDiscoveryInfo) -> None:
+    def async_add_climate(info: ZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Climate."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
@@ -144,11 +146,11 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
-        self._hvac_modes: dict[HVACMode, int | None] = {}
+        self._hvac_modes: dict[HVACMode, int] = {}
         self._hvac_presets: dict[str, int | None] = {}
         self._unit_value: ZwaveValue | None = None
         self._last_hvac_mode_id_before_off: int | None = None
@@ -215,6 +217,9 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self._set_modes_and_presets()
         if self._current_mode and len(self._hvac_presets) > 1:
             self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
+            self._mode_lock = asyncio.Lock()
+            self._writing_mode: int | None = None
+            self._pending_modes: dict[int, int] = {}
         if HVACMode.OFF in self._hvac_modes:
             self._attr_supported_features |= ClimateEntityFeature.TURN_OFF
             # We can only support turn on if we are able to turn the device off,
@@ -247,10 +252,41 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         if event_data["value"].value_id in self.watched_value_ids:
             self.async_write_ha_state()
 
+    @callback
+    def _handle_mode_updated(self, event_data: dict[str, Any]) -> None:
+        """Match delayed reports without discarding a newer request."""
+        if event_data["value"] is not self._current_mode:
+            return
+
+        if TYPE_CHECKING:
+            assert self._current_mode is not None
+        reported = self._current_mode.value
+        target = self._writing_mode
+        if target is None:
+            target = next(reversed(self._pending_modes), None)
+        # Reports can be coalesced. A match confirms the latest target even
+        # if an earlier write requested the same mode. Resume accepts any mode.
+        if reported in self._pending_modes and target not in (
+            reported,
+            ThermostatMode.RESUME_ON,
+        ):
+            if self._pending_modes[reported] > 1:
+                self._pending_modes[reported] -= 1
+            else:
+                del self._pending_modes[reported]
+            return
+
+        self._writing_mode = None
+        self._pending_modes.clear()
+
     @override
     async def async_added_to_hass(self) -> None:
-        """Register metadata listener for watched temperature values."""
+        """Register listeners for mode and temperature metadata updates."""
         await super().async_added_to_hass()
+        if self.supported_features & ClimateEntityFeature.PRESET_MODE:
+            self.async_on_remove(
+                self.info.node.on(EVENT_VALUE_UPDATED, self._handle_mode_updated)
+            )
         self.async_on_remove(
             self.info.node.on(
                 EVENT_METADATA_UPDATED, self._handle_temperature_metadata_updated
@@ -280,7 +316,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     def _set_modes_and_presets(self) -> None:
         """Convert Z-Wave Thermostat modes into Home Assistant modes and presets."""
-        all_modes: dict[HVACMode, int | None] = {}
+        all_modes: dict[HVACMode, int] = {}
         all_presets: dict[str, int | None] = {PRESET_NONE: None}
 
         # Z-Wave uses one list for both modes and presets.
@@ -305,13 +341,26 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self._hvac_presets = all_presets
 
     @property
-    def _current_mode_setpoint_enums(self) -> list[ThermostatSetpointType]:
-        """Return the list of enums that are relevant to the current thermostat mode."""
+    def _current_mode_mapped_setpoint_enums(self) -> list[ThermostatSetpointType]:
+        """Return the setpoint enums the current thermostat mode maps to."""
         if self._current_mode is None or self._current_mode.value is None:
             # Thermostat(valve) with no support for setting a mode
             # is considered heating-only
             return [ThermostatSetpointType.HEATING]
         return THERMOSTAT_MODE_SETPOINT_MAP.get(int(self._current_mode.value), [])
+
+    @property
+    def _current_mode_setpoint_enums(self) -> list[ThermostatSetpointType]:
+        """Return the setpoint enums of the current mode that the device has.
+
+        A mode that maps to two setpoints but only has one of them on the device
+        gets a single target temperature for that setpoint.
+        """
+        return [
+            setpoint_enum
+            for setpoint_enum in self._current_mode_mapped_setpoint_enums
+            if self._setpoint_values[setpoint_enum] is not None
+        ]
 
     @property
     @override
@@ -563,11 +612,25 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
-        if len(self._current_mode_setpoint_enums) == 1:
-            setpoint: ZwaveValue = self._setpoint_value_or_raise(
-                self._current_mode_setpoint_enums[0]
+        setpoint_enums = self._current_mode_setpoint_enums
+        mapped_setpoint_enums = self._current_mode_mapped_setpoint_enums
+        if not setpoint_enums and mapped_setpoint_enums:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="setpoint_not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
             )
+        if len(setpoint_enums) == 1:
+            setpoint: ZwaveValue = self._setpoint_value_or_raise(setpoint_enums[0])
             target_temp: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+            if target_temp is None and len(mapped_setpoint_enums) == 2:
+                # A range mode with one of its two setpoints on the device takes
+                # the bound that belongs to that setpoint
+                target_temp = kwargs.get(
+                    ClimateServiceArgument.TARGET_TEMP_LOW
+                    if setpoint_enums[0] == mapped_setpoint_enums[0]
+                    else ClimateServiceArgument.TARGET_TEMP_HIGH
+                )
             if target_temp is not None:
                 await self._async_set_value(
                     setpoint, self._round_setpoint(setpoint, target_temp)
@@ -595,6 +658,50 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
                     self._round_setpoint(setpoint_high, target_temp_high),
                 )
 
+    def _mode_to_clear_preset(self) -> int | None:
+        """Return the base mode to restore, or None if no write is needed."""
+        if self._pending_modes:
+            pending = next(reversed(self._pending_modes))
+            # Normal modes already clear presets. Resume has no known target.
+            if pending in THERMOSTAT_MODES or pending == ThermostatMode.RESUME_ON:
+                return None
+            hvac_mode = ZW_HVAC_MODE_MAP.get(pending)
+        else:
+            hvac_mode = self.hvac_mode
+
+        if hvac_mode is None or hvac_mode not in self._hvac_modes:
+            hvac_mode = next(m for m in self._hvac_modes if m != HVACMode.OFF)
+        return self._hvac_modes[hvac_mode]
+
+    async def _async_write_mode(self, mode: int | None) -> None:
+        """Write a thermostat mode or clear a preset without publishing guessed state."""
+        if TYPE_CHECKING:
+            assert self._current_mode is not None
+        if not self.supported_features & ClimateEntityFeature.PRESET_MODE:
+            await self._async_set_value(self._current_mode, mode)
+            return
+
+        # A clear must not race the result of the mode write it depends on.
+        async with self._mode_lock:
+            if mode is None:
+                mode = self._mode_to_clear_preset()
+                if mode is None:
+                    return
+
+            self._writing_mode = mode
+            try:
+                result = await self._async_set_value(self._current_mode, mode)
+                # A sleeping node queues the write without returning a result.
+                if self._writing_mode is None or (
+                    result is not None and result.status not in SET_VALUE_SUCCESS
+                ):
+                    return
+                # Count outstanding writes and keep the latest target last.
+                if self._pending_modes or mode != self._current_mode.value:
+                    self._pending_modes[mode] = self._pending_modes.pop(mode, 0) + 1
+            finally:
+                self._writing_mode = None
+
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -607,7 +714,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         # can set it again when turning the device back on.
         if hvac_mode == HVACMode.OFF and self._current_mode.value != ThermostatMode.OFF:
             self._last_hvac_mode_id_before_off = self._current_mode.value
-        await self._async_set_value(self._current_mode, self._hvac_modes[hvac_mode])
+        await self._async_write_mode(self._hvac_modes[hvac_mode])
 
     @override
     async def async_turn_off(self) -> None:
@@ -628,15 +735,13 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         # If the device supports resume, use resume to get to the right mode
         if self._supports_resume:
-            await self._async_set_value(self._current_mode, ThermostatMode.RESUME_ON)
+            await self._async_write_mode(ThermostatMode.RESUME_ON)
             return
 
         # If we have an HVAC mode ID from before the device was turned off, set it to
         # that mode
         if self._last_hvac_mode_id_before_off is not None:
-            await self._async_set_value(
-                self._current_mode, self._last_hvac_mode_id_before_off
-            )
+            await self._async_write_mode(self._last_hvac_mode_id_before_off)
             self._last_hvac_mode_id_before_off = None
             return
 
@@ -656,21 +761,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new target preset mode."""
-        assert self._current_mode is not None
-        if preset_mode == PRESET_NONE:
-            # Try to restore to the (translated) main hvac mode.
-            if (hvac_mode := self.hvac_mode) is None:
-                # Current preset mode doesn't map to a supported HVAC mode.
-                # Pick the first supported non-off mode.
-                hvac_mode = next(
-                    mode for mode in self._hvac_modes if mode != HVACMode.OFF
-                )
-            await self.async_set_hvac_mode(hvac_mode)
-            return
-
-        preset_mode_value = self._hvac_presets[preset_mode]
-
-        await self._async_set_value(self._current_mode, preset_mode_value)
+        await self._async_write_mode(self._hvac_presets[preset_mode])
 
 
 class DynamicCurrentTempClimate(ZWaveClimate):
@@ -680,7 +771,7 @@ class DynamicCurrentTempClimate(ZWaveClimate):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: NewZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo,
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
@@ -711,9 +802,9 @@ DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION = ClimateEntityDescription(
 
 # The device-specific schemas must come before the generic ones, since the
 # generic thermostat mode schema also matches their primary value.
-DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+DISCOVERY_SCHEMAS: list[ZWaveDiscoverySchema] = [
     # Heatit Z-TRM6 / Z-TRM7 (same sensor-mode / endpoint mapping)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x019B},
         product_id={0x3001, 0x3006},
@@ -773,7 +864,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # Heatit Z-TRM3
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x019B},
         product_id={0x0203},
@@ -818,7 +909,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # Heatit Z-TRM2fx
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x019B},
         product_id={0x0202},
@@ -853,7 +944,7 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # Namron 16A Touch Thermostat (4512744 white, 4512745 black)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         manufacturer_id={0x0438},
         product_id={0xD013, 0xD025},
@@ -886,14 +977,14 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=DynamicCurrentTempClimate,
     ),
     # thermostats supporting mode (and optional setpoint)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         primary_value=THERMOSTAT_MODE_SCHEMA,
         entity_description=ClimateEntityDescription(key="thermostat_mode"),
         entity_class=ZWaveClimate,
     ),
     # thermostats supporting setpoint only (and thus not mode)
-    NewZWaveDiscoverySchema(
+    ZWaveDiscoverySchema(
         platform=Platform.CLIMATE,
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.THERMOSTAT_SETPOINT},

@@ -81,7 +81,11 @@ class OverseerrEvent(OverseerrEntity, EventEntity):
         """Subscribe to updates."""
         await super().async_added_to_hass()
         self.async_on_remove(
-            async_dispatcher_connect(self.hass, EVENT_KEY, self._handle_update)
+            async_dispatcher_connect(
+                self.hass,
+                f"{EVENT_KEY}_{self.coordinator.config_entry.entry_id}",
+                self._handle_update,
+            )
         )
 
     async def _handle_update(self, event: dict[str, Any]) -> None:

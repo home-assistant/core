@@ -2,9 +2,10 @@
 
 from datetime import timedelta
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 from aiovlc.exceptions import CommandError, ConnectError
+from aiovlc.model.command import VolumeOutput
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
@@ -12,6 +13,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     SCAN_INTERVAL,
+    MediaPlayerEnqueue,
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
@@ -19,7 +21,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 ENTITY_ID = "media_player.vlc_telnet"
 MEDIA_ATTRIBUTES = (
@@ -52,6 +54,18 @@ MEDIA_ATTRIBUTES = (
             id="volume_set",
         ),
         pytest.param(
+            MediaPlayerService.VOLUME_UP,
+            {},
+            "volup",
+            id="volume_up",
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_DOWN,
+            {},
+            "voldown",
+            id="volume_down",
+        ),
+        pytest.param(
             MediaPlayerService.MEDIA_PLAY,
             {},
             "status",
@@ -77,6 +91,36 @@ MEDIA_ATTRIBUTES = (
             },
             "add",
             id="play_media",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "test.mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD,
+            },
+            "enqueue",
+            id="play_media_enqueue_add",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "test.mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.REPLACE,
+            },
+            "clear",
+            id="play_media_enqueue_replace",
+        ),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "test.mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.REPLACE,
+            },
+            "add",
+            id="play_media_enqueue_replace_add_fails",
         ),
         pytest.param(
             MediaPlayerService.MEDIA_PREVIOUS_TRACK,
@@ -132,6 +176,200 @@ async def test_action_handler_raises_homeassistant_error(
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.parametrize(
+    ("service", "vlc_method", "audio_volume", "volume_level"),
+    [
+        pytest.param(MediaPlayerService.VOLUME_UP, "volup", 151, 0.302, id="up"),
+        pytest.param(MediaPlayerService.VOLUME_DOWN, "voldown", 49, 0.098, id="down"),
+        pytest.param(MediaPlayerService.VOLUME_UP, "volup", 512, 1, id="up_above_max"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_volume_step(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    service: str,
+    vlc_method: str,
+    audio_volume: int,
+    volume_level: float,
+) -> None:
+    """Test volume up and down with VLC volume steps."""
+    getattr(vlc_mock, vlc_method).return_value = VolumeOutput(audio_volume=audio_volume)
+    # Fail the poll after the action, so the state comes from the action.
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    getattr(vlc_mock, vlc_method).assert_awaited_once_with(4)
+    vlc_mock.set_volume.assert_not_awaited()
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+        == volume_level
+    )
+
+
+@pytest.mark.parametrize(
+    ("service", "vlc_method"),
+    [
+        pytest.param(MediaPlayerService.VOLUME_UP, "volup", id="up"),
+        pytest.param(MediaPlayerService.VOLUME_DOWN, "voldown", id="down"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_volume_step_clears_mute(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    service: str,
+    vlc_method: str,
+) -> None:
+    """Test that a volume step to an audible volume clears the mute state."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
+        blocking=True,
+    )
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+
+    getattr(vlc_mock, vlc_method).return_value = VolumeOutput(audio_volume=51)
+    # Fail the poll after the action, so the state comes from the action.
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    getattr(vlc_mock, vlc_method).assert_awaited_once_with(4)
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.102
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_update_volume_above_max(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a VLC volume above the maximum gives volume level 1."""
+    vlc_mock.status.return_value.audio_volume = 512
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1
+
+
+@pytest.mark.parametrize(
+    ("enqueue_data", "expected_calls", "expected_state"),
+    [
+        pytest.param(
+            {},
+            [call.add("http://example.com/test.mp3")],
+            "playing",
+            id="no_enqueue",
+        ),
+        pytest.param(
+            {MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY},
+            [call.add("http://example.com/test.mp3")],
+            "playing",
+            id="play",
+        ),
+        pytest.param(
+            {MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD},
+            [call.enqueue("http://example.com/test.mp3")],
+            "idle",
+            id="add",
+        ),
+        pytest.param(
+            {MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.REPLACE},
+            [call.clear(), call.add("http://example.com/test.mp3")],
+            "playing",
+            id="replace",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_play_media_enqueue(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+    enqueue_data: dict[str, MediaPlayerEnqueue],
+    expected_calls: list,
+    expected_state: str,
+) -> None:
+    """Test play_media sends the VLC commands for each enqueue value."""
+    playlist_mock = MagicMock()
+    playlist_mock.attach_mock(vlc_mock.add, "add")
+    playlist_mock.attach_mock(vlc_mock.clear, "clear")
+    playlist_mock.attach_mock(vlc_mock.enqueue, "enqueue")
+    service_data = {
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/test.mp3",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+        **enqueue_data,
+    }
+    # Fail the poll after the action, so the state is the one the action set.
+    vlc_mock.status.side_effect = CommandError("test error")
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.PLAY_MEDIA,
+        service_data,
+        blocking=True,
+    )
+
+    assert playlist_mock.mock_calls == expected_calls
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_play_media_enqueue_next_not_supported(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+) -> None:
+    """Test play_media with enqueue next raises and sends no VLC command."""
+    vlc_mock.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
+                    "http://example.com/test.mp3"
+                ),
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.NEXT,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "enqueue_next_not_supported"
+    assert vlc_mock.mock_calls == []
 
 
 @pytest.mark.parametrize(

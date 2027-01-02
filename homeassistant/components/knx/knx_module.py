@@ -23,6 +23,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
@@ -49,6 +50,7 @@ from .const import (
     CONF_KNX_TUNNELING,
     CONF_KNX_TUNNELING_TCP,
     CONF_KNX_TUNNELING_TCP_SECURE,
+    DOMAIN,
     KNX_ADDRESS,
     SIGNAL_KNX_CONNECTION_STATE_CHANGED,
     ExposeGroupAddress,
@@ -286,6 +288,7 @@ class KNXModule:
     def get_group_address_entities(self) -> dict[str, list[GroupAddressEntity]]:
         """Return the entities configured for each group address, disabled ones included."""
         result: dict[str, list[GroupAddressEntity]] = {}
+        entity_registry = er.async_get(self.hass)
 
         def _add(
             ga: DeviceGroupAddress, identifier: KnxEntityIdentifier, disabled: bool
@@ -294,6 +297,9 @@ class KNXModule:
                 GroupAddressEntity(
                     platform=identifier.platform,
                     unique_id=identifier.unique_id,
+                    entity_id=entity_registry.async_get_entity_id(
+                        identifier.platform, DOMAIN, identifier.unique_id
+                    ),
                     ui=identifier.ui,
                     disabled=disabled,
                 )

@@ -16,7 +16,7 @@ from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import STORAGE_ACCESS_TOKEN, STORAGE_REFRESH_TOKEN
+from .const import DOMAIN, STORAGE_ACCESS_TOKEN, STORAGE_REFRESH_TOKEN
 from .diagnostics import async_redact_lwa_params
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ class Auth:
         self.client_secret = client_secret
 
         self._prefs: dict[str, Any] | None = None
-        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY, owner=DOMAIN)
 
         self._get_token_lock = asyncio.Lock()
 

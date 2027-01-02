@@ -12,15 +12,28 @@ from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from . import TEST_HOST, TEST_NAME
+from . import (
+    METRICS_OTHER_UNIT,
+    OTHER_HOST,
+    OTHER_UUID,
+    TEST_HOST,
+    TEST_NAME,
+    TEST_UUID,
+)
 
-OTHER_HOST = "192.168.100.60"
-INVALID_HOST = "test.host.com"
+INVALID_HOST = "vallox.local:abc"
 
 
 @pytest.mark.usefixtures("mock_vallox_client")
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param(TEST_HOST, id="ip_address"),
+        pytest.param("vallox.local", id="hostname"),
+    ],
+)
 async def test_form_create_entry(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
+    hass: HomeAssistant, mock_setup_entry: AsyncMock, host: str
 ) -> None:
     """Test that an entry is created with valid input."""
     result = await hass.config_entries.flow.async_init(
@@ -31,12 +44,13 @@ async def test_form_create_entry(
     assert result["errors"] is None
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST}
+        result["flow_id"], {CONF_HOST: host}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == TEST_NAME
-    assert result["data"] == {CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    assert result["data"] == {CONF_HOST: host, CONF_NAME: TEST_NAME}
+    assert result["result"].unique_id == TEST_UUID
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -61,6 +75,7 @@ async def test_form_invalid_host(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    assert result["result"].unique_id == TEST_UUID
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -99,19 +114,28 @@ async def test_form_errors(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_HOST: TEST_HOST, CONF_NAME: TEST_NAME}
+    assert result["result"].unique_id == TEST_UUID
 
 
+@pytest.mark.usefixtures("mock_vallox_client")
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param(TEST_HOST, id="same_host"),
+        pytest.param(OTHER_HOST, id="same_unit_at_new_host"),
+    ],
+)
 async def test_form_already_configured(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, host: str
 ) -> None:
-    """Test that a host that is already configured is rejected."""
+    """Test that a unit that is already configured is rejected."""
     mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: TEST_HOST}
+        result["flow_id"], {CONF_HOST: host}
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -123,6 +147,7 @@ async def test_form_already_configured(
     "host",
     [
         pytest.param(OTHER_HOST, id="new_host"),
+        pytest.param("vallox.local", id="hostname"),
         # Resubmitting the current host is expected to succeed as well.
         pytest.param(TEST_HOST, id="unchanged_host"),
     ],
@@ -148,13 +173,32 @@ async def test_reconfigure_host(
 
 
 @pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
-async def test_reconfigure_host_to_same_host_as_another_fails(
+@pytest.mark.parametrize("metrics", [METRICS_OTHER_UNIT])
+async def test_reconfigure_to_different_unit_fails(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test that changing the host to the host of another entry fails."""
+    """Test that changing the host to the host of a different unit fails."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: OTHER_HOST}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
+    assert mock_config_entry.data[CONF_HOST] == TEST_HOST
+
+
+@pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")
+async def test_reconfigure_to_host_of_another_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that an entry can be reconfigured if two units swapped their addresses."""
     mock_config_entry.add_to_hass(hass)
     MockConfigEntry(
         domain=DOMAIN,
+        unique_id=OTHER_UUID,
         data={CONF_HOST: OTHER_HOST, CONF_NAME: "Vallox 2"},
     ).add_to_hass(hass)
 
@@ -164,8 +208,8 @@ async def test_reconfigure_host_to_same_host_as_another_fails(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-    assert mock_config_entry.data[CONF_HOST] == TEST_HOST
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_HOST] == OTHER_HOST
 
 
 @pytest.mark.usefixtures("mock_vallox_client", "mock_setup_entry")

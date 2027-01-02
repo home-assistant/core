@@ -2,16 +2,15 @@
 
 from typing import override
 
+from mysensors.const_24 import Presentation, SetReq
+
 from homeassistant.components.text import TextEntity
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import setup_mysensors_platform
-from .const import MYSENSORS_DISCOVERY, DiscoveryInfo
 from .entity import MySensorsChildEntity
-from .models import MySensorsConfigEntry
+from .models import MySensorsConfigEntry, MySensorsDiscoverySchema
 
 
 async def async_setup_entry(
@@ -20,25 +19,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up this platform for a specific ConfigEntry(==Gateway)."""
-
-    @callback
-    def async_discover(discovery_info: DiscoveryInfo) -> None:
-        """Discover and add a MySensors text entity."""
-        setup_mysensors_platform(
-            config_entry,
-            Platform.TEXT,
-            discovery_info,
-            MySensorsText,
-            async_add_entities,
-        )
-
-    config_entry.async_on_unload(
-        async_dispatcher_connect(
-            hass,
-            MYSENSORS_DISCOVERY.format(config_entry.entry_id, Platform.TEXT),
-            async_discover,
-        ),
-    )
+    config_entry.runtime_data.add_entities[Platform.TEXT] = async_add_entities
 
 
 class MySensorsText(MySensorsChildEntity, TextEntity):
@@ -58,3 +39,13 @@ class MySensorsText(MySensorsChildEntity, TextEntity):
         self.gateway.set_child_value(
             self.node_id, self.child_id, self.value_type, value, ack=1
         )
+
+
+DISCOVERY_SCHEMAS: list[MySensorsDiscoverySchema] = [
+    MySensorsDiscoverySchema(
+        platform=Platform.TEXT,
+        entity_class=MySensorsText,
+        child_types=frozenset({Presentation.S_INFO}),
+        primary_value_types=(SetReq.V_TEXT,),
+    ),
+]

@@ -12,7 +12,7 @@ from dataclasses import replace
 import logging
 from typing import Any, cast
 
-from mcp import types
+from mcp import MCPError, types
 from mcp.server import Server, ServerRequestContext
 import probatio
 
@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.translation import async_get_exception_message
 
 from .const import DOMAIN, STATELESS_LLM_API
 from .types import MCPRequestContext
@@ -109,7 +110,7 @@ async def create_server(
         if ctx.meta is not None:
             device_id = ctx.meta.get(META_DEVICE_ID, device_id)
         if device_id is not None and not isinstance(device_id, str):
-            raise ValueError(f"{META_DEVICE_ID} must be a string")
+            raise MCPError(types.INVALID_PARAMS, f"{META_DEVICE_ID} must be a string")
 
         return await async_get_api_instance(
             hass, llm_api_id, replace(llm_context, device_id=device_id), read_only
@@ -135,7 +136,7 @@ async def create_server(
     ) -> types.GetPromptResult:
         llm_api = await get_api_instance(ctx)
         if params.name != llm_api.api.name:
-            raise ValueError(f"Unknown prompt: {params.name}")
+            raise MCPError(types.INVALID_PARAMS, f"Unknown prompt: {params.name}")
 
         return types.GetPromptResult(
             description=f"Default prompt for Home Assistant {llm_api.api.name} API",
@@ -185,19 +186,19 @@ async def create_server(
     ) -> types.ReadResourceResult:
         uri = params.uri
         if str(uri) != SNAPSHOT_RESOURCE_URI:
-            raise ValueError(f"Unknown resource: {uri}")
+            raise MCPError(types.INVALID_PARAMS, f"Unknown resource: {uri}")
 
         llm_api = await get_api_instance(ctx)
         if not _has_live_context_tool(llm_api):
-            raise ValueError(f"Unknown resource: {uri}")
+            raise MCPError(types.INVALID_PARAMS, f"Unknown resource: {uri}")
 
         tool_response = await llm_api.async_call_tool(
             llm.ToolInput(tool_name=LIVE_CONTEXT_TOOL_NAME, tool_args={})
         )
         if tool_response.error:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="snapshot_error",
+            raise MCPError(
+                types.INTERNAL_ERROR,
+                async_get_exception_message(DOMAIN, "snapshot_error"),
             )
 
         return types.ReadResourceResult(

@@ -1,7 +1,7 @@
 """Helper to help store data."""
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
 import inspect
@@ -332,17 +332,21 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             loop during serialization.
 
             owner: The integration domain or config entry that owns the stored
-            data. It is written to the file on every save.
+            data. It is written to the file on every save. When the config entry
+            unloads, data that async_delay_save has not written yet is written.
         """
         self.version = version
         self.minor_version = minor_version
         self.key = key
         self.hass = hass
         self._owner: dict[str, str] | None = None
+        self._owner_entry: ConfigEntry | None = None
+        self._flush_on_unload = False
         if isinstance(owner, str):
             self._owner = {"domain": owner}
         elif owner is not None:
             self._owner = {"domain": owner.domain, "entry_id": owner.entry_id}
+            self._owner_entry = owner
         self._io = _FileStoreIO(hass, key, self.path, private, atomic_writes)
         self._data: dict[str, Any] | None = None
         self._delay_handle: asyncio.TimerHandle | None = None
@@ -564,6 +568,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             "key": self.key,
             "data_func": data_func,
         }
+        self._async_ensure_flush_on_unload()
 
         next_when = self.hass.loop.time() + delay
         if self._delay_handle and self._delay_handle.when() < next_when:
@@ -598,6 +603,22 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         self.hass.async_create_task_internal(
             self._async_callback_delayed_write(), eager_start=True
         )
+
+    @callback
+    def _async_ensure_flush_on_unload(self) -> None:
+        """Ensure that we write if the config entry unloads before delay has passed."""
+        if self._owner_entry is not None and not self._flush_on_unload:
+            self._flush_on_unload = True
+            self._owner_entry.async_on_unload(self._async_flush_on_unload)
+
+    @callback
+    def _async_flush_on_unload(self) -> Coroutine[Any, Any, None] | None:
+        """Finish a pending or running write before the config entry is unloaded."""
+        # A config entry calls each unload callback once, so register again next time
+        self._flush_on_unload = False
+        if self._data is None and not self._write_lock.locked():
+            return None
+        return self._async_callback_delayed_write()
 
     @callback
     def _async_ensure_final_write_listener(self) -> None:

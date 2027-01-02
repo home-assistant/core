@@ -10,7 +10,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from tesla_fleet_api.const import NavigationOrder
+from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.const import NavigationOrder, Scope
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallCommandError,
@@ -48,7 +49,7 @@ from homeassistant.helpers import (
 from homeassistant.util.yaml import parse_yaml
 
 from . import mock_config_entry, setup_platform
-from .const import COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO, VIN
+from .const import CHARGING_HISTORY, COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO, VIN
 
 lat = -27.9699373
 lon = 153.3726526
@@ -565,19 +566,22 @@ async def test_service_validation_errors(
     ("data", "expected_order"),
     [
         pytest.param({}, NavigationOrder.REPLACE, id="omitted"),
-        pytest.param({"order": 0}, NavigationOrder.REPLACE, id="unknown"),
-        pytest.param({"order": 1}, NavigationOrder.REPLACE, id="replace"),
-        pytest.param({"order": 2}, NavigationOrder.PREPEND, id="prepend"),
-        pytest.param({"order": 3}, NavigationOrder.APPEND, id="append"),
+        pytest.param({"order": "replace"}, NavigationOrder.REPLACE, id="replace"),
+        pytest.param({"order": "prepend"}, NavigationOrder.PREPEND, id="prepend"),
+        pytest.param({"order": "append"}, NavigationOrder.APPEND, id="append"),
+        pytest.param({"order": 0}, NavigationOrder.REPLACE, id="number_0"),
+        pytest.param({"order": 1}, NavigationOrder.REPLACE, id="number_1"),
+        pytest.param({"order": 2}, NavigationOrder.PREPEND, id="number_2"),
+        pytest.param({"order": 3}, NavigationOrder.APPEND, id="number_3"),
     ],
 )
 async def test_navigation_order(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    data: dict[str, int],
+    data: dict[str, str | int],
     expected_order: NavigationOrder,
 ) -> None:
-    """Test the Fleet API's trip order numbers reach the library as its enum."""
+    """Test order names and the Fleet API's order numbers reach the library as its enum."""
     await setup_platform(hass)
     vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
 
@@ -603,10 +607,11 @@ async def test_navigation_order(
     )
 
 
-async def test_navigation_order_out_of_range(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
+@pytest.mark.parametrize("order", [4, "first"])
+async def test_navigation_order_invalid(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, order: str | int
 ) -> None:
-    """Test a trip order number the Fleet API does not define is refused."""
+    """Test an order that is neither a known name nor a known number is refused."""
     await setup_platform(hass)
     vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
 
@@ -626,7 +631,7 @@ async def test_navigation_order_out_of_range(
                     CONF_LATITUDE: lat,
                     CONF_LONGITUDE: lon,
                 },
-                TeslemetryServiceArgument.ORDER: 4,
+                TeslemetryServiceArgument.ORDER: order,
             },
             blocking=True,
         )
@@ -1396,3 +1401,163 @@ async def test_invalid_pin_refused(
         )
 
     mock_request.assert_not_called()
+
+
+async def test_get_charging_history(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_charging_history: AsyncMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the charging history action returns the sessions of a vehicle."""
+    entry = await setup_platform(hass, [Platform.LOCK])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_charging_history.return_value = CHARGING_HISTORY
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        {CommonServiceArgument.DEVICE_ID: device.id},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert response == snapshot
+    mock_charging_history.assert_called_with(
+        vin=VIN, startTime=None, endTime=None, pageNo=1, pageSize=50
+    )
+
+
+@pytest.mark.parametrize(
+    ("start_time", "end_time", "expected_start", "expected_end"),
+    [
+        pytest.param(
+            "2026-08-01T00:00:00+00:00",
+            "2026-08-31T23:59:00+00:00",
+            "2026-08-01T00:00:00Z",
+            "2026-08-31T23:59:00Z",
+            id="with_offset",
+        ),
+        pytest.param(
+            "2026-08-01 00:00:00",
+            "2026-08-31 23:59:00",
+            "2026-07-31T14:00:00Z",
+            "2026-08-31T13:59:00Z",
+            id="local_time",
+        ),
+    ],
+)
+async def test_get_charging_history_date_range(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_charging_history: AsyncMock,
+    start_time: str,
+    end_time: str,
+    expected_start: str,
+    expected_end: str,
+) -> None:
+    """Test a time without an offset is read in Home Assistant's time zone."""
+    await hass.config.async_set_time_zone("Australia/Brisbane")
+    entry = await setup_platform(hass, [Platform.LOCK])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        {
+            CommonServiceArgument.DEVICE_ID: device.id,
+            TeslemetryServiceArgument.START_TIME: start_time,
+            TeslemetryServiceArgument.END_TIME: end_time,
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    assert response == {"sessions": []}
+    mock_charging_history.assert_called_with(
+        vin=VIN,
+        startTime=expected_start,
+        endTime=expected_end,
+        pageNo=1,
+        pageSize=50,
+    )
+
+
+async def test_get_charging_history_session_without_times(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test a session without times is returned with empty times."""
+    entry = await setup_platform(hass, [Platform.LOCK])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_charging_history.return_value = {
+        "data": [{"sessionId": 100000003, "vin": VIN}],
+        "totalResults": 1,
+    }
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        TeslemetryService.GET_CHARGING_HISTORY,
+        {CommonServiceArgument.DEVICE_ID: device.id},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert response == {
+        "sessions": [
+            {
+                "session_id": "100000003",
+                "vin": VIN,
+                "site_location_name": None,
+                "charge_start_date_time": None,
+                "charge_stop_date_time": None,
+                "unlatch_date_time": None,
+                "country_code": None,
+                "billing_type": None,
+                "energy": None,
+                "costs": {},
+                "fees": [],
+                "invoices": [],
+            }
+        ]
+    }
+
+
+async def test_get_charging_history_missing_scope(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_metadata: AsyncMock,
+    mock_charging_history: AsyncMock,
+) -> None:
+    """Test the charging history action is refused without its scope."""
+    metadata = deepcopy(METADATA)
+    metadata["scopes"].remove(Scope.VEHICLE_CHARGING_CMDS)
+    mock_metadata.return_value = metadata
+    entry = await setup_platform(hass, [Platform.LOCK])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_charging_history.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.GET_CHARGING_HISTORY,
+            {CommonServiceArgument.DEVICE_ID: device.id},
+            blocking=True,
+            return_response=True,
+        )
+
+    assert exc_info.value.translation_key == "missing_scope"
+    mock_charging_history.assert_not_called()

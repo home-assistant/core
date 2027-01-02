@@ -14,8 +14,10 @@ from pytest_homeassistant.common import (
 from skoda_public_api.models.enums import (
     AirConditioningState,
     AuxiliaryHeatingState,
+    ChargeCareModeState,
     LockState,
     MovementState,
+    OnOffState,
     PlugConnectionState,
 )
 from skoda_public_api.models.vehicle import VehicleResponse
@@ -110,7 +112,10 @@ async def test_lock_prefers_reliable_lock_status(
         ("binary_sensor.enyaq_coupe_doors", STATE_OFF),
         ("binary_sensor.enyaq_coupe_charging_cable", STATE_ON),
         ("binary_sensor.enyaq_coupe_charging_cable_lock", STATE_OFF),
+        ("binary_sensor.enyaq_coupe_battery_care_mode", STATE_ON),
         ("binary_sensor.enyaq_coupe_air_conditioning", STATE_OFF),
+        ("binary_sensor.enyaq_coupe_front_window_heating", STATE_OFF),
+        ("binary_sensor.enyaq_coupe_rear_window_heating", STATE_ON),
         ("binary_sensor.enyaq_coupe_auxiliary_heating", STATE_OFF),
         ("binary_sensor.enyaq_coupe_moving", STATE_OFF),
     ],
@@ -291,3 +296,162 @@ async def test_moving_state(
 
     assert (state := hass.states.get("binary_sensor.enyaq_coupe_moving"))
     assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("care_mode", "expected_state"),
+    [
+        (ChargeCareModeState.ACTIVATED, STATE_ON),
+        (ChargeCareModeState.DEACTIVATED, STATE_OFF),
+        (ChargeCareModeState.UNKNOWN, STATE_UNKNOWN),
+    ],
+)
+async def test_battery_care_mode_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    care_mode: ChargeCareModeState,
+    expected_state: str,
+) -> None:
+    """Test the battery care mode sensor follows the charging care mode."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.charging.settings.charging_care_mode = care_mode
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get("binary_sensor.enyaq_coupe_battery_care_mode"))
+    assert state.state == expected_state
+
+
+async def test_battery_care_mode_not_created_without_value(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test there is no sensor if the charging settings lack the battery care mode."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.charging.settings.charging_care_mode = None
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert not entity_registry.async_get("binary_sensor.enyaq_coupe_battery_care_mode")
+
+
+async def test_battery_care_mode_unknown_when_value_missing_later(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the battery care mode sensor is unknown when an update lacks its value."""
+    await setup_integration(hass, mock_config_entry)
+
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.charging.settings.charging_care_mode = None
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("binary_sensor.enyaq_coupe_battery_care_mode"))
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("window", ["front", "rear"])
+@pytest.mark.parametrize(
+    ("heating_state", "expected_state"),
+    [
+        (OnOffState.ON, STATE_ON),
+        (OnOffState.OFF, STATE_OFF),
+        (OnOffState.UNKNOWN, STATE_UNKNOWN),
+        (None, STATE_UNKNOWN),
+    ],
+)
+async def test_window_heating_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    window: str,
+    heating_state: OnOffState | None,
+    expected_state: str,
+) -> None:
+    """Test a window heating sensor follows the state of its own window."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    setattr(vehicle.air_conditioning.window_heating, window, heating_state)
+
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = f"binary_sensor.enyaq_coupe_{window}_window_heating"
+    assert (state := hass.states.get(entity_id))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("unsupported", "supported"), [("front", "rear"), ("rear", "front")]
+)
+async def test_unsupported_window_heating_not_created(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    entity_registry: er.EntityRegistry,
+    unsupported: str,
+    supported: str,
+) -> None:
+    """Test only the window heating the vehicle supports gets a sensor."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    setattr(
+        vehicle.air_conditioning.window_heating, unsupported, OnOffState.UNSUPPORTED
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert not entity_registry.async_get(
+        f"binary_sensor.enyaq_coupe_{unsupported}_window_heating"
+    )
+    assert entity_registry.async_get(
+        f"binary_sensor.enyaq_coupe_{supported}_window_heating"
+    )
+
+
+@pytest.mark.parametrize(
+    ("vehicle_fixture", "entity_prefix"),
+    [
+        pytest.param(
+            "vehicle_incomplete.json", "binary_sensor.superb", id="values_missing"
+        ),
+        pytest.param(
+            "vehicle_unavailable.json",
+            "binary_sensor.skoda_tmbjm7np2m1tmp511",
+            id="sections_unavailable",
+        ),
+    ],
+)
+async def test_sensors_created_when_data_missing_at_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    entity_prefix: str,
+) -> None:
+    """Test sensors without data at setup are created and recover later."""
+    await setup_integration(hass, mock_config_entry)
+
+    expected_states = {
+        f"{entity_prefix}_battery_care_mode": STATE_ON,
+        f"{entity_prefix}_front_window_heating": STATE_OFF,
+        f"{entity_prefix}_rear_window_heating": STATE_ON,
+    }
+    for entity_id in expected_states:
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNKNOWN
+
+    mock_skoda_client.get_vehicle.return_value = VehicleResponse.model_validate(
+        await async_load_json_object_fixture(hass, "vehicle_electric.json", DOMAIN)
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for entity_id, expected_state in expected_states.items():
+        assert (state := hass.states.get(entity_id))
+        assert state.state == expected_state

@@ -84,6 +84,7 @@ shared configuration if it exists, or provides an empty temporary directory.
 | `pytest_homeassistant.plugins` | Shared fixtures and pytest hooks, including `hass`, HTTP and WebSocket clients, registry fixtures, and mocks for storage, networking, and authentication. |
 | `pytest_homeassistant.common` | Helpers such as `MockConfigEntry`, fixture file loaders, event capture, service mocks, and simulated time changes. |
 | `pytest_homeassistant.components.common` | Shared assertions for entities, platforms, and integration behavior. |
+| `pytest_homeassistant.components.trigger` | Base test class for the entity triggers of an integration. |
 | `pytest_homeassistant.components.bluetooth` | Bluetooth device, advertisement, and scanner test helpers. |
 | `pytest_homeassistant.components.mqtt.common` | MQTT client mocks, message helpers, and shared assertions. |
 | `pytest_homeassistant.components.recorder.common` | Recorder setup, database, and history test helpers. |

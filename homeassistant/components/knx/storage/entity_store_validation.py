@@ -1,6 +1,7 @@
 """KNX entity store validation."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal, TypedDict
 
@@ -22,11 +23,13 @@ from .const import (
 from .entity_store_schema import (
     ENTITY_STORE_DATA_SCHEMA,
     REGISTRY_SCHEMA_FOR_PLATFORM,
+    EntityRegistryOptions,
     KnxEntityData,
 )
 from .entity_suggestions import async_get_project_locations
 from .entity_suggestions.areas import async_suggested_areas, space_names
 from .entity_suggestions.const import SuggestedArea
+from .knx_selector import RegistryAreaOption
 
 
 class _ErrorDescription(TypedDict):
@@ -47,19 +50,13 @@ class EntityStoreValidationError(TypedDict):
     errors: list[_ErrorDescription]
 
 
-class RegistryAreaOption(TypedDict, total=False):
-    """Area of a new entity - one of both keys."""
+@dataclass(frozen=True, slots=True)
+class ValidatedRegistryOptions:
+    """Registry options of a new entity that can be applied."""
 
-    area_id: str
-    # identifier of a space of the project; its area is created if missing
-    area_from_space: str
-
-
-class EntityRegistryOptions(TypedDict, total=False):
-    """Applied once to the registry entry of a new entity, not kept in the store."""
-
-    area: RegistryAreaOption
-    device_class: str
+    # an area id, or a suggested area to get or create
+    area: str | SuggestedArea | None
+    device_class: str | None
 
 
 class EntityStoreValidationSuccess(TypedDict):
@@ -109,16 +106,15 @@ def validate_entity_data(entity_data: dict) -> dict:
 async def async_validate_registry_options(
     hass: HomeAssistant,
     platform: Platform,
-    options: EntityRegistryOptions | None,
+    options: object,
     data: KnxEntityData[Any],
-) -> tuple[str | SuggestedArea | None, str | None]:
-    """Return the area and the device class to apply to a new entity.
+) -> ValidatedRegistryOptions:
+    """Return the registry options to apply to a new entity.
 
-    The area is an area id, or a suggested area to get or create.
     Raise EntityStoreValidationException if the options can't be applied.
     """
     # wrapped for the error paths - the options are sent in the data of the entity
-    validated: dict[str, Any] = validate_config_store_data(
+    validated: EntityRegistryOptions = validate_config_store_data(
         probatio.Schema(
             {CONF_DATA: {CONF_REGISTRY: REGISTRY_SCHEMA_FOR_PLATFORM[platform]}}
         ),
@@ -131,7 +127,9 @@ async def async_validate_registry_options(
     area = validate_config_store_data(
         partial(_registry_area, hass, data, locations), dict(area_option)
     )
-    return area, validated.get(CONF_DEVICE_CLASS)
+    return ValidatedRegistryOptions(
+        area=area, device_class=validated.get(CONF_DEVICE_CLASS)
+    )
 
 
 def _registry_area(

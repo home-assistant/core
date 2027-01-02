@@ -3,9 +3,10 @@
 import datetime as dt
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.wiz.const import DOMAIN
+from homeassistant.components.wiz.const import CONF_SIGNING_KEY, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -18,6 +19,7 @@ from homeassistant.util.dt import utcnow
 from . import (
     FAKE_IP,
     FAKE_MAC,
+    FAKE_SIGNING_KEY,
     FAKE_SOCKET,
     _mocked_wizlight,
     _patch_discovery,
@@ -102,3 +104,35 @@ async def test_reload_on_title_change(hass: HomeAssistant) -> None:
         ]
         == "Shop Switch"
     )
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "signing_key"),
+    [
+        pytest.param({CONF_HOST: FAKE_IP}, None, id="without_signing_key"),
+        pytest.param(
+            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY},
+            FAKE_SIGNING_KEY,
+            id="with_signing_key",
+        ),
+    ],
+)
+async def test_setup_passes_signing_key(
+    hass: HomeAssistant, entry_data: dict[str, str], signing_key: str | None
+) -> None:
+    """Test the signing key of the entry is passed to the bulb."""
+    bulb = _mocked_wizlight(None, None, FAKE_SOCKET)
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=FAKE_MAC, data=entry_data)
+    entry.add_to_hass(hass)
+
+    with (
+        _patch_discovery(),
+        patch(
+            "homeassistant.components.wiz.wizlight", return_value=bulb
+        ) as mock_wizlight,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_wizlight.assert_called_once_with(FAKE_IP, signing_key=signing_key)

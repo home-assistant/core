@@ -7,7 +7,7 @@
 AEMET-OpenData==0.6.5
 
 # homeassistant.components.honeywell
-AIOSomecomfort==0.0.40
+AIOSomecomfort==0.0.41
 
 # homeassistant.components.adax
 Adax-local==0.3.0
@@ -16,7 +16,7 @@ Adax-local==0.3.0
 DoorBirdPy==3.1.0
 
 # homeassistant.components.homekit
-HAP-python==6.0.1
+HAP-python==6.0.3
 
 # homeassistant.components.tasmota
 HATasmota==0.11.0
@@ -44,7 +44,7 @@ PSNAWP==3.1.0
 Pillow==13.0.0
 
 # homeassistant.components.plex
-PlexAPI==4.18.2
+PlexAPI==4.18.3
 
 # homeassistant.components.progettihwsw
 ProgettiHWSW==0.1.4
@@ -99,7 +99,7 @@ PyTransportNSW==0.1.1
 PyTurboJPEG==1.8.3
 
 # homeassistant.components.vicare
-PyViCare==2.70.0
+PyViCare==2.70.1
 
 # homeassistant.components.xiaomi_aqara
 PyXiaomiGateway==0.14.3
@@ -127,7 +127,7 @@ WSDiscovery==2.1.2
 accuweather==6.0.0
 
 # homeassistant.components.actron_air
-actron-neo-api==0.5.16
+actron-neo-api==0.5.17
 
 # homeassistant.components.adax
 adax==0.4.0
@@ -264,25 +264,25 @@ aioeafm==0.1.2
 aioeagle==1.2.0
 
 # homeassistant.components.ecosmart
-aioecosmart==0.1.0
+aioecosmart==0.2.0
 
 # homeassistant.components.ecowitt
 aioecowitt==2026.6.0
 
 # homeassistant.components.co2signal
-aioelectricitymaps==1.2.1
+aioelectricitymaps==1.2.2
 
 # homeassistant.components.emonitor
 aioemonitor==1.0.5
 
 # homeassistant.components.engie_be
-aioengiebelgium==0.18.3
+aioengiebelgium==0.19.1
 
 # homeassistant.components.esphome
-aioesphomeapi==46.34.0
+aioesphomeapi==46.37.0
 
 # homeassistant.components.mijn_farmad_apotheek
-aiofarmad==0.6.7
+aiofarmad==0.6.8
 
 # homeassistant.components.matrix
 # homeassistant.components.slack
@@ -312,7 +312,7 @@ aioharmanluxury==0.2.3
 aioharmony==1.0.10
 
 # homeassistant.components.hassio
-aiohasupervisor==0.11.0
+aiohasupervisor==0.12.0
 
 # homeassistant.components.home_connect
 aiohomeconnect==0.45.4
@@ -330,7 +330,7 @@ aiohpprinter==3.12.0
 aiohttp_sse==2.2.0
 
 # homeassistant.components.hue
-aiohue==4.9.5
+aiohue==4.9.6
 
 # homeassistant.components.imap
 aioimaplib==2.0.3
@@ -345,7 +345,7 @@ aioindiallsky==0.1.8
 aioipp==0.22.2
 
 # homeassistant.components.apache_kafka
-aiokafka==0.10.0
+aiokafka==0.15.0
 
 # homeassistant.components.karakeep
 aiokarakeep==0.3.0
@@ -360,7 +360,7 @@ aiokem==1.1.5
 aiolibrenms==0.0.5
 
 # homeassistant.components.libresync
-aiolibresync==0.5.3
+aiolibresync==0.5.5
 
 # homeassistant.components.lichess
 aiolichess==1.3.0
@@ -421,13 +421,13 @@ aiopjlink2==2.0.0
 aiopnsense==1.6.2
 
 # homeassistant.components.proxmoxve
-aioproxmox==0.3.0
+aioproxmox==0.4.0
 
 # homeassistant.components.ptdevices
 aioptdevices==2026.11.1
 
 # homeassistant.components.acmeda
-aiopulse==0.4.7
+aiopulse==0.7.0
 
 # homeassistant.components.purpleair
 aiopurpleair==2025.08.1
@@ -456,7 +456,7 @@ aioridwell==2025.09.0
 aiortm==0.20.1
 
 # homeassistant.components.ruckus_unleashed
-aioruckus==0.46.3
+aioruckus==0.50
 
 # homeassistant.components.russound_rio
 # homeassistant.components.russound_rnet
@@ -490,7 +490,7 @@ aiosolaredge==1.1.0
 aiosteamist==1.0.1
 
 # homeassistant.components.cambridge_audio
-aiostreammagic==2.13.2
+aiostreammagic==2.14.0
 
 # homeassistant.components.switcher_kis
 aioswitcher==6.9.0
@@ -499,7 +499,7 @@ aioswitcher==6.9.0
 aiosyncthing==0.8.0
 
 # homeassistant.components.tankerkoenig
-aiotankerkoenig==0.5.5
+aiotankerkoenig==0.5.6
 
 # homeassistant.components.tedee
 aiotedee==0.3.3
@@ -514,7 +514,7 @@ aiotractive==2.1.2
 aiotrimlight==0.4.0
 
 # homeassistant.components.ubus
-aioubus==0.7.0
+aioubus==0.9.0
 
 # homeassistant.components.unifi
 aiounifi==105
@@ -604,7 +604,7 @@ anova-wifi==1.0.1
 anthemav==1.4.2
 
 # homeassistant.components.anthropic
-anthropic==2.3.0
+anthropic==2.25.0
 
 # homeassistant.components.mcp_server
 anyio==4.16.0
@@ -637,7 +637,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==2.0.3
+asusrouter==2.1.1
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -646,7 +646,7 @@ asusrouter==2.0.3
 # homeassistant.components.upnp
 # homeassistant.components.wiim
 # homeassistant.components.yeelight
-async-upnp-client==0.49.2
+async-upnp-client==0.49.3
 
 # homeassistant.components.arve
 asyncarve==0.1.1
@@ -749,7 +749,7 @@ bleak==3.1.0
 blebox-uniapi==2.5.10
 
 # homeassistant.components.blink
-blinkpy==0.26.0
+blinkpy==0.27.0
 
 # homeassistant.components.bitcoin
 blockchain==1.4.4
@@ -773,16 +773,16 @@ bluetooth-auto-recovery==1.7.2
 bluetooth-data-tools==1.29.24
 
 # homeassistant.components.bluetti_modbus
-bluetti-modbus==0.80.0
+bluetti-modbus==0.83.0
 
 # homeassistant.components.bond
 bond-async==0.2.1
 
 # homeassistant.components.bosch_alarm
-bosch-alarm-mode2==0.4.13
+bosch-alarm-mode2==0.4.14
 
 # homeassistant.components.bosch_smart_camera
-bosch-shc-camera-client==0.8.3
+bosch-shc-camera-client==0.8.4
 
 # homeassistant.components.bosch_shc
 boschshcpy==0.6.27
@@ -917,7 +917,7 @@ denonavr==1.3.3
 devialet==1.6.0
 
 # homeassistant.components.devolo_home_control
-devolo-home-control-api==0.19.1
+devolo-home-control-api==0.20.0
 
 # homeassistant.components.devolo_home_network
 devolo-plc-api==1.6.0
@@ -941,10 +941,10 @@ dropmqttapi==1.0.3
 dsmr-parser==1.12.0
 
 # homeassistant.components.dwd_weather_warnings
-dwdwfsapi==1.2.1
+dwdwfsapi==1.3.1
 
 # homeassistant.components.dynalite
-dynalite-devices==0.1.49
+dynalite-devices==0.1.57
 
 # homeassistant.components.dynalite
 dynalite-panel==0.0.6
@@ -989,7 +989,7 @@ elevenlabs==2.51.0
 elgato==6.1.1
 
 # homeassistant.components.elkm1
-elkm1-lib==2.2.17
+elkm1-lib==2.2.18
 
 # homeassistant.components.inels
 elkoep-aio-mqtt==0.1.0b4
@@ -1022,7 +1022,7 @@ energyzero==5.1.1
 enocean-async==0.22.0
 
 # homeassistant.components.entur_public_transport
-enturclient==0.2.4
+enturclient==0.3.0
 
 # homeassistant.components.environment_canada
 env-canada==0.20.8
@@ -1064,7 +1064,7 @@ eurotronic-cometblue-ha==2.0.0
 # evdev==2.0.0
 
 # homeassistant.components.evohome
-evohome-async==3.5.2
+evohome-async==3.6.0
 
 # homeassistant.components.bryant_evolution
 evolutionhttp==0.0.19
@@ -1122,7 +1122,7 @@ fnv-hash-fast==2.0.3
 foobot_async==1.0.1
 
 # homeassistant.components.forecast_solar
-forecast-solar==6.0.0
+forecast-solar==6.1.0
 
 # homeassistant.components.fortios
 fortiosapi==1.0.5
@@ -1169,7 +1169,7 @@ gatus-api==1.2.0
 gazetteer-matcher==1.1.0
 
 # homeassistant.components.google
-gcal-sync==9.2.2
+gcal-sync==9.3.1
 
 # homeassistant.components.aladdin_connect
 genie-partner-sdk==1.0.11
@@ -1230,7 +1230,7 @@ google-cloud-texttospeech==2.37.0
 google-genai==3.12.0
 
 # homeassistant.components.google_health
-google-health-api==1.1.0
+google-health-api==1.2.0
 
 # homeassistant.components.nest
 google-nest-sdm==9.2.3
@@ -1264,7 +1264,7 @@ gpiozero==1.6.2
 gps3==0.33.3
 
 # homeassistant.components.grandstream_home
-grandstream-home-api==0.1.13
+grandstream-home-api==0.1.14
 
 # homeassistant.components.gree
 greeclimate==4.3.6
@@ -1349,10 +1349,10 @@ heatmiserV3==2.0.6
 hegel-ip-client==0.1.4
 
 # homeassistant.components.here_travel_time
-here-routing==1.2.0
+here-routing==1.2.1
 
 # homeassistant.components.here_travel_time
-here-transit==1.2.1
+here-transit==1.2.2
 
 # homeassistant.components.hikvisioncam
 hikvision==0.4
@@ -1374,7 +1374,7 @@ hole==0.9.2
 holidays==0.111
 
 # homeassistant.components.frontend
-home-assistant-frontend==20261223.0
+home-assistant-frontend==20261230.1
 
 # homeassistant.components.conversation
 home-assistant-intents==2026.12.28
@@ -1386,7 +1386,7 @@ homekit-audio-proxy==1.2.1
 homelink-integration-api==0.1.0
 
 # homeassistant.components.homematicip_cloud
-homematicip==2.24.0
+homematicip==2.25.0
 
 # homeassistant.components.homevolt
 homevolt==0.7.0
@@ -1422,10 +1422,10 @@ ibeacon-ble==1.2.0
 # homeassistant.components.local_calendar
 # homeassistant.components.local_todo
 # homeassistant.components.remote_calendar
-ical==14.4.0
+ical==16.0.0
 
 # homeassistant.components.caldav
-icalendar==6.3.1
+icalendar==7.3.3
 
 # homeassistant.components.ping
 icmplib==3.0.4
@@ -1455,7 +1455,7 @@ imeon_inverter_api==0.4.0
 imgw_pib==3.0.0
 
 # homeassistant.components.incomfort
-incomfort-client==0.7.1
+incomfort-client==0.7.2
 
 # homeassistant.components.indevolt
 indevolt-api==1.9.0
@@ -1516,7 +1516,7 @@ jellyfin-apiclient-python==1.21.0
 jsonpath-python==1.1.6
 
 # homeassistant.components.justnimbus
-justnimbus==0.7.4
+justnimbus==0.8.0
 
 # homeassistant.components.kaco_modbus
 kaco-modbus==2.0.0
@@ -1543,7 +1543,7 @@ kiwiki-client==0.1.2
 knocki==0.4.2
 
 # homeassistant.components.knx
-knx-frontend==2026.12.3.95500
+knx-frontend==2027.1.1.204531
 
 # homeassistant.components.knx
 knx-telegram-store[sqlite,postgres]==0.16.0
@@ -1576,7 +1576,7 @@ led-ble==1.1.13
 lektricowifi==0.2
 
 # homeassistant.components.letpot
-letpot==0.7.2
+letpot==0.7.3
 
 # homeassistant.components.lg_tv_rs232
 lg-rs232-tv==1.3.2
@@ -1647,7 +1647,7 @@ lw12==0.9.2
 lxml==6.1.3
 
 # homeassistant.components.lyngdorf
-lyngdorf==3.0.1
+lyngdorf==3.1.0
 
 # homeassistant.components.marantz_rs232
 marantz-rs232==2.2.0
@@ -1669,10 +1669,10 @@ mbddns==0.1.2
 
 # homeassistant.components.mcp
 # homeassistant.components.mcp_server
-mcp==2.3.0
+mcp==2.4.1
 
 # homeassistant.components.minecraft_server
-mcstatus==15.0.1
+mcstatus==15.0.2
 
 # homeassistant.components.meater
 meater-python==0.0.8
@@ -1693,7 +1693,7 @@ messagebird==1.2.1
 meteo-lt-pkg==0.7.3
 
 # homeassistant.components.meteoalarm
-meteoalarmapi==0.12.0
+meteoalarmapi==0.13.0
 
 # homeassistant.components.meteo_france
 meteofrance-api==1.5.0
@@ -1726,7 +1726,7 @@ mitsubishi-comfort==0.6.3
 moat-ble==0.1.1
 
 # homeassistant.components.modbus
-modbus-connection[tmodbus]==4.12.8
+modbus-connection[tmodbus]==4.12.9
 
 # homeassistant.components.moehlenhoff_alpha2
 moehlenhoff-alpha2==1.4.0
@@ -1771,7 +1771,7 @@ mutesync==0.0.1
 mvg==1.6.0
 
 # homeassistant.components.my_pv
-my-pv==0.0.17
+my-pv==0.0.21
 
 # homeassistant.components.myuplink
 myuplink==0.9.0
@@ -1905,7 +1905,7 @@ open-meteo==1.0.1
 # homeassistant.components.open_router
 # homeassistant.components.openai_conversation
 # homeassistant.components.ovhcloud_ai_endpoints
-openai==3.60.0
+openai[realtime]==3.76.1
 
 # homeassistant.components.openerz
 openerz-api==0.3.0
@@ -1926,7 +1926,7 @@ openwebifpy==4.3.1
 openwrt-luci-rpc==1.1.17
 
 # homeassistant.components.opower
-opower==0.25.0
+opower==0.25.1
 
 # homeassistant.components.oralb
 oralb-ble==1.1.3
@@ -2101,7 +2101,7 @@ pyAtome==0.1.2
 pyCEC==0.5.2
 
 # homeassistant.components.control4
-pyControl4==2.0.2
+pyControl4==2.2.0
 
 # homeassistant.components.duotecno
 pyDuotecno==2026.12.4
@@ -2113,7 +2113,7 @@ pyElectra==2.5.0
 pyEmby==1.12
 
 # homeassistant.components.hikvision
-pyHik==0.5.2
+pyHik==0.6.0
 
 # homeassistant.components.homee
 pyHomee==1.4.9
@@ -2174,7 +2174,7 @@ pyasyncialarm==3.1.1
 pyatag==0.3.7.1
 
 # homeassistant.components.netatmo
-pyatmo==9.9.0
+pyatmo==9.9.4
 
 # homeassistant.components.apple_tv
 pyatv==0.18.0
@@ -2237,10 +2237,10 @@ pycsspeechtts==1.0.8
 pycync==0.6.1
 
 # homeassistant.components.daikin
-pydaikin==2.26.0
+pydaikin==2.28.0
 
 # homeassistant.components.danfoss_air
-pydanfossair==1.0.0
+pydanfossair==1.1.0
 
 # homeassistant.components.deako
 pydeako-community==0.7.1
@@ -2261,7 +2261,7 @@ pydiscovergy==3.0.2
 pydoods==1.0.2
 
 # homeassistant.components.hydrawise
-pydrawise==2026.11.0
+pydrawise==2026.12.0
 
 # homeassistant.components.android_ip_webcam
 pydroid-ipcam==3.0.0
@@ -2295,7 +2295,7 @@ pyegps==0.2.5
 pyemoncms==0.1.3
 
 # homeassistant.components.enphase_envoy
-pyenphase==6.1.0
+pyenphase==6.3.0
 
 # homeassistant.components.envertech_evt800
 pyenvertechevt800==0.2.4
@@ -2394,7 +2394,7 @@ pyhomematic==0.1.78
 pyhomeworks==1.1.2
 
 # homeassistant.components.icloud
-pyicloud==2026.12.0
+pyicloud==2026.12.7
 
 # homeassistant.components.imou
 pyimouapi==1.4.8
@@ -2460,7 +2460,7 @@ pykulersky==0.5.8
 pykwb==0.0.8
 
 # homeassistant.components.lacrosse
-pylacrosse==0.4
+pylacrosse==0.7.1
 
 # homeassistant.components.lamarzocco
 pylamarzocco==2.6.3
@@ -2526,7 +2526,7 @@ pymodbus==3.17.0
 pymonoprice==0.6.1
 
 # homeassistant.components.mysensors
-pymysensors==0.26.0
+pymysensors==0.27.0
 
 # homeassistant.components.iron_os
 pynecil==4.2.1
@@ -2553,7 +2553,7 @@ pynobo==1.9.0
 pynordpool==0.4.0
 
 # homeassistant.components.nuki
-pynuki==1.6.3
+pynuki==1.7.0
 
 # homeassistant.components.nws
 pynws[retry]==1.8.2
@@ -2633,7 +2633,7 @@ pyprobeplus==2.1.0
 pyprof2calltree==1.4.5
 
 # homeassistant.components.prosegur
-pyprosegur==0.0.14
+pyprosegur==0.0.15
 
 # homeassistant.components.prusalink
 pyprusalink==3.0.0
@@ -2771,7 +2771,7 @@ pyswitchbee==1.8.3
 pytautulli==23.1.1
 
 # homeassistant.components.teleinfo
-pyteleinfo==0.4.0
+pyteleinfo==0.5.0
 
 # homeassistant.components.thinkingcleaner
 pythinkingcleaner==0.0.3
@@ -2789,7 +2789,7 @@ python-awair==0.2.5
 python-blockchain-api==0.0.2
 
 # homeassistant.components.bsblan
-python-bsblan==6.2.1
+python-bsblan==7.0.2
 
 # homeassistant.components.citybikes
 python-citybikes==0.3.3
@@ -2804,7 +2804,7 @@ python-dropbox-api==0.1.6
 python-duco-connectivity==0.19.0
 
 # homeassistant.components.ecobee
-python-ecobee-api==0.5.1
+python-ecobee-api==0.5.2
 
 # homeassistant.components.familyhub
 python-family-hub-local==0.0.2
@@ -2898,7 +2898,7 @@ python-rabbitair==0.0.8
 python-ripple-api==0.0.3
 
 # homeassistant.components.roborock
-python-roborock==7.26.1
+python-roborock==7.41.0
 
 # homeassistant.components.smarttub
 python-smarttub==0.0.50
@@ -2925,7 +2925,7 @@ python-technove==2.1.4
 python-telegram-bot[socks]==22.7
 
 # homeassistant.components.xbox
-python-xbox==0.4.0
+python-xbox==0.4.1
 
 # homeassistant.components.discogs
 python3-discogs-client==2.10
@@ -2946,7 +2946,7 @@ pytomorrowio==0.3.6
 pytouchline_extended==1.5.0
 
 # homeassistant.components.touchline_sl
-pytouchlinesl==0.6.2
+pytouchlinesl==0.7.1
 
 # homeassistant.components.traccar
 # homeassistant.components.traccar_server
@@ -3031,7 +3031,7 @@ qbittorrent-api==2026.12.1
 qbusmqttapi==1.6.1
 
 # homeassistant.components.qingping
-qingping-ble==1.3.0
+qingping-ble==1.3.1
 
 # homeassistant.components.qnap
 qnapstats==0.6.2
@@ -3109,7 +3109,7 @@ roonapi==0.1.6
 rova==0.4.1
 
 # homeassistant.components.rpi_power
-rpi-bad-power==0.1.0
+rpi-bad-power-ng==0.5.0
 
 # homeassistant.components.ruuvitag_ble
 ruuvitag-ble==0.4.0
@@ -3165,6 +3165,7 @@ sensoterra==2.0.1
 
 # homeassistant.components.elevenlabs
 # homeassistant.components.google_cloud
+# homeassistant.components.openai_conversation
 sentence-stream==1.3.0
 
 # homeassistant.components.sentry
@@ -3178,7 +3179,7 @@ serialx==1.15.1
 sfrbox-api==0.2.1
 
 # homeassistant.components.sharkiq
-sharkiq==1.5.0
+sharkiq==1.5.1
 
 # homeassistant.components.aquostv
 sharp_aquos_rc==0.3.2
@@ -3193,7 +3194,7 @@ simplefin4py==0.0.18
 simplehound==0.3
 
 # homeassistant.components.simplepush
-simplepush[legacy]==3.8.0
+simplepush[legacy]==3.9.1
 
 # homeassistant.components.simplisafe
 simplisafe-python==2026.09.0
@@ -3220,10 +3221,10 @@ smart-meter-texas==0.6.0
 snapcast==2.3.8
 
 # homeassistant.components.sonos
-soco==0.32.6
+soco==0.33.3
 
 # homeassistant.components.sofar
-sofar-modbus==0.36.0
+sofar-modbus==0.36.3
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.2
@@ -3345,7 +3346,7 @@ temperusb==1.6.1
 # homeassistant.components.tesla_fleet
 # homeassistant.components.teslemetry
 # homeassistant.components.tessie
-tesla-fleet-api==2.0.0
+tesla-fleet-api==2.3.0
 
 # homeassistant.components.powerwall
 tesla-powerwall==0.5.3
@@ -3354,7 +3355,7 @@ tesla-powerwall==0.5.3
 tesla-wall-connector==1.2.0
 
 # homeassistant.components.teslemetry
-teslemetry-stream==1.5.0
+teslemetry-stream==1.7.0
 
 # homeassistant.components.tessie
 tessie-api==0.1.3
@@ -3372,7 +3373,7 @@ thermopro-ble==1.1.4
 thingspeak==1.0.0
 
 # homeassistant.components.lg_thinq
-thinqconnect==1.0.14
+thinqconnect==1.0.16
 
 # homeassistant.components.tile_ble
 tile-ble==0.1.0
@@ -3488,7 +3489,7 @@ vegehub==0.1.26
 vehicle==3.0.0
 
 # homeassistant.components.velbus
-velbus-aio==2026.12.4
+velbus-aio==2027.1.0
 
 # homeassistant.components.venstar
 venstarcolortouch==0.22
@@ -3497,7 +3498,7 @@ venstarcolortouch==0.22
 viaggiatreno_ha==0.2.4
 
 # homeassistant.components.victron_ble
-victron-ble-ha-parser==0.8.0
+victron-ble-ha-parser==0.9.0
 
 # homeassistant.components.victron_gx
 victron-mqtt==2026.12.10
@@ -3563,7 +3564,7 @@ webmin-xmlrpc==0.0.2
 weheat==2026.9.3
 
 # homeassistant.components.whirlpool
-whirlpool-sixth-sense==2.2.0
+whirlpool-sixth-sense==4.0.2
 
 # homeassistant.components.whois
 whoisdomain==2.20260806.3
@@ -3623,7 +3624,7 @@ yalexs-ble==4.1.2
 yalexs==9.2.13
 
 # homeassistant.components.yeelight
-yeelight==0.7.17
+yeelight==0.7.18
 
 # homeassistant.components.yeelightsunflower
 yeelightsunflower==0.0.10
@@ -3659,13 +3660,13 @@ zendure==0.3.2
 zeroconf==0.154.1
 
 # homeassistant.components.zeversolar
-zeversolar==0.3.2
+zeversolar==0.5.1
 
 # homeassistant.components.zha
-zha-quirks==2.5.1
+zha-quirks==2.6.0
 
 # homeassistant.components.zha
-zha==2.5.2
+zha==2.6.0
 
 # homeassistant.components.zhong_hong
 zhong-hong-hvac==1.0.21
@@ -3680,7 +3681,7 @@ zinvolt==1.1.1
 zm-py==0.5.12
 
 # homeassistant.components.zwave_js
-zwave-js-server-python==0.76.0
+zwave-js-server-python==0.77.0
 
 # homeassistant.components.zwave_me
 zwave-me-ws==0.4.3

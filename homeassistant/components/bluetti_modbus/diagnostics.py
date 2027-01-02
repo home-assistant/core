@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import BluettiModbusConfigEntry
 
-TO_REDACT = {"d_serial"}
+TO_REDACT = {"d_serial", "b_serial"}
 
 # The device's own serial and those of its battery pack and IoT module, also
 # the ones this integration does not poll, should its read plan grow.
@@ -61,6 +61,10 @@ async def async_get_config_entry_diagnostics(
         },
         "values": async_redact_data(coordinator.data, TO_REDACT),
         **await _async_raw_registers(coordinator.device),
+        "packs": {
+            pack.unit_id: async_redact_data(pack.values, TO_REDACT)
+            for pack in coordinator.packs.values()
+        },
         "settings": {
             "last_update_success": settings.last_update_success,
             # None when the settings could not be read at setup.

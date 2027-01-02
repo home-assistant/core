@@ -11,8 +11,10 @@ from aiovlc.exceptions import AuthError, CommandError, ConnectError
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
     BrowseMedia,
+    MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     async_process_play_media_url,
@@ -20,7 +22,7 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import SOURCE_HASSIO
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -29,6 +31,8 @@ from . import VlcConfigEntry
 from .const import DEFAULT_NAME, DOMAIN, LOGGER
 
 MAX_VOLUME = 500
+# VLC steps for each volume up or down call, 0.1 of the volume range.
+VOLUME_STEPS = 4
 
 
 def _get_str(data: dict, key: str) -> str | None:
@@ -122,6 +126,7 @@ class VlcDevice(MediaPlayerEntity):
     _attr_media_content_type = MediaType.MUSIC
     _attr_supported_features = (
         MediaPlayerEntityFeature.CLEAR_PLAYLIST
+        | MediaPlayerEntityFeature.MEDIA_ENQUEUE
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.PLAY
@@ -132,6 +137,7 @@ class VlcDevice(MediaPlayerEntity):
         | MediaPlayerEntityFeature.STOP
         | MediaPlayerEntityFeature.VOLUME_MUTE
         | MediaPlayerEntityFeature.VOLUME_SET
+        | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.BROWSE_MEDIA
     )
     _command_error_logged = False
@@ -189,7 +195,7 @@ class VlcDevice(MediaPlayerEntity):
         status = await self._vlc.status()
         LOGGER.debug("Status: %s", status)
 
-        self._attr_volume_level = status.audio_volume / MAX_VOLUME
+        self._set_volume_level_from_vlc(status.audio_volume)
         state = status.state
         if state == "playing":
             self._attr_state = MediaPlayerState.PLAYING
@@ -264,6 +270,33 @@ class VlcDevice(MediaPlayerEntity):
 
     @catch_vlc_errors()
     @override
+    async def async_volume_up(self) -> None:
+        """Turn the volume up with VLC volume steps."""
+        volume_output = await self._vlc.volup(VOLUME_STEPS)
+        self._handle_volume_step(volume_output.audio_volume)
+
+    @catch_vlc_errors()
+    @override
+    async def async_volume_down(self) -> None:
+        """Turn the volume down with VLC volume steps."""
+        volume_output = await self._vlc.voldown(VOLUME_STEPS)
+        self._handle_volume_step(volume_output.audio_volume)
+
+    def _handle_volume_step(self, audio_volume: int) -> None:
+        """Set the volume level and the mute state after a volume step."""
+        self._set_volume_level_from_vlc(audio_volume)
+
+        if self.is_volume_muted and self.volume_level > 0:
+            # The volume can be raised in VLC while the entity is muted.
+            self._attr_is_volume_muted = False
+
+    def _set_volume_level_from_vlc(self, audio_volume: int) -> None:
+        """Set the volume level from a VLC volume, range 0..1."""
+        # VLC volume steps can go above MAX_VOLUME, up to 512.
+        self._attr_volume_level = min(1.0, audio_volume / MAX_VOLUME)
+
+    @catch_vlc_errors()
+    @override
     async def async_media_play(self) -> None:
         """Send play command."""
         status = await self._vlc.status()
@@ -298,6 +331,15 @@ class VlcDevice(MediaPlayerEntity):
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
         """Play media from a URL or file."""
+        enqueue: MediaPlayerEnqueue | None = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE
+        )
+        if enqueue == MediaPlayerEnqueue.NEXT:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="enqueue_next_not_supported",
+            )
+
         # Handle media_source
         if media_source.is_media_source_id(media_id):
             sourced_media = await media_source.async_resolve_media(
@@ -309,6 +351,13 @@ class VlcDevice(MediaPlayerEntity):
         media_id = async_process_play_media_url(
             self.hass, media_id, for_supervisor_network=self._using_addon
         )
+
+        if enqueue == MediaPlayerEnqueue.ADD:
+            await self._vlc.enqueue(media_id)
+            return
+
+        if enqueue == MediaPlayerEnqueue.REPLACE:
+            await self._vlc.clear()
 
         await self._vlc.add(media_id)
         self._attr_state = MediaPlayerState.PLAYING

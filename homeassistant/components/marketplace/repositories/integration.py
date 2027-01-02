@@ -11,6 +11,7 @@ from awesomeversion.exceptions import AwesomeVersionException
 import probatio
 
 from homeassistant import components
+from homeassistant.helpers import system_state
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import (
     PACKAGE_CUSTOM_COMPONENTS,
@@ -191,17 +192,17 @@ class IntegrationRepository(Repository):
     async def async_post_installation(self) -> None:
         """Run post installation steps."""
         self.pending_restart = True
-        found = await self.reload_custom_components()
-        if self.data.config_flow:
-            # Code new to this run is found like any other integration, code
-            # the loader already knows keeps running until a restart.
-            self.pending_restart = (
-                self._known_to_the_loader() or self.data.domain not in found
-            )
-
-        self._async_update_restart_issue(
-            required=self.pending_restart, issue_domain=self.data.domain or DOMAIN
-        )
+        try:
+            found = await self.reload_custom_components()
+            if self.data.config_flow:
+                # Code new to this run is found like any other integration, code
+                # the loader already knows keeps running until a restart.
+                self.pending_restart = (
+                    self._known_to_the_loader() or self.data.domain not in found
+                )
+        finally:
+            # A failed scan did not find the new code either
+            self._async_request_restart()
 
     def _known_to_the_loader(self) -> bool:
         """Return if this run already resolved the domain, its own or a built-in."""
@@ -237,11 +238,14 @@ class IntegrationRepository(Repository):
         await self.reload_custom_components()
         self.pending_restart = loaded or not self.data.config_flow
 
-        self._async_update_restart_issue(
-            required=self.pending_restart,
-            uninstall=True,
-            issue_domain=self.data.domain or DOMAIN,
-        )
+        self._async_request_restart()
+
+    def _async_request_restart(self) -> None:
+        """Ask for a restart in the name of the integration, if one is needed."""
+        if self.pending_restart:
+            system_state.async_set_home_assistant_restart_required(
+                self.marketplace.hass, self.data.domain or DOMAIN
+            )
 
     @override
     async def async_read_content_details(self) -> None:

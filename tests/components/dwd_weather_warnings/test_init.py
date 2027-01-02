@@ -29,6 +29,10 @@ from homeassistant.components.dwd_weather_warnings.const import (
 from homeassistant.components.dwd_weather_warnings.coordinator import (
     DwdWeatherWarningsCoordinator,
 )
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
@@ -43,8 +47,13 @@ from homeassistant.util import dt as dt_util
 from . import init_integration
 
 
-def _warning(level: int, end_time: datetime) -> dict[str, object]:
+def _warning(level: int, end_time: datetime | None) -> dict[str, object]:
     """Return a warning payload for tests."""
+    warning_start = (
+        end_time - timedelta(hours=1)
+        if end_time is not None
+        else dt_util.utcnow() - timedelta(hours=1)
+    )
     return {
         API_ATTR_WARNING_NAME: f"Warning {level}",
         API_ATTR_WARNING_TYPE: level,
@@ -52,7 +61,7 @@ def _warning(level: int, end_time: datetime) -> dict[str, object]:
         API_ATTR_WARNING_HEADLINE: f"Headline {level}",
         API_ATTR_WARNING_DESCRIPTION: "Description",
         API_ATTR_WARNING_INSTRUCTION: "Instruction",
-        API_ATTR_WARNING_START: end_time - timedelta(hours=1),
+        API_ATTR_WARNING_START: warning_start,
         API_ATTR_WARNING_END: end_time,
         API_ATTR_WARNING_PARAMETERS: {},
         API_ATTR_WARNING_COLOR: "#ffffff",
@@ -122,7 +131,7 @@ async def test_migrate_region_identifier_entry(
         patch(
             "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
             return_value=api,
-        ),
+        ) as mock_api,
         patch(
             "homeassistant.components.dwd_weather_warnings.async_setup_entry",
             return_value=None,
@@ -132,6 +141,7 @@ async def test_migrate_region_identifier_entry(
         await hass.async_block_till_done()
 
     assert mock_identifier_entry.version == 2
+    mock_api.assert_called_once_with(identifier="807111000", timeout=30.0)
     assert mock_identifier_entry.unique_id == "807111000"
     assert mock_identifier_entry.title == expected_title
     migrated_device = device_registry.async_get(device.id)
@@ -243,18 +253,58 @@ async def test_load_unload_entry(
     hass: HomeAssistant,
     mock_identifier_entry: MockConfigEntry,
     mock_dwdwfsapi: MagicMock,
+    mock_dwdwfsapi_class: MagicMock,
 ) -> None:
     """Test loading and unloading the integration with a region identifier entry."""
     mock_dwdwfsapi.data_valid = True
     entry = await init_integration(hass, mock_identifier_entry)
 
     assert entry.state is ConfigEntryState.LOADED
+    mock_dwdwfsapi_class.assert_called_once_with(identifier="807111000", timeout=30.0)
     assert isinstance(entry.runtime_data, DwdWeatherWarningsCoordinator)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    "sensor",
+    [
+        CURRENT_WARNING_SENSOR,
+        ADVANCE_WARNING_SENSOR,
+    ],
+)
+async def test_warning_level_sensor_enum(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_identifier_entry: MockConfigEntry,
+    mock_dwdwfsapi: MagicMock,
+    sensor: str,
+) -> None:
+    """Test warning level sensors use the enum device class."""
+    mock_dwdwfsapi.data_valid = True
+
+    await init_integration(hass, mock_identifier_entry)
+
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{mock_identifier_entry.unique_id}-{sensor}",
+    )
+    assert entity_id is not None
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+    ]
 
 
 async def test_removing_old_device(
@@ -390,6 +440,7 @@ async def test_load_device_tracker_with_invalid_api_data(
     entity_registry: er.EntityRegistry,
     mock_tracker_entry: MockConfigEntry,
     mock_dwdwfsapi: MagicMock,
+    mock_dwdwfsapi_class: MagicMock,
 ) -> None:
     """Test setup retry when position-based API data is invalid."""
     mock_dwdwfsapi.data_valid = False
@@ -410,15 +461,13 @@ async def test_load_device_tracker_with_invalid_api_data(
         },
     )
 
-    with patch(
-        "homeassistant.components.dwd_weather_warnings.coordinator.DwdWeatherWarningsAPI",
-        return_value=mock_dwdwfsapi,
-    ) as mock_api:
-        await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
+    await hass.async_block_till_done()
 
     assert mock_tracker_entry.state is ConfigEntryState.SETUP_RETRY
-    mock_api.assert_called_once_with((50.180454, 7.610263))
+    mock_dwdwfsapi_class.assert_called_once_with(
+        identifier=(50.180454, 7.610263), timeout=30.0
+    )
 
 
 async def test_load_invalid_registry_entry(
@@ -533,6 +582,14 @@ async def test_failed_device_tracker_update(
     mock_dwdwfsapi.update.assert_called_once()
     assert isinstance(coordinator.last_exception, UpdateFailedUnreachable)
     assert coordinator.last_exception.translation_key == "cannot_connect"
+    for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_device_tracker_missing_during_update(
@@ -572,6 +629,17 @@ async def test_device_tracker_missing_during_update(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "position_error"
+    assert str(coordinator.last_exception.__cause__) == (
+        "The device tracker entity device_tracker.test_gps could not be found"
+    )
+    for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{mock_tracker_entry.unique_id}-{sensor}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_device_tracker_moved(
@@ -579,6 +647,7 @@ async def test_device_tracker_moved(
     entity_registry: er.EntityRegistry,
     mock_tracker_entry: MockConfigEntry,
     mock_dwdwfsapi: MagicMock,
+    mock_dwdwfsapi_class: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test recreating the API when the device tracker moves."""
@@ -614,16 +683,16 @@ async def test_device_tracker_moved(
     )
     new_api = MagicMock()
     new_api.data_valid = True
-    with patch(
-        "homeassistant.components.dwd_weather_warnings.coordinator.DwdWeatherWarningsAPI",
-        return_value=new_api,
-    ) as mock_api:
-        coordinator = mock_tracker_entry.runtime_data
-        freezer.tick(DEFAULT_SCAN_INTERVAL)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    mock_dwdwfsapi_class.reset_mock()
+    mock_dwdwfsapi_class.return_value = new_api
+    coordinator = mock_tracker_entry.runtime_data
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-    mock_api.assert_called_once()
+    mock_dwdwfsapi_class.assert_called_once_with(
+        identifier=(50.19, 7.610263), timeout=30.0
+    )
     assert coordinator.api is new_api
 
 
@@ -641,6 +710,7 @@ async def test_filter_expired_warnings(
     mock_dwdwfsapi.current_warnings = [
         _warning(4, now - timedelta(minutes=30)),
         _warning(2, now + timedelta(minutes=30)),
+        _warning(3, None),
     ]
     mock_dwdwfsapi.expected_warnings = []
 
@@ -655,9 +725,10 @@ async def test_filter_expired_warnings(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == "2"
-    assert state.attributes[ATTR_WARNING_COUNT] == 1
-    assert "warning_2" not in state.attributes
+    assert state.state == "3"
+    assert state.attributes[ATTR_WARNING_COUNT] == 2
+    assert state.attributes["warning_1_name"] == "Warning 2"
+    assert state.attributes["warning_2_name"] == "Warning 3"
 
 
 async def test_no_warnings(

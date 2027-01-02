@@ -2,9 +2,14 @@
 
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from pynintendoparental.exceptions import BedtimeOutOfRangeError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.time import (
@@ -119,3 +124,33 @@ async def test_set_time_service_exceptions(
         )
     assert len(getattr(mock_nintendo_device, called_function_name).mock_calls) == 1
     assert err.value.translation_key == translation_key
+
+
+async def test_new_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_new_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test time entities are added for a device that appears after setup."""
+    with patch(
+        "homeassistant.components.nintendo_parental_controls._PLATFORMS",
+        [Platform.TIME],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("time.second_switch_bedtime_alarm") is None
+
+    mock_nintendo_client.devices["newdevid"] = mock_new_nintendo_device
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("time.second_switch_bedtime_alarm")
+    assert state is not None
+    assert state.state == "20:00:00"
+
+    state = hass.states.get("time.second_switch_bedtime_end_time")
+    assert state is not None
+    assert state.state == "07:00:00"

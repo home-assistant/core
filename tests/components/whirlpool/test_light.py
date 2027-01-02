@@ -3,6 +3,7 @@
 import pytest
 from syrupy.assertion import SnapshotAssertion
 import whirlpool
+from whirlpool.types import CommandResult, CommandStatus
 
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
 from homeassistant.const import Platform, TargetKey
@@ -83,7 +84,7 @@ async def test_turn_on_off_failure(
     """Test a failed light request raises HomeAssistantError."""
     entity_id, mock_fixture, _ = oven_light_entity
     mock = request.getfixturevalue(mock_fixture)
-    mock.set_light.return_value = False
+    mock.set_light.return_value = CommandResult(CommandStatus.REFUSED)
     await init_integration(hass)
 
     with pytest.raises(HomeAssistantError):

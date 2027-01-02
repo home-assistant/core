@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import device_tracker, sensor
 from homeassistant.components.asuswrt.const import (
-    CONF_INTERFACE,
+    CONF_DNSMASQ,
     DOMAIN,
     SENSORS_BYTES,
     SENSORS_CPU,
@@ -304,6 +304,7 @@ async def test_temperature_sensors_http_fail(
     assert not hass.states.get(f"{sensor_prefix}_cpu")
     assert not hass.states.get(f"{sensor_prefix}_5_0ghz_2")
     assert not hass.states.get(f"{sensor_prefix}_6_0ghz")
+    assert not hass.states.get(f"{sensor_prefix}_6_0ghz_2")
 
 
 async def _test_temperature_sensors(
@@ -348,6 +349,7 @@ async def test_temperature_sensors_http(
     assert hass.states.get(f"{sensor_prefix}_cpu").state == "71.2"
     assert hass.states.get(f"{sensor_prefix}_5_0ghz_2").state == "40.3"
     assert hass.states.get(f"{sensor_prefix}_6_0ghz").state == "40.4"
+    assert hass.states.get(f"{sensor_prefix}_6_0ghz_2").state == "40.5"
     assert not hass.states.get(f"{sensor_prefix}_5_0ghz")
 
 
@@ -600,7 +602,7 @@ async def test_options_reload(
 
     # change an option that requires integration reload
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INTERFACE: "eth1"}
+        config_entry, options={CONF_DNSMASQ: "/jffs"}
     )
     await hass.async_block_till_done()
 

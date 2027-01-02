@@ -18,7 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import Control4ConfigEntry, Control4RuntimeData, get_items_of_category
 from .const import CONTROL4_DIMMER_VARS, CONTROL4_ENTITY_TYPE, CONTROL4_NON_DIMMER_VAR
 from .coordinator import Control4DataUpdateCoordinator
-from .entity import Control4Entity
+from .entity import Control4Entity, control4_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -174,6 +174,7 @@ class Control4Light(Control4Entity, LightEntity):
         return LightEntityFeature(0)
 
     @override
+    @control4_command
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
         c4_light = self._create_api_object()
@@ -198,6 +199,7 @@ class Control4Light(Control4Entity, LightEntity):
         await self.coordinator.async_request_refresh()
 
     @override
+    @control4_command
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         c4_light = self._create_api_object()

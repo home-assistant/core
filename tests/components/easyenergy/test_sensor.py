@@ -1,9 +1,9 @@
 """Tests for the sensors provided by the easyEnergy integration."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import MagicMock
 
-from easyenergy import EasyEnergyNoDataError, Electricity
+from easyenergy import EasyEnergyNoDataError, Electricity, Gas
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -192,3 +192,70 @@ async def test_price_period_counts(
     assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
     assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
     assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+
+
+@pytest.mark.freeze_time("2026-04-19 23:30:00+02:00")
+async def test_next_hour_prices_across_midnight(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_easyenergy: MagicMock
+) -> None:
+    """Use tomorrow's first prices without changing today's prices."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    data = await async_load_json_object_fixture(hass, "today_energy.json", DOMAIN)
+    tomorrow = Electricity.from_dict(
+        [
+            {
+                **data["prices"][0],
+                "from": "2026-04-20T00:00:00+02:00",
+                "until": "2026-04-20T01:00:00+02:00",
+                "priceIncVat": 0.0,
+                "invoicePrice": -0.02,
+            }
+        ],
+        price_key="priceIncVat",
+        return_price_key="invoicePrice",
+    )
+    mock_easyenergy.energy_prices.side_effect = [
+        mock_easyenergy.energy_prices.return_value,
+        tomorrow,
+    ]
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.is_state(
+        "sensor.energy_market_price_usage_current_hour", "0.13467"
+    )
+    assert hass.states.is_state("sensor.gas_market_price_current_hour", "0.6169")
+    assert hass.states.is_state("sensor.energy_market_price_usage_next_hour", "0.0")
+    assert hass.states.is_state("sensor.energy_market_price_return_next_hour", "-0.02")
+    assert hass.states.is_state("sensor.gas_market_price_next_hour", "0.57862")
+    mock_easyenergy.gas_prices.assert_awaited_once_with(
+        start_date=date(2026, 4, 19), end_date=date(2026, 4, 20)
+    )
+
+
+@pytest.mark.freeze_time("2026-04-19 23:30:00+02:00")
+async def test_missing_next_hour_prices(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_easyenergy: MagicMock
+) -> None:
+    """Leave next hour unknown when tomorrow's prices are unpublished."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    mock_easyenergy.energy_prices.side_effect = [
+        mock_easyenergy.energy_prices.return_value,
+        EasyEnergyNoDataError,
+    ]
+    gas = await async_load_json_object_fixture(hass, "today_gas.json", DOMAIN)
+    mock_easyenergy.gas_prices.return_value = Gas.from_dict(
+        gas["prices"][:1], price_key="priceIncVat"
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.is_state(
+        "sensor.energy_market_price_usage_next_hour", STATE_UNKNOWN
+    )
+    assert hass.states.is_state(
+        "sensor.energy_market_price_return_next_hour", STATE_UNKNOWN
+    )
+    assert hass.states.is_state("sensor.gas_market_price_next_hour", STATE_UNKNOWN)

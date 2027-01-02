@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -34,9 +35,6 @@ GATEWAY_TYPE_TO_STEP = {
     CONF_GATEWAY_TYPE_SERIAL: "gw_serial",
     CONF_GATEWAY_TYPE_MQTT: "gw_mqtt",
 }
-# Use protocol version 2.3 in tests that create a gateway. Importing the 2.4
-# constants in pymysensors changes the shared 2.2 child types, which breaks
-# later tests of 2.3 cover nodes.
 VALID_INPUT = {
     CONF_DEVICE: "127.0.0.1",
     CONF_PERSISTENCE_FILE: "asdf.json",
@@ -86,9 +84,6 @@ async def test_config_mqtt(hass: HomeAssistant, mqtt: None) -> None:
         )
         await hass.async_block_till_done()
 
-    # pylint: disable-next=home-assistant-test-non-deterministic
-    if "errors" in result:
-        assert not result["errors"]
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "mqtt"
     assert result["data"] == {
@@ -138,9 +133,6 @@ async def test_config_serial(hass: HomeAssistant, serial_transport: MagicMock) -
         )
         await hass.async_block_till_done()
 
-    # pylint: disable-next=home-assistant-test-non-deterministic
-    if "errors" in result:
-        assert not result["errors"]
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "/dev/ttyACM0"
     assert result["data"] == {
@@ -180,9 +172,6 @@ async def test_config_tcp(hass: HomeAssistant, tcp_transport: MagicMock) -> None
         )
         await hass.async_block_till_done()
 
-    # pylint: disable-next=home-assistant-test-non-deterministic
-    if "errors" in result:
-        assert not result["errors"]
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "127.0.0.1"
     assert result["data"] == {
@@ -288,6 +277,91 @@ async def test_fail_to_connect(
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    (
+        "device_side_effect",
+        "connect_side_effect",
+        "expected_errors",
+        "expected_transports",
+    ),
+    [
+        pytest.param(
+            probatio.Invalid("No device at /dev/ttyACM0 found"),
+            None,
+            {CONF_DEVICE: "invalid_serial"},
+            0,
+            id="invalid_serial",
+        ),
+        pytest.param(
+            None,
+            connect_forever,
+            {"base": "cannot_connect"},
+            1,
+            id="cannot_connect",
+        ),
+    ],
+)
+async def test_serial_errors(
+    hass: HomeAssistant,
+    serial_transport: MagicMock,
+    is_serial_port: MagicMock,
+    device_side_effect: Exception | None,
+    connect_side_effect: Callable[[], Awaitable[None]] | None,
+    expected_errors: dict[str, str],
+    expected_transports: int,
+) -> None:
+    """Test that a serial gateway can be configured after an error."""
+    step = await get_form(hass, CONF_GATEWAY_TYPE_SERIAL, "gw_serial")
+    flow_id = step["flow_id"]
+    user_input = {
+        CONF_BAUD_RATE: 38400,
+        CONF_DEVICE: "/dev/ttyACM0",
+        CONF_VERSION: "2.3",
+    }
+    transport = serial_transport.return_value
+    default_device_side_effect = is_serial_port.side_effect
+    default_connect_side_effect = transport.connect.side_effect
+    is_serial_port.side_effect = device_side_effect
+    transport.connect.side_effect = connect_side_effect
+
+    with (
+        patch("homeassistant.components.mysensors.gateway.GATEWAY_READY_TIMEOUT", 0.01),
+        patch(
+            "homeassistant.components.mysensors.async_setup_entry",
+            return_value=None,
+        ) as mock_setup_entry,
+    ):
+        result = await hass.config_entries.flow.async_configure(flow_id, user_input)
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "gw_serial"
+    assert result["errors"] == expected_errors
+    assert len(mock_setup_entry.mock_calls) == 0
+    assert serial_transport.call_count == expected_transports
+    assert transport.disconnect.call_count == expected_transports
+
+    is_serial_port.side_effect = default_device_side_effect
+    transport.connect.side_effect = default_connect_side_effect
+
+    with patch(
+        "homeassistant.components.mysensors.async_setup_entry",
+        return_value=None,
+    ) as mock_setup_entry:
+        result = await hass.config_entries.flow.async_configure(flow_id, user_input)
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "/dev/ttyACM0"
+    assert result["data"] == {
+        CONF_DEVICE: "/dev/ttyACM0",
+        CONF_BAUD_RATE: 38400,
+        CONF_VERSION: "2.3",
+        CONF_GATEWAY_TYPE: "Serial",
+    }
+    assert len(mock_setup_entry.mock_calls) == 1
 
 
 @pytest.mark.parametrize(

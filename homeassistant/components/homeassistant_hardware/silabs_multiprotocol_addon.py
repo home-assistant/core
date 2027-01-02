@@ -86,6 +86,7 @@ class MultiprotocolAddonManager(WaitingAddonManager):
             STORAGE_KEY,
             atomic_writes=True,
             minor_version=STORAGE_VERSION_MINOR,
+            owner=DOMAIN,
         )
 
     async def async_setup(self) -> None:
@@ -314,7 +315,9 @@ class OptionsFlowHandler(OptionsFlow, ABC):
             ZhaMultiPANMigrationHelper,
         )
 
-        zha_entries = self.hass.config_entries.async_entries(ZHA_DOMAIN)
+        zha_entries = self.hass.config_entries.async_entries(
+            ZHA_DOMAIN, include_ignore=False
+        )
         new_settings = await self._async_serial_port_settings()
 
         _LOGGER.debug("Using new ZHA settings: %s", new_settings)

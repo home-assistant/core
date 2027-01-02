@@ -511,6 +511,39 @@ def test_review_comments_thread(gh: FakeGh, collector: Collector) -> None:
             [True, False],
             id="human-reply-in-our-thread",
         ),
+        pytest.param(
+            OUR_REVIEW_BODY,
+            [
+                review_comment(10, REVIEWER, 2),
+                review_comment(
+                    11, BOT, 3, f"Still open.\n\n{MARKER}", in_reply_to_id=10
+                ),
+            ],
+            [False, True],
+            id="our-reply",
+        ),
+        pytest.param(
+            OUR_REVIEW_BODY,
+            [
+                review_comment(10, BOT, 1),
+                review_comment(
+                    11, BOT, 3, OTHER_WORKFLOW_REVIEW_BODY, in_reply_to_id=10
+                ),
+            ],
+            [True, False],
+            id="other-workflow-reply",
+        ),
+        pytest.param(
+            OUR_REVIEW_BODY,
+            [
+                review_comment(10, BOT, 1),
+                review_comment(
+                    11, CONTRIBUTOR, 2, f"> Still open.\n\n{MARKER}", in_reply_to_id=10
+                ),
+            ],
+            [True, False],
+            id="human-reply-quoting-marker",
+        ),
     ],
 )
 @pytest.mark.usefixtures("earlier_review")
@@ -521,7 +554,7 @@ def test_review_comments_ours(
     comments: list[dict[str, Any]],
     ours: list[bool],
 ) -> None:
-    """Test only the bot's comments of our reviews are ours."""
+    """Test only the bot's comments of our reviews and replies with the marker are ours."""
     gh.json(REVIEWS, [[review(1, BOT, review_body)]])
     gh.json(REVIEW_COMMENTS, [comments])
 

@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
-from .conftest import TEST_DEVICE_ID, TEST_DEVICE_NAME
+from .conftest import TEST_DEVICE_ID, TEST_DEVICE_MODEL, TEST_DEVICE_NAME
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ async def test_binary_sensor_device_info(
     assert device_entry is not None
     assert device_entry.name == TEST_DEVICE_NAME
     assert device_entry.manufacturer == "Hikvision"
-    assert device_entry.model == "Camera"
+    assert device_entry.model == TEST_DEVICE_MODEL
 
 
 async def test_binary_sensor_callback_registered(

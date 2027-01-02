@@ -6,6 +6,7 @@ from http import HTTPStatus
 import re
 from types import ModuleType
 from typing import Any
+from unittest.mock import AsyncMock
 
 from freezegun import freeze_time
 import probatio
@@ -23,6 +24,7 @@ from homeassistant.components.calendar import (
     DOMAIN,
     CalendarEntity,
     CalendarEntityDescription,
+    CalendarEntityFeature,
     CalendarService,
     CalendarServiceArgument,
 )
@@ -764,6 +766,107 @@ async def test_websocket_handle_subscribe_calendar_events(
     assert events[0]["uid"] == "calendar-event-uid-1"
     assert events[0]["rrule"] == "FREQ=WEEKLY;COUNT=3"
     assert events[0]["recurrence_id"] == "20260415"
+
+
+@pytest.mark.parametrize(
+    ("dtstart", "dtend", "rrule", "expected_rrule"),
+    [
+        pytest.param(
+            "2027-03-08T09:00:00",
+            "2027-03-08T10:00:00",
+            "FREQ=WEEKLY;UNTIL=20270315T090000;BYDAY=MO",
+            "FREQ=WEEKLY;UNTIL=20270315T160000Z;BYDAY=MO",
+            id="local_until_across_dst",
+        ),
+        pytest.param(
+            "2027-03-08T09:00:00",
+            "2027-03-08T10:00:00",
+            "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270308T090000",
+            "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270308T170000Z",
+            id="local_until_at_end",
+        ),
+        pytest.param(
+            "2027-03-08T17:00:00+00:00",
+            "2027-03-08T18:00:00+00:00",
+            "FREQ=WEEKLY;UNTIL=20270315T090000",
+            "FREQ=WEEKLY;UNTIL=20270315T160000Z",
+            id="start_with_offset",
+        ),
+        pytest.param(
+            "2027-03-08T09:00:00",
+            "2027-03-08T10:00:00",
+            "FREQ=WEEKLY;UNTIL=20270315T160000Z",
+            "FREQ=WEEKLY;UNTIL=20270315T160000Z",
+            id="utc_until",
+        ),
+        pytest.param(
+            "2027-03-08T09:00:00",
+            "2027-03-08T10:00:00",
+            "FREQ=WEEKLY;UNTIL=20270315",
+            "FREQ=WEEKLY;UNTIL=20270315",
+            id="date_until",
+        ),
+        pytest.param(
+            "2027-03-08",
+            "2027-03-09",
+            "FREQ=WEEKLY;UNTIL=20270315",
+            "FREQ=WEEKLY;UNTIL=20270315",
+            id="all_day",
+        ),
+        pytest.param(
+            "2027-03-08T09:00:00",
+            "2027-03-08T10:00:00",
+            "FREQ=WEEKLY;COUNT=3",
+            "FREQ=WEEKLY;COUNT=3",
+            id="count",
+        ),
+    ],
+)
+async def test_websocket_rrule_until_as_utc(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    test_entities: list[MockCalendarEntity],
+    dtstart: str,
+    dtend: str,
+    rrule: str,
+    expected_rrule: str,
+) -> None:
+    """Test entities receive a timed recurrence end in UTC."""
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    entity = test_entities[0]
+    entity._attr_supported_features = (
+        CalendarEntityFeature.CREATE_EVENT | CalendarEntityFeature.UPDATE_EVENT
+    )
+    entity.async_create_event = AsyncMock()
+    entity.async_update_event = AsyncMock()
+    event = {
+        "summary": "Weekly Event",
+        "dtstart": dtstart,
+        "dtend": dtend,
+        "rrule": rrule,
+    }
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/create",
+            "entity_id": entity.entity_id,
+            "event": event,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    assert entity.async_create_event.call_args.kwargs["rrule"] == expected_rrule
+
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/update",
+            "entity_id": entity.entity_id,
+            "uid": "some-uid",
+            "event": event,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    assert entity.async_update_event.call_args.args[1]["rrule"] == expected_rrule
 
 
 async def test_websocket_subscribers_share_one_fetch(

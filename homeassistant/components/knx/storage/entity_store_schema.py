@@ -3,7 +3,7 @@
 from collections.abc import Hashable
 from dataclasses import dataclass
 from enum import StrEnum, unique
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 import probatio
 from probatio import Key
@@ -54,6 +54,7 @@ from .knx_selector import (
     KnxSelectOptionsSelector,
     PayloadValue,
     RawPayload,
+    RegistryAreaOption,
     SelectOption,
     SyncStateSelector,
     ga,
@@ -1231,7 +1232,11 @@ class SensorKnxConfig:
             write=False,
             state_required=True,
             dpt=["numeric", "string"],
-            valid_dpt=get_sensor_enum_dpts(),
+            valid_dpt=[
+                "11.001",  # date
+                "19.001",  # datetime
+                *get_sensor_enum_dpts(),
+            ],
             dpa_state=[
                 dpa.FB180.TEMP_DHW,
                 dpa.FB187.TEMP_COLLECTOR,
@@ -1455,6 +1460,15 @@ UPDATE_ENTITY_BASE_SCHEMA = {
     **CREATE_ENTITY_BASE_SCHEMA,
 }
 
+
+class EntityRegistryOptions(TypedDict, total=False):
+    """Applied once to the registry entry of a new entity, not kept in the store."""
+
+    area: RegistryAreaOption
+    # only for platforms in REGISTRY_DEVICE_CLASSES
+    device_class: str
+
+
 REGISTRY_DEVICE_CLASSES: dict[Platform, type[StrEnum]] = {
     Platform.BINARY_SENSOR: BinarySensorDeviceClass,
     Platform.COVER: CoverDeviceClass,
@@ -1474,7 +1488,6 @@ def _registry_options_schema(platform: Platform) -> probatio.Schema:
     return probatio.Schema(schema)
 
 
-# applied once to the registry entry of a new entity, never stored
 REGISTRY_SCHEMA_FOR_PLATFORM: dict[Platform, probatio.Schema] = {
     platform: _registry_options_schema(platform) for platform in KNX_SCHEMA_FOR_PLATFORM
 }

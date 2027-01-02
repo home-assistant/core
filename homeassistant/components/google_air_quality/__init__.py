@@ -2,13 +2,9 @@
 
 import asyncio
 
-from google_air_quality_api.api import GoogleAirQualityApi
-from google_air_quality_api.auth import Auth
-
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_REFERRER, DOMAIN
@@ -16,6 +12,7 @@ from .coordinator import (
     GoogleAirQualityConfigEntry,
     GoogleAirQualityRuntimeData,
     GoogleAirQualityUpdateCoordinator,
+    create_api,
 )
 from .services import async_setup_services
 
@@ -36,11 +33,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: GoogleAirQualityConfigEntry
 ) -> None:
     """Set up Google Air Quality from a config entry."""
-    session = async_get_clientsession(hass)
-    api_key = entry.data[CONF_API_KEY]
-    referrer = entry.data.get(CONF_REFERRER)
-    auth = Auth(session, api_key, referrer=referrer)
-    client = GoogleAirQualityApi(auth)
+    client = create_api(hass, entry.data[CONF_API_KEY], entry.data.get(CONF_REFERRER))
     coordinators: dict[str, GoogleAirQualityUpdateCoordinator] = {}
     for subentry_id in entry.subentries:
         coordinators[subentry_id] = GoogleAirQualityUpdateCoordinator(

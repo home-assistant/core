@@ -187,6 +187,9 @@
       "container_max_memory": {
         "name": "Max memory usage"
       },
+      "container_max_swap": {
+        "name": "Max swap usage"
+      },
       "container_memory": {
         "name": "Memory usage"
       },
@@ -206,6 +209,12 @@
           "stopped": "Stopped",
           "suspended": "Suspended"
         }
+      },
+      "container_swap": {
+        "name": "Swap usage"
+      },
+      "container_swap_percentage": {
+        "name": "Swap usage percentage"
       },
       "node_backup_duration": {
         "name": "Backup duration"
@@ -233,6 +242,12 @@
       },
       "node_memory_percentage": {
         "name": "Memory usage percentage"
+      },
+      "node_network_in": {
+        "name": "Network input rate"
+      },
+      "node_network_out": {
+        "name": "Network output rate"
       },
       "node_status": {
         "name": "Status",
