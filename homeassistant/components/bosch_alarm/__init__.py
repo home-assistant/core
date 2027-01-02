@@ -14,6 +14,7 @@ from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_INSTALLER_CODE, CONF_USER_CODE, DOMAIN
+from .coordinator import FIRMWARE_COORDINATOR_KEY, BoschAlarmFirmwareCoordinator
 from .services import async_setup_services
 from .types import BoschAlarmConfigEntry
 
@@ -25,6 +26,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.UPDATE,
 ]
 
 
@@ -84,6 +86,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
         model=panel.model.name,
         sw_version=panel.firmware_version,
     )
+
+    coordinator = hass.data.get(FIRMWARE_COORDINATOR_KEY)
+    # Unloading cancels the pending retry, so retry when set up again.
+    if coordinator is None or not coordinator.last_update_success:
+        if coordinator is None:
+            coordinator = BoschAlarmFirmwareCoordinator(hass)
+            hass.data[FIRMWARE_COORDINATOR_KEY] = coordinator
+        # Not tied to the entry, as unloading it would cancel the fetch for all panels.
+        hass.async_create_background_task(
+            coordinator.async_refresh(), "bosch_alarm firmware catalog refresh"
+        )
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

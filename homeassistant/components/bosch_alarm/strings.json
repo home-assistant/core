@@ -48,6 +48,11 @@
       }
     }
   },
+  "device": {
+    "network_module": {
+      "name": "{panel} network module {index}"
+    }
+  },
   "entity": {
     "binary_sensor": {
       "area_ready_to_arm_away": {
@@ -166,6 +171,9 @@
     },
     "disarm_failed": {
       "message": "The panel refused to disarm {area}. Ensure the user has authority to disarm it."
+    },
+    "firmware_check_failed": {
+      "message": "Could not fetch the firmware catalog."
     },
     "incorrect_door_state": {
       "message": "Door cannot be manipulated while it is momentarily unlocked."

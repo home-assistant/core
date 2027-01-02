@@ -5,10 +5,11 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from bosch_alarm_mode2.const import PANEL_FAMILY, PanelFeature, PanelModel
-from bosch_alarm_mode2.panel import Area, Door, Output, Panel, Point
+from bosch_alarm_mode2.firmware import FirmwareCatalog
+from bosch_alarm_mode2.panel import Area, Door, NetworkModule, Output, Panel, Point
 from bosch_alarm_mode2.utils import Observable
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.bosch_alarm.const import (
     CONF_INSTALLER_CODE,
@@ -87,6 +88,36 @@ def serial_number(model: str) -> str | None:
     if model == "b5512":
         return "1234567890"
     return None
+
+
+@pytest.fixture
+def firmware_version(model: str) -> str:
+    """Return the firmware version reported by the panel."""
+    if model == "b5512":
+        return "v3.14.12"
+    return "1.0.0"
+
+
+@pytest.fixture
+def network_modules(model: str) -> list[NetworkModule]:
+    """Return the network modules fitted to the panel."""
+    if model == "solution_3000":
+        return [NetworkModule(1, 0x3BC45B194AFB, "v2.0.0", "v3.13.218")]
+    if model == "amax_3000":
+        return [NetworkModule(1, 0x2D1A5B194C02, "v2.0.0", "v3.15.232")]
+    return []
+
+
+@pytest.fixture(autouse=True)
+def mock_fetch_catalog() -> Generator[AsyncMock]:
+    """Mock fetching the firmware catalog."""
+    with patch(
+        "homeassistant.components.bosch_alarm.coordinator.FirmwareCatalog.fetch",
+        return_value=FirmwareCatalog(
+            load_json_object_fixture("firmware_catalog.json", DOMAIN)
+        ),
+    ) as mock_fetch:
+        yield mock_fetch
 
 
 @pytest.fixture
@@ -180,6 +211,8 @@ def mock_panel(
     panel_model: str,
     serial_number: str | None,
     supported_features: PanelFeature,
+    firmware_version: str,
+    network_modules: list[NetworkModule],
 ) -> Generator[AsyncMock]:
     """Define a fixture to set up Bosch Alarm."""
     with (
@@ -206,7 +239,8 @@ def mock_panel(
         client.faults = []
         client.events = []
         client.panel_faults_ids = []
-        client.firmware_version = "1.0.0"
+        client.firmware_version = firmware_version
+        client.network_modules = network_modules
         client.protocol_version = "1.0.0"
         client.serial_number = serial_number
         client.connection_status_observer = AsyncMock(spec=Observable)

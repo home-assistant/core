@@ -14,6 +14,11 @@ from .const import DOMAIN
 PARALLEL_UPDATES = 0
 
 
+def network_module_unique_id(unique_id: str, index: int) -> str:
+    """Return the unique ID of a network module fitted to a panel."""
+    return f"{unique_id}_network_module_{index}"
+
+
 class BoschAlarmEntity(Entity):
     """A base entity for a bosch alarm panel."""
 
