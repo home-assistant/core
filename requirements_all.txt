@@ -3654,7 +3654,7 @@ zamg==0.8.0
 zcc-helper==3.8
 
 # homeassistant.components.zendure
-zendure==0.3.2
+zendure==0.3.3
 
 # homeassistant.components.zeroconf
 zeroconf==0.154.1
