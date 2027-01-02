@@ -37,6 +37,7 @@ class PortainerContainerBinarySensorEntityDescription(BinarySensorEntityDescript
 
     state_fn: Callable[[PortainerContainerData], bool | None]
     supported_fn: Callable[[PortainerContainerData], bool]
+    from_inspect: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,6 +66,7 @@ CONTAINER_SENSORS: tuple[PortainerContainerBinarySensorEntityDescription, ...] =
     PortainerContainerBinarySensorEntityDescription(
         key="container_out_of_memory",
         translation_key="container_out_of_memory",
+        from_inspect=True,
         state_fn=lambda data: (
             state.oom_killed if (state := data.container_inspect.state) else None
         ),
@@ -210,6 +212,15 @@ class PortainerContainerSensor(PortainerContainerEntity, BinarySensorEntity):
     """Representation of a Portainer container sensor."""
 
     entity_description: PortainerContainerBinarySensorEntityDescription
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the container data of this sensor is up to date."""
+        return super().available and not (
+            self.entity_description.from_inspect
+            and self.container_data.inspect_outdated
+        )
 
     @property
     @override

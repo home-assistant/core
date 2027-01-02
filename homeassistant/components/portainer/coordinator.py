@@ -11,6 +11,7 @@ import logging
 import time
 from typing import Any, override
 
+from aiohttp import ClientResponseError
 from pyportainer import (
     DockerContainerState,
     EndpointStatus,
@@ -97,6 +98,8 @@ class PortainerContainerData:
     stats_pre: DockerContainerStats | None
     image_status: PortainerImageUpdateStatus | None = None
     last_docker_event: ContainerDockerEvent | None = None
+    # The inspect data is from an earlier poll
+    inspect_outdated: bool = False
 
 
 @dataclass(slots=True)
@@ -274,6 +277,7 @@ class PortainerCoordinator(
         # Last successful fetch per endpoint, kept across failed polls
         self._last_endpoint_data: dict[int, PortainerCoordinatorData] = {}
         self._unavailable_endpoints: set[int] = set()
+        self._uninspectable_containers: set[tuple[int, str]] = set()
 
     @override
     async def update_data(self) -> dict[int, PortainerCoordinatorData]:
@@ -307,8 +311,15 @@ class PortainerCoordinator(
             and endpoint.type in DOCKER_ENDPOINT_TYPES
         ]
 
+        # Forget failures of endpoints that no longer exist
+        endpoint_ids = {endpoint.id for endpoint in endpoints}
+        self._uninspectable_containers = {
+            key for key in self._uninspectable_containers if key[0] in endpoint_ids
+        }
+
         mapped_endpoints: dict[int, PortainerCoordinatorData] = {}
         unavailable_endpoints: set[int] = set()
+        skipped_containers: set[tuple[int, str]] = set()
         for endpoint in endpoints:
             if endpoint.status == EndpointStatus.DOWN:
                 _LOGGER.debug(
@@ -365,20 +376,35 @@ class PortainerCoordinator(
                     sanitize_container_name(container.names[0])
                     for container in containers
                 ]
-                container_inspects = dict(
-                    zip(
+                # Forget failures of containers that no longer exist
+                container_ids = {container.id for container in containers}
+                self._uninspectable_containers = {
+                    key
+                    for key in self._uninspectable_containers
+                    if key[0] != endpoint.id or key[1] in container_ids
+                }
+                container_inspects = {
+                    container_name: inspect
+                    for container_name, inspect in zip(
                         container_names,
                         await asyncio.gather(
                             *(
-                                self.portainer.inspect_container(
-                                    endpoint.id, container.id
+                                self._inspect_container(
+                                    endpoint.id,
+                                    container,
+                                    prev_endpoint.containers.get(container_name)
+                                    if prev_endpoint
+                                    else None,
                                 )
-                                for container in containers
+                                for container_name, container in zip(
+                                    container_names, containers, strict=True
+                                )
                             )
                         ),
-                        strict=False,
+                        strict=True,
                     )
-                )
+                    if inspect is not None
+                }
                 local_images = dict(
                     zip(
                         container_inspects,
@@ -403,11 +429,6 @@ class PortainerCoordinator(
                         else None
                     )
 
-                    container_inspect = container_inspects[container_name]
-                    local_image = local_images[container_name]
-
-                    image_status = await self._get_image_status(endpoint.id, container)
-
                     # Check if container belongs to a stack via docker compose label
                     stack_name: str | None = (
                         container.labels.get("com.docker.compose.project")
@@ -415,16 +436,35 @@ class PortainerCoordinator(
                         if container.labels
                         else None
                     )
-                    if stack_name and (stack_data := stack_map.get(stack_name)):
+                    container_inspect = container_inspects.get(container_name)
+                    if (
+                        stack_name
+                        and (stack_data := stack_map.get(stack_name))
+                        # Not if it was removed since the containers were listed
+                        and (
+                            container_inspect is not None
+                            or (endpoint.id, container.id)
+                            in self._uninspectable_containers
+                        )
+                    ):
                         stack_data.container_count += 1
+
+                    # Added as a new container once it can be inspected
+                    if container_inspect is None:
+                        skipped_containers.add((endpoint.id, container_name))
+                        continue
+
+                    image_status = await self._get_image_status(endpoint.id, container)
 
                     container_map[container_name] = PortainerContainerData(
                         container=container,
                         container_inspect=container_inspect,
-                        local_image=local_image,
+                        local_image=local_images[container_name],
                         stats=None,
                         stats_pre=prev_container.stats if prev_container else None,
                         image_status=image_status,
+                        inspect_outdated=(endpoint.id, container.id)
+                        in self._uninspectable_containers,
                         stack=stack_map[stack_name].stack
                         if stack_name and stack_name in stack_map
                         else None,
@@ -441,6 +481,7 @@ class PortainerCoordinator(
                     for container in containers
                     if container.state
                     in (DockerContainerState.RUNNING, DockerContainerState.PAUSED)
+                    and sanitize_container_name(container.names[0]) in container_map
                 ]
                 if active_containers:
                     container_stats = dict(
@@ -512,7 +553,9 @@ class PortainerCoordinator(
             for endpoint_id, data in self._last_endpoint_data.items()
             if endpoint_id in unavailable_endpoints
         } | mapped_endpoints
-        self._async_add_remove_endpoints(mapped_endpoints, unavailable_endpoints)
+        self._async_add_remove_endpoints(
+            mapped_endpoints, unavailable_endpoints, skipped_containers
+        )
         self._async_sync_event_listeners(mapped_endpoints)
 
         return mapped_endpoints
@@ -574,11 +617,12 @@ class PortainerCoordinator(
         self,
         mapped_endpoints: dict[int, PortainerCoordinatorData],
         unavailable_endpoints: set[int],
+        skipped_containers: set[tuple[int, str]],
     ) -> None:
         """Add new endpoints, remove non-existing endpoints.
 
-        Unavailable endpoints keep their known entities, so they aren't added
-        again once the endpoint answers.
+        Unavailable endpoints and skipped containers keep their known entities,
+        so they aren't added again once they answer.
         """
         current_endpoints = {endpoint.id for endpoint in mapped_endpoints.values()}
         self.known_endpoints &= current_endpoints | unavailable_endpoints
@@ -626,7 +670,9 @@ class PortainerCoordinator(
         self.known_containers = {
             container
             for container in self.known_containers
-            if container in current_containers or container[0] in unavailable_endpoints
+            if container in current_containers
+            or container in skipped_containers
+            or container[0] in unavailable_endpoints
         }
         new_containers = current_containers - self.known_containers
         if new_containers:
@@ -681,6 +727,49 @@ class PortainerCoordinator(
             ]
             for stack_callback in self.new_stacks_callbacks:
                 stack_callback(new_stack_data)
+
+    async def _inspect_container(
+        self,
+        endpoint_id: int,
+        container: DockerContainer,
+        previous: PortainerContainerData | None,
+    ) -> DockerInspect | None:
+        """Inspect a container, returning None if there is nothing to show for it.
+
+        Docker answers with a server error for a container with a missing layer,
+        which keeps its last inspect data, and with not found for a container removed
+        since the containers were listed.
+        """
+        key = (endpoint_id, container.id)
+        name = sanitize_container_name(container.names[0])
+        try:
+            inspect = await self.portainer.inspect_container(endpoint_id, container.id)
+        except PortainerNotFoundError:
+            _LOGGER.debug("Container %s not found on endpoint %d", name, endpoint_id)
+            self._uninspectable_containers.discard(key)
+            return None
+        except PortainerConnectionError as err:
+            cause = err.__cause__
+            # Also raised if Portainer is unreachable or denies access
+            if not isinstance(cause, ClientResponseError) or cause.status < 500:
+                raise
+            if key not in self._uninspectable_containers:
+                self._uninspectable_containers.add(key)
+                _LOGGER.info(
+                    "Unable to inspect container %s on endpoint %d: %s",
+                    name,
+                    endpoint_id,
+                    err,
+                )
+            if previous and previous.container.id == container.id:
+                return previous.container_inspect
+            return None
+        if key in self._uninspectable_containers:
+            self._uninspectable_containers.discard(key)
+            _LOGGER.info(
+                "Container %s on endpoint %d can be inspected again", name, endpoint_id
+            )
+        return inspect
 
     async def _get_local_image(
         self, endpoint_id: int, image: str
