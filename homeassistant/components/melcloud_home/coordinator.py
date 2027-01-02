@@ -379,8 +379,25 @@ class MelCloudHomeTelemetryCoordinator(
             asyncio.gather(*outdoor_temperature_coroutine.values()),
         )
 
+        energy = dict(zip(energy_coroutines, energy_values, strict=True))
+        if self.data is not None and self.data.energy_period_start == start_of_month:
+            for unit_id, new_value in energy.items():
+                prev_value = self.data.energy.get(unit_id)
+                if (
+                    prev_value is not None
+                    and new_value is not None
+                    and new_value < prev_value
+                ):
+                    _LOGGER.debug(
+                        "Ignoring decreased monthly energy for %s (%s < %s)",
+                        unit_id,
+                        new_value,
+                        prev_value,
+                    )
+                    energy[unit_id] = prev_value
+
         return MelCloudHomeTelemetryData(
-            energy=dict(zip(energy_coroutines, energy_values, strict=True)),
+            energy=energy,
             energy_period_start=start_of_month,
             outdoor_temperature=dict(
                 zip(
