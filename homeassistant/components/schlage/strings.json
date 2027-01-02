@@ -71,6 +71,11 @@
         }
       }
     },
+    "sensor": {
+      "battery_voltage": {
+        "name": "Battery voltage"
+      }
+    },
     "switch": {
       "beeper": {
         "name": "Keypress beep"

@@ -61,10 +61,7 @@ rules:
   dynamic-devices: done
   entity-category: done
   entity-device-class: done
-  entity-disabled-by-default:
-    status: exempt
-    comment: |
-      Every entity maps to a lock feature a user is expected to want.
+  entity-disabled-by-default: done
   entity-translations: done
   exception-translations: done
   icon-translations: done
