@@ -51,7 +51,9 @@ SENSORS: tuple[LetPotSensorEntityDescription[LetPotGardenStatus], ...] = (
         value_fn=lambda status: status.temperature_value,
         native_unit_of_measurement_fn=(
             lambda status: LETPOT_TEMPERATURE_UNIT_HA_UNIT[
-                status.temperature_unit or TemperatureUnit.CELSIUS
+                status.temperature_unit
+                if status.temperature_unit is not None
+                else TemperatureUnit.CELSIUS
             ]
         ),
         device_class=SensorDeviceClass.TEMPERATURE,
