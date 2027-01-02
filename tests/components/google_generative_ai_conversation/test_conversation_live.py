@@ -31,6 +31,7 @@ from homeassistant.components.conversation import (
     AssistantContent,
     ToolResultContent,
     UserContent,
+    trace,
 )
 from homeassistant.components.google_generative_ai_conversation.const import LIVE_MODEL
 from homeassistant.components.google_generative_ai_conversation.entity import (
@@ -632,3 +633,58 @@ async def test_live_api_ws_uri(hass: HomeAssistant) -> None:
     assert len(captured_uris) == 1
     assert "v1beta.GenerativeService.BidiGenerateContent" in captured_uris[0]
     assert result.response.speech["plain"]["speech"] == "Hi!"
+
+
+@pytest.mark.usefixtures(
+    "mock_init_live_component", "mock_chat_log", "mock_live_connect"
+)
+async def test_token_stats_reported(
+    hass: HomeAssistant,
+    mock_live_session: MockLiveSession,
+) -> None:
+    """Test that Live token stats including thought_tokens are traced once per step."""
+    trace.async_clear_traces()
+    mock_live_session.steps = [
+        [
+            LiveServerMessage(
+                usage_metadata=UsageMetadata(
+                    prompt_token_count=100,
+                    cached_content_token_count=None,
+                    response_token_count=None,
+                    thoughts_token_count=12,
+                )
+            ),
+            _speech(b"audio1", "Hello!"),
+            LiveServerMessage(
+                usage_metadata=UsageMetadata(
+                    prompt_token_count=100,
+                    tool_use_prompt_token_count=15,
+                    cached_content_token_count=40,
+                    response_token_count=25,
+                    thoughts_token_count=30,
+                )
+            ),
+            TURN_COMPLETE,
+        ]
+    ]
+
+    await conversation.async_converse(
+        hass, "hello", CONVERSATION_ID, Context(), agent_id=AGENT_ID
+    )
+
+    traces = trace.async_get_traces()
+    trace_obj = next(iter(traces))
+    events = trace_obj.as_dict().get("events", [])
+    stats_events = [
+        e["data"]["stats"]
+        for e in events
+        if e.get("event_type") == "agent_detail" and e.get("data", {}).get("stats")
+    ]
+    assert stats_events == [
+        {
+            "input_tokens": 115,
+            "cached_input_tokens": 40,
+            "output_tokens": 55,
+            "thought_tokens": 30,
+        }
+    ]

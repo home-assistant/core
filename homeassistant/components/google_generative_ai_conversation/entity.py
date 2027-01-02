@@ -561,6 +561,16 @@ class TokenUsage:
     output_tokens: int = 0
     thought_tokens: int = 0
 
+    def as_trace_stats(self) -> dict[str, int]:
+        """Return token usage formatted for conversation trace stats."""
+        return {
+            "input_tokens": self.input_tokens,
+            "cached_input_tokens": self.cached_input_tokens,
+            # Trace output_tokens includes thought_tokens; Gemini reports them disjointly.
+            "output_tokens": self.output_tokens + self.thought_tokens,
+            "thought_tokens": self.thought_tokens,
+        }
+
     @classmethod
     def from_generate_content_usage(
         cls, usage: GenerateContentResponseUsageMetadata
@@ -641,17 +651,6 @@ async def _transform_stream(
 
             if (usage := response.usage_metadata) is not None:
                 last_usage = usage
-                chat_log.async_trace(
-                    {
-                        "stats": {
-                            "input_tokens": usage.prompt_token_count,
-                            "cached_input_tokens": (
-                                usage.cached_content_token_count or 0
-                            ),
-                            "output_tokens": usage.candidates_token_count,
-                        }
-                    }
-                )
 
             if new_message:
                 if part_details:
@@ -761,8 +760,11 @@ async def _transform_stream(
         error = f"{ERROR_GETTING_RESPONSE}: {message}"
         raise HomeAssistantError(error) from err
     finally:
-        if last_usage is not None and usage_callback is not None:
-            usage_callback(TokenUsage.from_generate_content_usage(last_usage))
+        if last_usage is not None:
+            token_usage = TokenUsage.from_generate_content_usage(last_usage)
+            chat_log.async_trace({"stats": token_usage.as_trace_stats()})
+            if usage_callback is not None:
+                usage_callback(token_usage)
 
 
 class GoogleGenerativeAILLMBaseEntity(Entity):

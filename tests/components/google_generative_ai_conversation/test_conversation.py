@@ -1096,73 +1096,360 @@ def test_create_thinking_config_gemini25_flash_custom() -> None:
     assert result.thinking_budget == 2048
 
 
+@pytest.mark.parametrize(
+    ("chunks", "expected_stats"),
+    [
+        pytest.param(
+            [
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "Hello! "}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18197,
+                        "cached_content_token_count": None,
+                        "candidates_token_count": 1,
+                        "thoughts_token_count": None,
+                    },
+                ),
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "How can I help you?"}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18197,
+                        "cached_content_token_count": None,
+                        "candidates_token_count": 14,
+                        "thoughts_token_count": None,
+                    },
+                ),
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": ""}],
+                                "role": "model",
+                            },
+                            "finish_reason": "STOP",
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18197,
+                        "cached_content_token_count": 16165,
+                        "candidates_token_count": 14,
+                        "thoughts_token_count": None,
+                    },
+                ),
+            ],
+            {
+                "input_tokens": 18197,
+                "cached_input_tokens": 16165,
+                "output_tokens": 14,
+                "thought_tokens": 0,
+            },
+            id="non_thinking_delayed_cache",
+        ),
+        pytest.param(
+            [
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "Thinking step 1", "thought": True}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18675,
+                        "cached_content_token_count": 16409,
+                        "candidates_token_count": None,
+                        "thoughts_token_count": 195,
+                    },
+                ),
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "Thinking step 2", "thought": True}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18675,
+                        "cached_content_token_count": 16409,
+                        "candidates_token_count": None,
+                        "thoughts_token_count": 485,
+                    },
+                ),
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "Done!"}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18675,
+                        "cached_content_token_count": 16409,
+                        "candidates_token_count": 38,
+                        "thoughts_token_count": 651,
+                    },
+                ),
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [],
+                                "role": "model",
+                            },
+                            "finish_reason": "STOP",
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18675,
+                        "cached_content_token_count": 16409,
+                        "candidates_token_count": 38,
+                        "thoughts_token_count": 651,
+                    },
+                ),
+            ],
+            {
+                "input_tokens": 18675,
+                "cached_input_tokens": 16409,
+                "output_tokens": 689,
+                "thought_tokens": 651,
+            },
+            id="thinking_chunks_with_null_candidates",
+        ),
+        pytest.param(
+            [
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "Hidden thought reply"}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18342,
+                        "tool_use_prompt_token_count": 10,
+                        "cached_content_token_count": None,
+                        "candidates_token_count": 27,
+                        "thoughts_token_count": 43,
+                    },
+                ),
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [],
+                                "role": "model",
+                            },
+                            "finish_reason": "STOP",
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 18342,
+                        "tool_use_prompt_token_count": 10,
+                        "cached_content_token_count": None,
+                        "candidates_token_count": 27,
+                        "thoughts_token_count": 43,
+                    },
+                ),
+            ],
+            {
+                "input_tokens": 18352,
+                "cached_input_tokens": 0,
+                "output_tokens": 70,
+                "thought_tokens": 43,
+            },
+            id="hidden_thinking_and_tool_use_prompt",
+        ),
+        pytest.param(
+            [
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {
+                                "parts": [{"text": "Partial "}],
+                                "role": "model",
+                            },
+                        }
+                    ],
+                    usage_metadata={
+                        "prompt_token_count": 100,
+                        "cached_content_token_count": 20,
+                        "candidates_token_count": 5,
+                        "thoughts_token_count": 12,
+                    },
+                ),
+                GenerateContentResponse(
+                    prompt_feedback={"block_reason_message": "SAFETY"},
+                ),
+            ],
+            {
+                "input_tokens": 100,
+                "cached_input_tokens": 20,
+                "output_tokens": 17,
+                "thought_tokens": 12,
+            },
+            id="interrupted_stream",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_init_component")
 async def test_token_stats_reported(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_chat_log: MockChatLog,  # noqa: F811
     mock_send_message_stream: AsyncMock,
+    chunks: list[GenerateContentResponse],
+    expected_stats: dict[str, int],
 ) -> None:
-    """Test that token stats are reported to the chat log."""
+    """Test that finalized token stats including thought_tokens are traced once."""
     trace.async_clear_traces()
 
     agent_id = "conversation.google_ai_conversation"
-    context = Context()
+    mock_send_message_stream.return_value = [chunks]
 
-    messages = [
+    await conversation.async_converse(
+        hass,
+        "Hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=agent_id,
+    )
+
+    assert _get_trace_stats() == [expected_stats]
+
+
+@pytest.mark.usefixtures(
+    "mock_init_component", "mock_config_entry_with_assist", "mock_ulid_tools"
+)
+async def test_token_stats_reported_tool_call(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+) -> None:
+    """Test that multi-turn tool calls trace finalized stats once per LLM call."""
+    trace.async_clear_traces()
+
+    agent_id = "conversation.google_ai_conversation"
+    mock_chat_log.mock_tool_results({"mock-tool-call": {"result": "Test response"}})
+    mock_send_message_stream.return_value = [
         [
             GenerateContentResponse(
                 candidates=[
                     {
                         "content": {
-                            "parts": [{"text": "Hello! "}],
+                            "parts": [{"text": "Thinking", "thought": True}],
                             "role": "model",
                         },
                     }
                 ],
+                usage_metadata={
+                    "prompt_token_count": 1000,
+                    "cached_content_token_count": 400,
+                    "candidates_token_count": None,
+                    "thoughts_token_count": 50,
+                },
             ),
             GenerateContentResponse(
                 candidates=[
                     {
                         "content": {
-                            "parts": [{"text": "How can I help you?"}],
+                            "parts": [
+                                {
+                                    "function_call": {
+                                        "name": "test_tool",
+                                        "args": {"param1": "test_value"},
+                                    }
+                                }
+                            ],
                             "role": "model",
                         },
                         "finish_reason": "STOP",
                     }
                 ],
                 usage_metadata={
-                    "prompt_token_count": 10,
+                    "prompt_token_count": 1000,
+                    "cached_content_token_count": 400,
                     "candidates_token_count": 20,
-                    "cached_content_token_count": 5,
+                    "thoughts_token_count": 80,
+                },
+            ),
+        ],
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [{"text": "Done!"}],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ],
+                usage_metadata={
+                    "prompt_token_count": 1200,
+                    "cached_content_token_count": 900,
+                    "candidates_token_count": 15,
+                    "thoughts_token_count": 25,
                 },
             ),
         ],
     ]
 
-    mock_send_message_stream.return_value = messages
-
     await conversation.async_converse(
         hass,
-        "Hello",
+        "Please call the test function",
         mock_chat_log.conversation_id,
-        context,
+        Context(),
         agent_id=agent_id,
+        device_id="test_device",
     )
 
+    assert _get_trace_stats() == [
+        {
+            "input_tokens": 1000,
+            "cached_input_tokens": 400,
+            "output_tokens": 100,
+            "thought_tokens": 80,
+        },
+        {
+            "input_tokens": 1200,
+            "cached_input_tokens": 900,
+            "output_tokens": 40,
+            "thought_tokens": 25,
+        },
+    ]
+
+
+def _get_trace_stats() -> list[dict[str, int]]:
+    """Return all traced agent_detail stats events from the latest trace."""
     traces = trace.async_get_traces()
     trace_obj = next(iter(traces))
     events = trace_obj.as_dict().get("events", [])
-    stats = next(
+    return [
         e["data"]["stats"]
         for e in events
         if e.get("event_type") == "agent_detail" and e.get("data", {}).get("stats")
-    )
-    assert stats == {
-        "input_tokens": 10,
-        "cached_input_tokens": 5,
-        "output_tokens": 20,
-    }
+    ]
 
 
 @pytest.mark.parametrize("prefix", ["", "models/"])
