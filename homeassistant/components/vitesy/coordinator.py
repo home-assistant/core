@@ -20,7 +20,7 @@ from .const import DOMAIN, LOGGER
 
 type VitesyConfigEntry = ConfigEntry[VitesyDataUpdateCoordinator]
 
-UPDATE_INTERVAL = timedelta(minutes=5)
+UPDATE_INTERVAL = timedelta(minutes=15)
 
 
 def supports_mode(device: VitesyDevice) -> bool:
