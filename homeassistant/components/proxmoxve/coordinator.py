@@ -240,7 +240,8 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self.guest_nodes: dict[int, str] = {}
         # The vmids in guest_nodes that are containers; the others are VMs
         self.container_ids: set[int] = set()
-        self.known_storages: set[tuple[str, str]] = set()
+        # Whether a storage was shared when its entities were created
+        self.known_storages: dict[tuple[str, str], bool] = {}
         self.permissions = PVEPermissions()
         # Online nodes whose resources could not be fetched in the last refresh
         self.failed_nodes: set[str] = set()
@@ -524,6 +525,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
 
     def _async_add_remove_nodes(self, data: dict[str, ProxmoxNodeData]) -> None:
         """Add new nodes/VMs/containers, track removals."""
+        self._async_migrate_local_storage_devices(data)
         current_nodes = set(data.keys())
         self.known_nodes &= current_nodes
         new_nodes = current_nodes - self.known_nodes
@@ -583,15 +585,21 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 containers_callback(new_container_data)
 
         current_storages = {
-            (node_name, storage_name)
+            (node_name, storage_name): storage.shared
             for node_name, node_data in data.items()
-            for storage_name in node_data.storages
+            for storage_name, storage in node_data.storages.items()
         }
-        self.known_storages &= current_storages
-        new_storages = current_storages - self.known_storages
+        # An unread node lists no storages, but still has them
+        unread_nodes = self._unread_nodes(data)
+        self.known_storages = {
+            key: shared
+            for key, shared in self.known_storages.items()
+            if key in current_storages or key[0] in unread_nodes
+        }
+        new_storages = current_storages.keys() - self.known_storages.keys()
         if new_storages:
             _LOGGER.debug("New storages found: %s", new_storages)
-            self.known_storages.update(new_storages)
+            self.known_storages = current_storages | self.known_storages
             new_storage_data = [
                 (data[node_name], data[node_name].storages[storage_name])
                 for node_name, storage_name in new_storages
@@ -601,40 +609,117 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
 
         self._async_remove_stale_devices(data)
 
+    def _unread_nodes(self, data: dict[str, ProxmoxNodeData]) -> set[str]:
+        """Return the nodes that are offline or whose resources failed to fetch."""
+        return {
+            node_name
+            for node_name, node_data in data.items()
+            if node_name in self.failed_nodes
+            or node_data.node.status != OperationalStatus.ONLINE
+        }
+
+    @callback
+    def _node_device_id(self, node_data: ProxmoxNodeData) -> str | None:
+        """Return the id of the device of a node, if it is registered."""
+        entry_id = self.config_entry.entry_id
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, f"{entry_id}_node_{node_data.node.id}"), entry_id
+        )
+        return device.id if device else None
+
+    @callback
+    def _async_migrate_local_storage_devices(
+        self, data: dict[str, ProxmoxNodeData]
+    ) -> None:
+        """Leave a device that local storages of several nodes shared to one node.
+
+        That is the node it is linked to, once that is read, or any other if that one
+        doesn't list the storage. The storage entities then turn it into a child device,
+        keeping its id.
+        """
+        registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        node_prefixes = tuple(f"{entry_id}_{node_name}_" for node_name in data)
+        unread_nodes = self._unread_nodes(data)
+        # A device that is in use waits for a reload
+        in_use = {name for (_, name), shared in self.known_storages.items() if shared}
+        for node_name, node_data in data.items():
+            for storage_name, storage in node_data.storages.items():
+                if (
+                    storage.shared
+                    or storage_name in in_use
+                    or (node_name, storage_name) in self.known_storages
+                ):
+                    continue
+                device = registry.async_get_device_by_identifier(
+                    (DOMAIN, f"{entry_id}_storage_{storage_name}"), entry_id
+                )
+                identifier = (DOMAIN, f"{entry_id}_storage_{node_name}/{storage_name}")
+                if (
+                    device
+                    and device.via_device_id
+                    not in {
+                        self._node_device_id(other)
+                        for name, other in data.items()
+                        if name != node_name
+                        and (name in unread_nodes or storage_name in other.storages)
+                    }
+                    and not registry.async_get_child_device_by_identifier(
+                        identifier, entry_id
+                    )
+                ):
+                    # Entities of nodes that left the cluster would stay on the device
+                    for entity in er.async_entries_for_device(
+                        entity_registry, device.id, include_disabled_entities=True
+                    ):
+                        if (
+                            entity.config_entry_id == entry_id
+                            and not entity.unique_id.startswith(node_prefixes)
+                        ):
+                            entity_registry.async_remove(entity.entity_id)
+                    registry.async_update_device(
+                        device.id, new_identifiers={identifier}
+                    )
+
     @callback
     def _async_remove_stale_devices(self, data: dict[str, ProxmoxNodeData]) -> None:
         """Remove devices for nodes/VMs/containers/storages no longer present."""
         registry = dr.async_get(self.hass)
         entry_id = self.config_entry.entry_id
-        # Without previous data (after a reload) a failed node lists nothing
-        failed_node_device_ids = {
-            device.id
-            for node in self.failed_nodes
-            if (
-                device := registry.async_get_device_by_identifier(
-                    (DOMAIN, f"{entry_id}_node_{data[node].node.id}"), entry_id
-                )
-            )
-        }
+        # Without previous data (after a reload) an unread node lists nothing
+        unread_node_device_ids = {
+            self._node_device_id(data[node]) for node in self._unread_nodes(data)
+        } - {None}
         valid_identifiers: set[str] = set()
         for node_data in data.values():
             valid_identifiers.add(
                 f"{self.config_entry.entry_id}_node_{node_data.node.id}"
             )
-            valid_identifiers.update(
-                f"{self.config_entry.entry_id}_storage_{storage}"
-                for storage in node_data.storages
-            )
+        # Entities keep their device until a reload, also when the storage was marked
+        # as shared or local in the meantime
+        valid_identifiers.update(
+            f"{entry_id}_storage_{storage_name if shared else f'{node}/{storage_name}'}"
+            for (node, storage_name), shared in self.known_storages.items()
+        )
 
         valid_identifiers.update(
             f"{entry_id}_{'container' if vmid in self.container_ids else 'vm'}_{vmid}"
             for vmid in self.guest_nodes
         )
 
-        for device in dr.async_entries_for_config_entry(
-            registry, self.config_entry.entry_id
-        ):
-            if failed_node_device_ids & {device.id, device.via_device_id}:
+        # Removing a node removes its child devices, so look at those first
+        devices: list[dr.ChildDeviceEntry | dr.DeviceEntry] = [
+            *dr.async_child_entries_for_config_entry(registry, entry_id),
+            *dr.async_entries_for_config_entry(registry, entry_id),
+        ]
+        for device in devices:
+            node_device_id = (
+                device.parent_device_id
+                if isinstance(device, dr.ChildDeviceEntry)
+                else device.via_device_id
+            )
+            if unread_node_device_ids & {device.id, node_device_id}:
                 continue
             if not any(
                 identifier[0] == DOMAIN and identifier[1] in valid_identifiers

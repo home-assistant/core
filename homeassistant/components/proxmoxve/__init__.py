@@ -58,7 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> N
     )
 
     # Register node devices before forwarding platforms so that child devices
-    # (VMs, containers, storages) can deterministically resolve their via_device.
+    # (VMs, containers, storages) can deterministically resolve their node.
     device_registry = dr.async_get(hass)
     for node_data in status_coordinator.data.values():
         device_registry.async_get_or_create_from_info(
