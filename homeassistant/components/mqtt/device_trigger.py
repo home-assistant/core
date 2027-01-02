@@ -21,6 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.template import Template
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
@@ -31,6 +32,7 @@ from .discovery import MQTTDiscoveryPayload, clear_discovery_hash
 from .entity import MqttDiscoveryDeviceUpdateMixin, send_discovery_done, update_device
 from .models import DATA_MQTT, ReceiveMessage
 from .schemas import MQTT_DEVICE_INFO_SCHEMA
+from .util import valid_subscribe_topic, valid_subscribe_topic_template, validate
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,7 +68,9 @@ TRIGGER_DISCOVERY_SCHEMA = MQTT_BASE_SCHEMA.extend(
         probatio.Required(CONF_DEVICE): MQTT_DEVICE_INFO_SCHEMA,
         probatio.Optional(CONF_PAYLOAD, default=None): probatio.Any(None, cv.string),
         probatio.Required(CONF_SUBTYPE): cv.string,
-        probatio.Required(CONF_TOPIC): cv.string,
+        probatio.Required(CONF_TOPIC): probatio.All(
+            cv.string, validate(valid_subscribe_topic_template)
+        ),
         probatio.Required(CONF_TYPE): cv.string,
         probatio.Optional(CONF_VALUE_TEMPLATE, default=None): probatio.Any(
             None, cv.string
@@ -151,11 +155,10 @@ class Trigger:
     ) -> Callable[[], None]:
         """Add MQTT trigger."""
         instance = TriggerInstance(action, trigger_info, self)
-        self.trigger_instances.append(instance)
-
         if self.topic is not None:
             # If we know about the trigger, subscribe to MQTT topic
             await instance.async_attach_trigger()
+        self.trigger_instances.append(instance)
 
         @callback
         def async_remove() -> None:
@@ -171,6 +174,18 @@ class Trigger:
             self.trigger_instances.remove(instance)
 
         return async_remove
+
+    def validate_topic(self, topic: str) -> None:
+        """Validate a new topic as it is rendered for the attached triggers."""
+        if topic == self.topic:
+            return
+        topic_template = Template(topic, self.hass)
+        for instance in self.trigger_instances:
+            valid_subscribe_topic(
+                topic_template.async_render(
+                    instance.trigger_info["variables"], limited=True, parse_result=False
+                )
+            )
 
     async def update_trigger(self, config: ConfigType) -> None:
         """Update MQTT device trigger."""
@@ -257,6 +272,13 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
         else:
             # The trigger can exist from an automation or an earlier discovery
             trigger = self._mqtt_data.device_triggers[self.trigger_id]
+            try:
+                trigger.validate_topic(self._config[CONF_TOPIC])
+            except Exception:
+                self._remove_discovery_updated()
+                self._stop_device_updates()
+                self._mqtt_data.reload_dispatchers.remove(self._entry_unload)
+                raise
             trigger.discovery_data = self.discovery_data
             await trigger.update_trigger(self._config)
         debug_info.add_trigger_discovery_data(
@@ -282,6 +304,9 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
                 config,
             )
             return
+        device_trigger: Trigger = mqtt_data.device_triggers[self.trigger_id]
+        # Validate first, so an invalid update changes nothing
+        device_trigger.validate_topic(config[CONF_TOPIC])
         # Update the device first, so a failing update does not change the trigger
         update_device(self.hass, self._config_entry, config)
         # The debug info shares the discovery data that holds the current payload,
@@ -296,7 +321,6 @@ class MqttDeviceTrigger(MqttDiscoveryDeviceUpdateMixin):
             )
             self.trigger_id = new_trigger_id
 
-        device_trigger: Trigger = self._mqtt_data.device_triggers[self.trigger_id]
         await device_trigger.update_trigger(config)
 
     @override
