@@ -43,10 +43,12 @@ async def async_get_config_entry_diagnostics(
                     "hostname": device.hostname,
                     "is_connected": device.is_connected,
                     "last_activity": device.last_activity,
+                    "profile": avm_wrapper.get_device_profile_name(mac),
                     "wan_access": device.wan_access,
                 }
-                for _, device in avm_wrapper.devices.items()
+                for mac, device in avm_wrapper.devices.items()
             ],
+            "profiles": avm_wrapper.profiles,
             "cpu_temperatures": await hass.async_add_executor_job(
                 avm_wrapper.fritz_status.get_cpu_temperatures
             ),

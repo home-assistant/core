@@ -13,6 +13,11 @@
         }
       }
     },
+    "select": {
+      "internet_profile": {
+        "default": "mdi:shield-account"
+      }
+    },
     "sensor": {
       "connection_type": {
         "default": "mdi:wan"

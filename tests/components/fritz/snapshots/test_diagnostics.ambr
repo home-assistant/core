@@ -8,6 +8,7 @@
           'connection_type': 'LAN',
           'hostname': 'printer',
           'is_connected': True,
+          'profile': 'unrestricted',
           'wan_access': True,
         }),
       ]),
@@ -58,6 +59,11 @@
       'latest_firmware': None,
       'mesh_role': 'master',
       'model': 'FRITZ!Box 7530 AX',
+      'profiles': dict({
+        'filtprof1': 'standard',
+        'filtprof2': 'guest',
+        'filtprof3': 'unrestricted',
+      }),
       'unique_id': '1CED6FXX:XX1',
       'update_available': False,
       'wan_link_properties': dict({
@@ -102,6 +108,7 @@
           'connection_type': 'LAN',
           'hostname': 'printer',
           'is_connected': True,
+          'profile': 'unrestricted',
           'wan_access': True,
         }),
       ]),
@@ -145,6 +152,11 @@
       'latest_firmware': None,
       'mesh_role': 'master',
       'model': 'FRITZ!Box 7530 AX',
+      'profiles': dict({
+        'filtprof1': 'standard',
+        'filtprof2': 'guest',
+        'filtprof3': 'unrestricted',
+      }),
       'unique_id': '1CED6FXX:XX1',
       'update_available': False,
       'wan_link_properties': dict({

@@ -104,15 +104,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> No
     """Unload FRITZ!Box Tools config entry."""
     avm_wrapper = entry.runtime_data
 
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
     fritz_data = hass.data[FRITZ_DATA_KEY]
 
     if avm_wrapper.unique_id in fritz_data.tracked:
         fritz_data.link_sensors.pop(avm_wrapper.unique_id)
         fritz_data.tracked.pop(avm_wrapper.unique_id)
         fritz_data.profile_switches.pop(avm_wrapper.unique_id)
+        fritz_data.profile_selects.pop(avm_wrapper.unique_id)
         fritz_data.wol_buttons.pop(avm_wrapper.unique_id)
 
     if not bool(fritz_data.tracked):
         hass.data.pop(FRITZ_DATA_KEY)
-
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
