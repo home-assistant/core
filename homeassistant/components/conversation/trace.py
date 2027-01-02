@@ -31,7 +31,12 @@ class ConversationTraceEventType(enum.StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TokenStats:
-    """Normalized token usage statistics for a single LLM call."""
+    """Normalized token usage statistics for conversation traces.
+
+    Each traced TokenStats event is incremental (non-overlapping): integrations
+    typically emit one per LLM request, or a single combined total for the turn,
+    so summing all stats events in a trace yields the total token usage.
+    """
 
     input_tokens: int = 0
     """Total input tokens, including cached reads and cache writes."""
