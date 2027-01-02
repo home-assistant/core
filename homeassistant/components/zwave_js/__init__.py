@@ -6,7 +6,7 @@ import contextlib
 from ipaddress import ip_address
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
@@ -54,7 +54,7 @@ from homeassistant.const import (
     EVENT_LOGGING_CHANGED,
     Platform,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -75,6 +75,7 @@ from homeassistant.helpers.issue_registry import (
     async_delete_issue,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
+from homeassistant.util import dt as dt_util
 from homeassistant.util.network import is_loopback
 
 from .addon import get_addon_manager
@@ -120,6 +121,7 @@ from .const import (
     CONF_ADDON_S2_UNAUTHENTICATED_KEY,
     CONF_ADDON_SOCKET,
     CONF_DATA_COLLECTION_OPTED_IN,
+    CONF_INCLUSION_AREAS,
     CONF_INTEGRATION_CREATED_ADDON,
     CONF_LR_S2_ACCESS_CONTROL_KEY,
     CONF_LR_S2_AUTHENTICATED_KEY,
@@ -137,6 +139,8 @@ from .const import (
     EVENT_METADATA_UPDATED,
     EVENT_VALUE_ADDED,
     EVENT_VALUE_UPDATED,
+    INCLUSION_AREA_CLEARED,
+    INCLUSION_AREA_PENDING,
     LIB_LOGGER,
     LOGGER,
     LR_ADDON_VERSION,
@@ -197,7 +201,85 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Z-Wave JS component."""
     async_setup_services(hass)
 
+    # On late setup we cannot distinguish untouched areas from unobserved clears.
+    if hass.state is CoreState.running:
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            states = _unassigned_placeholder_states(hass, entry)
+            if states != entry.data.get(CONF_INCLUSION_AREAS, {}):
+                _save_area_states(hass, entry, states)
+
+    @callback
+    def cancel_pending_area(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        """Respect area edits even while the owning controller is unloaded."""
+        data = event.data
+        # Removed devices can be restored with the same ID and area history.
+        if data["action"] != "update" or "area_id" not in data["changes"]:
+            return
+        if (device := dr.async_get(hass).async_get(data["device_id"])) is None:
+            return
+
+        owner = hass.config_entries.async_get_entry(device.config_entry_id)
+        if owner is not None and owner.domain == DOMAIN:
+            _set_area_state(
+                hass,
+                owner,
+                device.id,
+                INCLUSION_AREA_CLEARED if _is_unassigned_placeholder(device) else None,
+            )
+
+    hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, cancel_pending_area)
     return True
+
+
+@callback
+def _unassigned_placeholder_states(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry
+) -> dict[str, str]:
+    """Protect placeholders whose area history was not observed."""
+    return {
+        device.id: INCLUSION_AREA_CLEARED
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        if _is_unassigned_placeholder(device)
+    }
+
+
+def _is_unassigned_placeholder(device: dr.AnyDeviceEntry) -> bool:
+    """Return whether a SmartStart placeholder has no area."""
+    return device.area_id is None and any(
+        domain == DOMAIN and identifier.startswith("provision_")
+        for domain, identifier in device.identifiers
+    )
+
+
+@callback
+def _save_area_states(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, states: dict[str, str]
+) -> None:
+    """Store all inclusion area changes for an entry together."""
+    data = dict(entry.data)
+    if states:
+        data[CONF_INCLUSION_AREAS] = states
+    else:
+        del data[CONF_INCLUSION_AREAS]
+    hass.config_entries.async_update_entry(entry, data=data)
+
+
+@callback
+def _set_area_state(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, device_id: str, state: str | None
+) -> None:
+    """Keep first-interview eligibility and SmartStart clears across reloads."""
+    states = entry.data.get(CONF_INCLUSION_AREAS, {})
+    if states.get(device_id) == state:
+        return
+    updated = dict(states)
+    if state is None:
+        del updated[device_id]
+    else:
+        updated[device_id] = state
+    _save_area_states(hass, entry, updated)
 
 
 async def _async_is_local_server(hass: HomeAssistant, url: str) -> bool:
@@ -280,6 +362,16 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
         hass.config_entries.async_update_entry(
             entry, data=data, unique_id=unique_id, minor_version=2
         )
+
+    if entry.version == 1 and entry.minor_version == 2:
+        # Before area tracking, even an untouched placeholder kept its empty area.
+        data = dict(entry.data)
+        if placeholders := _unassigned_placeholder_states(hass, entry):
+            data[CONF_INCLUSION_AREAS] = {
+                **placeholders,
+                **data.get(CONF_INCLUSION_AREAS, {}),
+            }
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
@@ -768,12 +860,6 @@ class ControllerEvents:
 
         self.async_check_pre_provisioned_device(node, provisioning_entry)
 
-        # Create the node entities that exist also when the node is not ready
-        for info in async_discover_node_entities(
-            self.driver_events.driver, node, on_ready=False
-        ):
-            self.async_handle_node_discovery_info(info)
-
         LOGGER.debug("Node added: %s", node.node_id)
 
         # Listen for ready node events, both new and re-interview.
@@ -787,16 +873,31 @@ class ControllerEvents:
             )
         )
 
-        # we only want to run discovery when the node has reached ready state,
-        # otherwise we'll have all kinds of missing info issues.
+        # Register the device and its area before node-level entities get IDs.
         if node.ready:
+            # Claim the node ID before matching hardware, as node entities did.
+            # Otherwise re-inclusion can restore an excluded device's customizations.
+            self.dev_reg.async_get_or_create(
+                config_entry_id=self.config_entry.entry_id,
+                identifiers={get_device_id(self.driver_events.driver, node)},
+                suggested_area=node.location or Undefined,
+            )
             await self.node_events.async_on_node_ready(node)
-            return
+        else:
+            registration_start = dt_util.utcnow()
+            device, replaced_device = await self.async_register_node_in_dev_reg(node)
+            self.async_remove_replaced_device(node, replaced_device, device, set())
+            # Restored devices retain their creation time and original area choice.
+            if device.created_at >= registration_start and device.area_id is None:
+                _set_area_state(
+                    self.hass, self.config_entry, device.id, INCLUSION_AREA_PENDING
+                )
 
-        # we do submit the node to device registry so user has
-        # some visual feedback that something is (in the process of) being added
-        device, replaced_device = await self.async_register_node_in_dev_reg(node)
-        self.async_remove_replaced_device(node, replaced_device, device, set())
+        # Create the node entities that exist also when the node is not ready
+        for info in async_discover_node_entities(
+            self.driver_events.driver, node, on_ready=False
+        ):
+            self.async_handle_node_discovery_info(info)
 
     @callback
     def async_handle_node_discovery_info(self, info: ZWaveNodeDiscoveryInfo) -> None:
@@ -937,6 +1038,17 @@ class ControllerEvents:
                     pre_provisioned_device.id,
                     new_identifiers=new_identifiers,
                 )
+                placeholder_id = pre_provisioned_device.id
+                states = self.config_entry.data.get(CONF_INCLUSION_AREAS, {})
+                if pre_provisioned_device.area_id is None:
+                    _set_area_state(
+                        self.hass,
+                        self.config_entry,
+                        placeholder_id,
+                        None
+                        if states.get(placeholder_id) == INCLUSION_AREA_CLEARED
+                        else INCLUSION_AREA_PENDING,
+                    )
 
     async def async_register_node_in_dev_reg(
         self, node: ZwaveNode
@@ -1004,6 +1116,20 @@ class ControllerEvents:
             suggested_area=node.location or Undefined,
             via_device_id=via_device_id,
         )
+
+        # The registry only applies suggested_area when creating a device.
+        if (
+            node.ready
+            and self.config_entry.data.get(CONF_INCLUSION_AREAS, {}).get(device.id)
+            == INCLUSION_AREA_PENDING
+        ):
+            _set_area_state(self.hass, self.config_entry, device.id, None)
+            if device.area_id is None and node.location:
+                area = ar.async_get(self.hass).async_get_or_create(node.location)
+                updated = self.dev_reg.async_update_device(device.id, area_id=area.id)
+                if TYPE_CHECKING:
+                    assert updated is not None
+                device = updated
 
         async_dispatcher_send(self.hass, EVENT_DEVICE_ADDED_TO_REGISTRY, device)
 
@@ -1228,34 +1354,45 @@ class NodeEvents:
         ):
             self.controller_events.async_handle_node_discovery_info(info)
 
-        # After ensuring the node is set up in HA, we should check if the node's
-        # device config has changed, and if so, issue a repair registry entry for a
-        # possible reinterview
+        # Run the optional repair check in the background so node setup can continue.
         if not node.is_controller_node:
-            issue_id = f"device_config_file_changed.{device.id}"
-            if await node.async_has_device_config_changed():
-                device_name = device.name_by_user or device.name or "Unnamed device"
-                if device.area_id and (
-                    area := ar.async_get(self.hass).async_get_area(device.area_id)
-                ):
-                    device_name = f"{device_name} ({area.name})"
-                async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    issue_id,
-                    config_entry_id=self.config_entry.entry_id,
-                    data={"device_id": device.id, "device_name": device_name},
-                    is_fixable=True,
-                    is_persistent=False,
-                    translation_key="device_config_file_changed",
-                    translation_placeholders={"device_name": device_name},
-                    severity=IssueSeverity.WARNING,
-                )
-            else:
-                # Clear any existing repair issue if the device config is not considered
-                # changed. This can happen when the original issue was created by
-                # an upstream bug, or the change has been reverted.
-                async_delete_issue(self.hass, DOMAIN, issue_id)
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_check_device_config(node, device),
+                f"Check device config for node {node.node_id}",
+            )
+
+    async def _async_check_device_config(
+        self, node: ZwaveNode, device: dr.DeviceEntry
+    ) -> None:
+        """Offer a reinterview if the device configuration changed."""
+        changed = await node.async_has_device_config_changed()
+        controller = self.controller_events.driver_events.driver.controller
+        if controller.nodes.get(node.node_id) is not node:
+            return
+
+        issue_id = f"device_config_file_changed.{device.id}"
+        if not changed:
+            async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+
+        device_name = device.name_by_user or device.name or "Unnamed device"
+        if device.area_id and (
+            area := ar.async_get(self.hass).async_get_area(device.area_id)
+        ):
+            device_name = f"{device_name} ({area.name})"
+        async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            config_entry_id=self.config_entry.entry_id,
+            data={"device_id": device.id, "device_name": device_name},
+            is_fixable=True,
+            is_persistent=False,
+            translation_key="device_config_file_changed",
+            translation_placeholders={"device_name": device_name},
+            severity=IssueSeverity.WARNING,
+        )
 
     @callback
     def async_handle_discovery_info(
