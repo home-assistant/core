@@ -1250,15 +1250,16 @@ async def test_coordinator_backs_off_on_gateway_offline(
     assert service.fetch_all_features.call_count == calls + 1
 
 
-async def _setup_room_control_and_boiler(
+async def _setup_devices_with_children(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Set up a room control, a boiler and a gateway with an unsupported device."""
+    """Set up devices with child devices and a gateway with an unsupported device."""
     assert await async_setup_component(hass, "config", {})
     fixtures: list[Fixture] = [
         Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json"),
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json", gateway_id="gwU"),
+        Fixture({"type:heatpump"}, "vicare/Vitocal250A.json"),
     ]
     with (
         patch(
@@ -1278,7 +1279,7 @@ async def test_remove_reported_device(
 ) -> None:
     """Test a device ViCare still reports cannot be removed."""
     monkeypatch.setattr(f"{MODULE}.UNSUPPORTED_DEVICES", ["model2"])
-    await _setup_room_control_and_boiler(hass, mock_config_entry)
+    await _setup_devices_with_children(hass, mock_config_entry)
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, "gateway0_deviceId0"), mock_config_entry.entry_id
@@ -1290,7 +1291,11 @@ async def test_remove_reported_device(
 
 @pytest.mark.parametrize(
     "identifier",
-    ["gateway0_deviceId0_room_0", "gateway1_deviceSerialVitodens300W_circuit_1"],
+    [
+        "gateway0_deviceId0_room_0",
+        "gateway1_deviceSerialVitodens300W_circuit_1",
+        "gateway3_deviceSerialVitocal250A_compressor_0",
+    ],
 )
 async def test_remove_reported_child_device(
     hass: HomeAssistant,
@@ -1300,9 +1305,9 @@ async def test_remove_reported_child_device(
     monkeypatch: pytest.MonkeyPatch,
     identifier: str,
 ) -> None:
-    """Test a room or circuit ViCare still reports cannot be removed."""
+    """Test a child device ViCare still reports cannot be removed."""
     monkeypatch.setattr(f"{MODULE}.UNSUPPORTED_DEVICES", ["model2"])
-    await _setup_room_control_and_boiler(hass, mock_config_entry)
+    await _setup_devices_with_children(hass, mock_config_entry)
 
     device = device_registry.async_get_child_device_by_identifier(
         (DOMAIN, identifier), mock_config_entry.entry_id
@@ -1318,6 +1323,7 @@ async def test_remove_reported_child_device(
         "gateway0_deviceId0_room_9",
         "gateway0_deviceId1",
         "gateway1_deviceSerialVitodens300W_circuit_9",
+        "gateway3_deviceSerialVitocal250A_compressor_9",
         # the gateway only reports a device the integration does not support
         "gwU_deviceSerialVitodens300W",
     ],
@@ -1330,9 +1336,9 @@ async def test_remove_stale_device(
     monkeypatch: pytest.MonkeyPatch,
     identifier: str,
 ) -> None:
-    """Test a device, room or circuit ViCare no longer reports can be removed."""
+    """Test a device or child device ViCare no longer reports can be removed."""
     monkeypatch.setattr(f"{MODULE}.UNSUPPORTED_DEVICES", ["model2"])
-    await _setup_room_control_and_boiler(hass, mock_config_entry)
+    await _setup_devices_with_children(hass, mock_config_entry)
 
     device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,

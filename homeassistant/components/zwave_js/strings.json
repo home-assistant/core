@@ -516,6 +516,12 @@
     "no_nodes_found": {
       "message": "No Z-Wave devices found for the given targets."
     },
+    "reset_meter_no_meter_sensor": {
+      "message": "None of the targeted entities is an available Z-Wave meter sensor."
+    },
+    "reset_meter_options_not_supported": {
+      "message": "Node {node_id} endpoint {endpoint} has no meter that can be reset on its own with the given meter type or target value."
+    },
     "server_version_too_new": {
       "message": "Z-Wave JS Server version {server_version} is too new for this version of Home Assistant. Update Home Assistant to fix this."
     },

@@ -79,18 +79,6 @@ BINARY_SENSOR_TYPES: dict[SensorType, set[ValueType]] = {
     "S_MOISTURE": {"V_TRIPPED"},
 }
 
-CLIMATE_TYPES: dict[SensorType, set[ValueType]] = {"S_HVAC": {"V_HVAC_FLOW_STATE"}}
-
-DEVICE_TRACKER_TYPES: dict[SensorType, set[ValueType]] = {"S_GPS": {"V_POSITION"}}
-
-LIGHT_TYPES: dict[SensorType, set[ValueType]] = {
-    "S_DIMMER": {"V_DIMMER", "V_PERCENTAGE"},
-    "S_RGB_LIGHT": {"V_RGB"},
-    "S_RGBW_LIGHT": {"V_RGBW"},
-}
-
-REMOTE_TYPES: dict[SensorType, set[ValueType]] = {"S_IR": {"V_IR_SEND"}}
-
 SENSOR_TYPES: dict[SensorType, set[ValueType]] = {
     "S_SOUND": {"V_LEVEL"},
     "S_VIBRATION": {"V_LEVEL"},
@@ -119,32 +107,9 @@ SENSOR_TYPES: dict[SensorType, set[ValueType]] = {
     "S_DUST": {"V_DUST_LEVEL", "V_LEVEL"},
 }
 
-SWITCH_TYPES: dict[SensorType, set[ValueType]] = {
-    "S_LIGHT": {"V_LIGHT"},
-    "S_BINARY": {"V_STATUS"},
-    "S_DOOR": {"V_ARMED"},
-    "S_MOTION": {"V_ARMED"},
-    "S_SMOKE": {"V_ARMED"},
-    "S_SPRINKLER": {"V_STATUS"},
-    "S_WATER_LEAK": {"V_ARMED"},
-    "S_SOUND": {"V_ARMED"},
-    "S_VIBRATION": {"V_ARMED"},
-    "S_MOISTURE": {"V_ARMED"},
-    "S_LOCK": {"V_LOCK_STATUS"},
-    "S_WATER_QUALITY": {"V_STATUS"},
-}
-
-TEXT_TYPES: dict[SensorType, set[ValueType]] = {"S_INFO": {"V_TEXT"}}
-
 PLATFORM_TYPES: dict[Platform, dict[SensorType, set[ValueType]]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_TYPES,
-    Platform.CLIMATE: CLIMATE_TYPES,
-    Platform.DEVICE_TRACKER: DEVICE_TRACKER_TYPES,
-    Platform.LIGHT: LIGHT_TYPES,
-    Platform.REMOTE: REMOTE_TYPES,
     Platform.SENSOR: SENSOR_TYPES,
-    Platform.SWITCH: SWITCH_TYPES,
-    Platform.TEXT: TEXT_TYPES,
 }
 
 FLAT_PLATFORM_TYPES: dict[tuple[str, SensorType], set[ValueType]] = {

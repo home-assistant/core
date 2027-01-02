@@ -16,6 +16,9 @@ from .router import (
     unnamed_client_name,
 )
 
+# The router updates all trackers at once
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,

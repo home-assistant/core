@@ -962,22 +962,104 @@ async def test_media_position_updated_at_after_idle(
 
 
 @pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("item", "image"),
+    [
+        pytest.param(
+            {"thumbnail": "image://thumbnail/", "art": {"poster": "image://poster/"}},
+            "image://thumbnail/",
+            id="thumbnail",
+        ),
+        pytest.param(
+            {
+                "thumbnail": "",
+                "art": {"fanart": "image://fanart/", "poster": "image://poster/"},
+            },
+            "image://poster/",
+            id="movie_poster",
+        ),
+        pytest.param(
+            {
+                "thumbnail": "",
+                "art": {
+                    "tvshow.poster": "image://show/",
+                    "season.poster": "image://season/",
+                },
+            },
+            "image://season/",
+            id="season_poster",
+        ),
+        pytest.param(
+            {"thumbnail": "", "art": {"tvshow.poster": "image://show/"}},
+            "image://show/",
+            id="show_poster",
+        ),
+        pytest.param(
+            {
+                "thumbnail": "https://image.example.com/programme.webp",
+                "art": {"thumb": "image://logo/", "season.poster": "image://season/"},
+            },
+            "image://logo/",
+            id="channel_logo",
+        ),
+        pytest.param(
+            {
+                "thumbnail": "https://image.example.com/programme.webp",
+                "art": {"thumb": "image://logo/", "poster": "image://poster/"},
+            },
+            "image://poster/",
+            id="poster_before_logo",
+        ),
+    ],
+)
 async def test_entity_picture(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_kodi: MagicMock,
     freezer: FrozenDateTimeFactory,
+    item: dict[str, Any],
+    image: str,
 ) -> None:
-    """Test the thumbnail of the playing item is exposed as entity picture."""
-    await set_playing(
-        hass, mock_kodi, {"label": "Movie", "thumbnail": "image://movie.jpg/"}
-    )
+    """Test the entity picture is the thumbnail, or the art Kodi has instead."""
+    await set_playing(hass, mock_kodi, {"label": "Label", **item})
     await setup_integration(hass, mock_config_entry)
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     assert EntityStateAttribute.ENTITY_PICTURE in hass.states.get(ENTITY_ID).attributes
-    mock_kodi.thumbnail_url.assert_called_with("image://movie.jpg/")
+    mock_kodi.thumbnail_url.assert_called_with(image)
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "item",
+    [
+        pytest.param({}, id="no_thumbnail"),
+        pytest.param(
+            {"thumbnail": "", "art": {"fanart": "image://fanart/"}}, id="only_fanart"
+        ),
+        pytest.param(
+            {"thumbnail": "https://image.example.com/programme.webp", "art": {}},
+            id="web_thumbnail",
+        ),
+    ],
+)
+async def test_no_entity_picture(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    item: dict[str, Any],
+) -> None:
+    """Test an item without a usable image has no entity picture."""
+    await set_playing(hass, mock_kodi, {"label": "Label", **item})
+    await setup_integration(hass, mock_config_entry)
+
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == MediaPlayerState.PLAYING
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("mock_connection")

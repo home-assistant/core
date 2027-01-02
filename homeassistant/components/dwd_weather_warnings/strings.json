@@ -81,6 +81,12 @@
     "cannot_connect": {
       "message": "An error occurred while fetching data from DWD servers. Check whether the DWD servers are up and whether your region identifier or device tracker is valid."
     },
+    "coordinates_not_found": {
+      "message": "No coordinates could be found for {entity_id}."
+    },
+    "entity_not_found": {
+      "message": "The device tracker entity {entity_id} could not be found."
+    },
     "invalid_config": {
       "message": "The configuration is invalid. Either a region identifier or a device tracker is required."
     },
@@ -92,6 +98,9 @@
     },
     "position_error": {
       "message": "An error occurred while fetching the position of {entity_id}"
+    },
+    "registry_entry_not_found": {
+      "message": "The device tracker registry entry {registry_id} could not be found."
     }
   }
 }

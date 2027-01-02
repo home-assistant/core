@@ -55,6 +55,7 @@ from homeassistant.const import (
     CONF_CLIENT_SECRET,
     ENTITY_MATCH_NONE,
     EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
     STATE_OFF,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
@@ -1832,6 +1833,32 @@ async def test_unload_during_wake(
     assert (
         issue_registry.async_get_issue(DOMAIN, f"wake_timeout_{entry.entry_id}") is None
     )
+
+
+async def test_stop_during_wake(
+    hass: HomeAssistant, client: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Stopping Home Assistant must not reconnect to the TV to check if it woke up."""
+    client.tv_state.is_on = False
+    client.is_connected.return_value = False
+    client.connect.side_effect = WebOsTvConnectionError
+    await setup_webostv(hass, pref_disable_polling=True)
+    await hass.services.async_call(
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    client.connect.reset_mock()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    client.disconnect.assert_awaited_once()
+
+    freezer.tick(30)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    client.connect.assert_not_called()
 
 
 async def test_missing_mac_reload(

@@ -27,7 +27,7 @@ def mock_haven_client() -> Generator[AsyncMock]:
     """Mock the HAVEN client used by setup and config flows."""
     with (
         patch(
-            "homeassistant.components.haven_iaq.coordinator.HavenClient",
+            "homeassistant.components.haven_iaq.HavenClient",
             autospec=True,
         ) as mock_client_class,
         patch(

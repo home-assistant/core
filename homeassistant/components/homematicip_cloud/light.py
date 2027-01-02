@@ -170,25 +170,21 @@ class HomematicipColorLight(HomematicipGenericEntity, LightEntity):
             feature_id="color_light",
         )
 
-    def _optional_features(self) -> dict[str, bool]:
-        """Return the optional features of the channel."""
-        # the library does not parse the optional features of the channel
-        channel = self.get_channel_or_raise()
-        return getattr(channel, "_rawJSONData", {}).get("supportedOptionalFeatures", {})
-
     def _supports_color(self) -> bool:
         """Return true if device supports hue/saturation color control."""
+        channel = self.get_channel_or_raise()
         if self._supports_color_temp():
             # hue is unset while the light is in color temperature mode
-            return bool(
-                self._optional_features().get("IOptionalFeatureHueSaturationValue")
+            return channel.supportedOptionalFeatures.get(
+                "IOptionalFeatureHueSaturationValue", False
             )
-        channel = self.get_channel_or_raise()
         return channel.hue is not None and channel.saturationLevel is not None
 
     def _supports_color_temp(self) -> bool:
         """Return true if device supports color temperature control."""
-        return bool(self._optional_features().get("IOptionalFeatureColorTemperature"))
+        return self.get_channel_or_raise().supportedOptionalFeatures.get(
+            "IOptionalFeatureColorTemperature", False
+        )
 
     @property
     @override

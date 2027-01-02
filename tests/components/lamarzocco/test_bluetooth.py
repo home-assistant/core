@@ -402,6 +402,38 @@ async def test_manual_offline_mode_no_bluetooth_device(
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_offline_mode_boiler_added_later(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a boiler first reported by a later Bluetooth poll is added in standby."""
+    config = mock_lamarzocco.dashboard.config
+    # Turning on starts the shot timer, which also updates the config coordinator
+    config[WidgetType.CM_MACHINE_STATUS].mode = MachineMode.STANDBY
+    boiler = config.pop(WidgetType.CM_COFFEE_BOILER)
+    entity_ids = {
+        f"number.{mock_lamarzocco.serial_number}_coffee_target_temperature".lower(),
+        f"water_heater.{mock_lamarzocco.serial_number}_coffee_boiler".lower(),
+    }
+
+    mock_config_entry_bluetooth.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry_bluetooth, options={CONF_OFFLINE_MODE: True}
+    )
+    await hass.config_entries.async_setup(mock_config_entry_bluetooth.entry_id)
+    await hass.async_block_till_done()
+    assert not entity_ids & set(hass.states.async_entity_ids())
+
+    config[WidgetType.CM_COFFEE_BOILER] = boiler
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert entity_ids <= set(hass.states.async_entity_ids())
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
 async def test_manual_offline_mode(
     hass: HomeAssistant,
     mock_lamarzocco: MagicMock,

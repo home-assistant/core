@@ -15,6 +15,7 @@ ADDRESS = "AA:BB:CC:DD:EE:FF"
 
 WAKE_UP_ONLINE = {"response": {"state": TeslemetryState.ONLINE}, "error": None}
 
+CHARGING_HISTORY = load_json_object_fixture("charging_history.json", DOMAIN)
 PRODUCTS = load_json_object_fixture("products.json", DOMAIN)
 PRODUCTS_MODERN = load_json_object_fixture("products.json", DOMAIN)
 PRODUCTS_MODERN["response"][0]["command_signing"] = "required"

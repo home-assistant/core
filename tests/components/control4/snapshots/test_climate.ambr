@@ -47,7 +47,7 @@
     'suggested_object_id': None,
     'supported_features': <ClimateEntityFeature: 395>,
     'translation_key': 'thermostat',
-    'unique_id': '123',
+    'unique_id': 'control4_model_00AA00AA00AA_123',
     'unit_of_measurement': None,
   })
 # ---
@@ -63,7 +63,7 @@
         'circulate',
       ]),
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Studio Residential Thermostat V2',
-      <ClimateEntityStateAttribute.HVAC_ACTION: 'hvac_action'>: <HVACAction.OFF: 'off'>,
+      <ClimateEntityStateAttribute.HVAC_ACTION: 'hvac_action'>: <HVACAction.IDLE: 'idle'>,
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,

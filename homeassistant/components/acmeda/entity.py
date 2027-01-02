@@ -22,12 +22,12 @@ class AcmedaEntity(entity.Entity):
     @override
     async def async_added_to_hass(self) -> None:
         """Entity has been added to hass."""
-        self.roller.callback_subscribe(self.notify_update)
+        self.roller.callback_subscribe(self.notify_update)  # type: ignore[arg-type]
 
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Entity being removed from hass."""
-        self.roller.callback_unsubscribe(self.notify_update)
+        self.roller.callback_unsubscribe(self.notify_update)  # type: ignore[arg-type]
 
     async def notify_update(self) -> None:
         """Write updated device state information."""
@@ -41,9 +41,9 @@ class AcmedaEntity(entity.Entity):
         return str(self.roller.id)
 
     @property
-    def device_id(self) -> str:
+    def device_id(self) -> int:
         """Return the ID of this roller."""
-        return self.roller.id  # type: ignore[no-any-return]
+        return self.roller.id
 
     @property
     @override

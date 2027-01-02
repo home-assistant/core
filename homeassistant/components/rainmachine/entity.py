@@ -11,7 +11,7 @@ from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import RainMachineConfigEntry, RainMachineData
-from .const import DATA_API_VERSIONS, DOMAIN
+from .const import DATA_API_VERSIONS, DATA_WATERING_QUEUE, DOMAIN
 from .coordinator import RainMachineDataUpdateCoordinator
 
 
@@ -78,6 +78,15 @@ class RainMachineEntity(CoordinatorEntity[RainMachineDataUpdateCoordinator]):
             )
         )
         self.update_from_latest_data()
+
+    @callback
+    def _listen_to_watering_queue(self) -> None:
+        """Refresh the entity when only the watering queue changes."""
+        self.async_on_remove(
+            self._data.coordinators[DATA_WATERING_QUEUE].async_add_listener(
+                self._handle_coordinator_update, self.coordinator_context
+            )
+        )
 
     @callback
     def update_from_latest_data(self) -> None:

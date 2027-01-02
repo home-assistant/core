@@ -3,6 +3,7 @@
 import logging
 from unittest.mock import MagicMock
 
+from blockchain.exceptions import APIException
 from blockchain.exchangerates import Currency
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -34,6 +35,7 @@ from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 
+ENTITY_DIFFICULTY = "sensor.bitcoin_difficulty"
 ENTITY_EXCHANGE_RATE = "sensor.bitcoin_exchange_rate"
 
 YAML_CONFIG = {
@@ -58,14 +60,14 @@ async def test_entities(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-@pytest.mark.usefixtures("mock_exchangerates")
+@pytest.mark.usefixtures("mock_statistics")
 async def test_no_entities_when_api_unreachable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_statistics: MagicMock,
+    mock_exchangerates: MagicMock,
 ) -> None:
     """Test the platform setup is retried when blockchain.com cannot be reached."""
-    mock_statistics.side_effect = OSError("boom")
+    mock_exchangerates.side_effect = OSError("boom")
 
     await setup_integration(hass, mock_config_entry)
 
@@ -108,31 +110,73 @@ async def test_one_fetch_per_cycle(
     assert mock_statistics.call_count == 2
 
 
-@pytest.mark.usefixtures("mock_exchangerates")
+@pytest.mark.usefixtures("mock_statistics")
 async def test_unavailable_while_blockchain_unreachable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_statistics: MagicMock,
+    mock_exchangerates: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the sensors go unavailable during an outage and come back after it."""
     await setup_integration(hass, mock_config_entry)
 
-    mock_statistics.side_effect = OSError("boom")
+    mock_exchangerates.side_effect = OSError("boom")
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(ENTITY_EXCHANGE_RATE).state == STATE_UNAVAILABLE
     # An outage costs one request per cycle, not one per sensor.
-    assert mock_statistics.call_count == 2
+    assert mock_exchangerates.call_count == 2
+
+    mock_exchangerates.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(ENTITY_EXCHANGE_RATE).state == "79600.7"
+
+
+@pytest.mark.usefixtures("mock_exchangerates")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(APIException("error code: 502", 502), id="api_error"),
+        pytest.param(OSError("boom"), id="connection_error"),
+        pytest.param(ValueError("boom"), id="invalid_json"),
+        pytest.param(KeyError("n_tx"), id="missing_field"),
+    ],
+)
+async def test_statistics_outage(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_statistics: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Test a statistics outage leaves the exchange rate working."""
+    mock_statistics.side_effect = error
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_EXCHANGE_RATE).state == "79600.7"
+    assert hass.states.get(ENTITY_DIFFICULTY).state == STATE_UNAVAILABLE
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(ENTITY_EXCHANGE_RATE).state == "79600.7"
+    assert hass.states.get(ENTITY_DIFFICULTY).state == STATE_UNAVAILABLE
+    assert caplog.text.count("statistics are unavailable") == 1
 
     mock_statistics.side_effect = None
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(ENTITY_EXCHANGE_RATE).state == "79600.7"
+    assert hass.states.get(ENTITY_DIFFICULTY).state != STATE_UNAVAILABLE
+    assert caplog.text.count("statistics are available again") == 1
 
 
 @pytest.mark.usefixtures("mock_statistics")

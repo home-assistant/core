@@ -18,8 +18,6 @@ from zwave_js_server.const.command_class.energy_production import (
 from zwave_js_server.const.command_class.meter import (
     CC_SPECIFIC_METER_TYPE,
     CC_SPECIFIC_SCALE as METER_CC_SPECIFIC_SCALE,
-    RESET_METER_OPTION_TARGET_VALUE,
-    RESET_METER_OPTION_TYPE,
     VALUE_PROPERTY,
     ElectricScale,
     GasScale,
@@ -50,11 +48,7 @@ from zwave_js_server.const.command_class.multilevel_sensor import (
     VoltageScale,
     WaterOxidationReductionPotentialScale,
 )
-from zwave_js_server.exceptions import (
-    BaseZwaveJSServerError,
-    RssiErrorReceived,
-    UnknownValueData,
-)
+from zwave_js_server.exceptions import RssiErrorReceived, UnknownValueData
 from zwave_js_server.model.controller import Controller
 from zwave_js_server.model.controller.statistics import ControllerStatistics
 from zwave_js_server.model.driver import Driver
@@ -100,7 +94,6 @@ from homeassistant.const import (
     UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -500,33 +493,6 @@ class ZWaveMeterSensor(ZWaveNumericSensor):
             ATTR_METER_TYPE: meter_type.value,
             ATTR_METER_TYPE_NAME: meter_type.name,
         }
-
-    async def async_reset_meter(
-        self, meter_type: int | None = None, value: int | None = None
-    ) -> None:
-        """Reset meter(s) on device."""
-        node = self.info.node
-        endpoint = self.info.primary_value.endpoint or 0
-        options = {}
-        if meter_type is not None:
-            options[RESET_METER_OPTION_TYPE] = meter_type
-        if value is not None:
-            options[RESET_METER_OPTION_TARGET_VALUE] = value
-        args = [options] if options else []
-        try:
-            await node.endpoints[endpoint].async_invoke_cc_api(
-                CommandClass.METER, "reset", *args, wait_for_result=False
-            )
-        except BaseZwaveJSServerError as err:
-            raise HomeAssistantError(
-                f"Failed to reset meters on node {node} endpoint {endpoint}: {err}"
-            ) from err
-        LOGGER.debug(
-            "Meters on node %s endpoint %s reset with the following options: %s",
-            node,
-            endpoint,
-            options,
-        )
 
 
 class ZWaveMetadataStatesSensor(ZWaveBaseEntity, SensorEntity):

@@ -634,6 +634,9 @@
       "ac_charging_energy_in": {
         "name": "AC charging energy in"
       },
+      "ac_charging_power": {
+        "name": "AC charging power"
+      },
       "ac_frequency": {
         "name": "AC frequency"
       },
@@ -1800,6 +1803,24 @@
         }
       },
       "name": "Dispatch battery power"
+    },
+    "get_charging_history": {
+      "description": "Returns Supercharger charging sessions for a vehicle.",
+      "fields": {
+        "device_id": {
+          "description": "Vehicle to get charging history for.",
+          "name": "[%key:component::teslemetry::common::vehicle%]"
+        },
+        "end_time": {
+          "description": "End of the date range to include.",
+          "name": "End time"
+        },
+        "start_time": {
+          "description": "Start of the date range to include.",
+          "name": "Start time"
+        }
+      },
+      "name": "Get charging history"
     },
     "navigation_gps_request": {
       "description": "Sets vehicle navigation to the provided latitude/longitude coordinates.",

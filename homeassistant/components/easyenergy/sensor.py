@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import override
 
 from homeassistant.components.sensor import (
@@ -16,7 +16,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SERVICE_TYPE_DEVICE_NAMES
 from .coordinator import (
@@ -51,7 +50,7 @@ SENSORS: tuple[EasyEnergySensorEntityDescription, ...] = (
         translation_key="next_hour_price",
         service_type="today_gas",
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfVolume.CUBIC_METERS}",
-        value_fn=lambda data: get_gas_price(data, 1),
+        value_fn=lambda data: data.next_hour_gas_price,
     ),
     EasyEnergySensorEntityDescription(
         key="current_hour_price",
@@ -66,9 +65,7 @@ SENSORS: tuple[EasyEnergySensorEntityDescription, ...] = (
         translation_key="next_hour_price",
         service_type="today_energy_usage",
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfEnergy.KILO_WATT_HOUR}",
-        value_fn=lambda data: data.energy_today.price_at_time(
-            dt_util.utcnow() + timedelta(hours=1)
-        ),
+        value_fn=lambda data: data.next_hour_energy_price(),
     ),
     EasyEnergySensorEntityDescription(
         key="average_price",
@@ -125,9 +122,7 @@ SENSORS: tuple[EasyEnergySensorEntityDescription, ...] = (
         translation_key="next_hour_price",
         service_type="today_energy_return",
         native_unit_of_measurement=f"{CURRENCY_EURO}/{UnitOfEnergy.KILO_WATT_HOUR}",
-        value_fn=lambda data: data.energy_today.return_price_at_time(
-            dt_util.utcnow() + timedelta(hours=1)
-        ),
+        value_fn=lambda data: data.next_hour_energy_price(return_price=True),
     ),
     EasyEnergySensorEntityDescription(
         key="average_price",
@@ -184,22 +179,6 @@ SENSORS: tuple[EasyEnergySensorEntityDescription, ...] = (
         value_fn=lambda data: data.energy_today.return_periods_priced_equal_or_higher,
     ),
 )
-
-
-def get_gas_price(data: EasyEnergyData, hours: int) -> float | None:
-    """Return the gas value.
-
-    Args:
-        data: The data object.
-        hours: The number of hours to add to the current time.
-
-    Returns:
-        The gas market price value.
-
-    """
-    if data.gas_today is None:
-        return None
-    return data.gas_today.price_at_time(dt_util.utcnow() + timedelta(hours=hours))
 
 
 async def async_setup_entry(

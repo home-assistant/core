@@ -61,6 +61,7 @@ from .services import async_setup_services
 from .types import ViCareConfigEntry, ViCareData, ViCareDevice
 from .utils import (
     get_circuits,
+    get_compressors,
     get_device_identifier,
     get_device_name,
     get_device_serial,
@@ -266,19 +267,19 @@ async def _async_register_zigbee_gateway_devices(
 
 
 def _has_child_devices(device: ViCareDevice) -> bool:
-    """Return whether the device has rooms or heating circuits."""
+    """Return whether the device has rooms, heating circuits or compressors."""
     if isinstance(device.api, RoomControl):
         return bool(get_rooms(device.api))
-    return bool(get_circuits(device.api))
+    return bool(get_circuits(device.api) or get_compressors(device.api))
 
 
 async def _async_register_parent_devices(
     hass: HomeAssistant, entry: ViCareConfigEntry
 ) -> None:
-    """Register devices before their rooms and heating circuits.
+    """Register devices before their child devices.
 
     A room control may have no entity of its own, and a platform may add a
-    circuit entity before any entity of the device itself.
+    child entity before any entity of the device itself.
     """
     device_registry = dr.async_get(hass)
     for device in entry.runtime_data.devices:
@@ -355,6 +356,10 @@ def _current_device_identifiers(devices: list[ViCareDevice]) -> set[tuple[str, s
         identifiers.update(
             (DOMAIN, f"{identifier}_circuit_{circuit.id}")
             for circuit in get_circuits(device.api)
+        )
+        identifiers.update(
+            (DOMAIN, f"{identifier}_compressor_{compressor.id}")
+            for compressor in get_compressors(device.api)
         )
     return identifiers
 
