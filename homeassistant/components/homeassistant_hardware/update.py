@@ -15,6 +15,8 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityDescription,
     UpdateEntityFeature,
+    UpdateReleaseNotesMessage,
+    UpdateReleaseNotesMessageSeverity,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, callback
@@ -22,6 +24,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.restore_state import ExtraStoredData
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import FirmwareUpdateCoordinator
 from .helpers import async_register_firmware_info_callback
 from .util import (
@@ -336,6 +339,16 @@ class RaspberryPiFirmwareUpdateEntity(UpdateEntity):
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.RELEASE_NOTES
     )
     _attr_translation_key = "rpi_firmware"
+    _attr_release_notes_messages = (
+        UpdateReleaseNotesMessage(
+            translation_domain=DOMAIN,
+            translation_key="rpi_firmware_do_not_interrupt",
+            severity=UpdateReleaseNotesMessageSeverity.WARNING,
+        ),
+        UpdateReleaseNotesMessage(
+            translation_domain=DOMAIN, translation_key="rpi_firmware_reboot"
+        ),
+    )
 
     def __init__(
         self,
@@ -378,18 +391,8 @@ class RaspberryPiFirmwareUpdateEntity(UpdateEntity):
 
     @override
     async def async_release_notes(self) -> str | None:
-        """Return the pre-install warning and reboot notice as ha-alert boxes."""
-        return (
-            "<ha-alert alert-type='warning'>"
-            "Do not interrupt the firmware flash. "
-            "Power loss during the EEPROM update can render your device "
-            "inoperable."
-            "</ha-alert>\n\n"
-            "<ha-alert alert-type='info'>"
-            "A reboot is required after install for the new firmware to "
-            "take effect."
-            "</ha-alert>\n"
-        )
+        """Return full release notes."""
+        return None
 
     @override
     async def async_install(

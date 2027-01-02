@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from aiohasupervisor.models import RaspberryPiFirmwareInfo
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.homeassistant_hardware.helpers import (
     async_notify_firmware_info,
@@ -147,7 +148,9 @@ async def test_yellow_update_entity_state(
 
 
 async def test_yellow_rpi_firmware_update_entity(
-    hass: HomeAssistant, mock_rpi_firmware_info: AsyncMock
+    hass: HomeAssistant,
+    mock_rpi_firmware_info: AsyncMock,
+    hass_ws_client: WebSocketGenerator,
 ) -> None:
     """Test the Raspberry Pi EEPROM firmware entity on the Yellow device."""
     mock_rpi_firmware_info.return_value = RaspberryPiFirmwareInfo(
@@ -194,3 +197,33 @@ async def test_yellow_rpi_firmware_update_entity(
         state.attributes["release_url"]
         == "https://github.com/raspberrypi/rpi-eeprom/blob/master/releases.md"
     )
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {
+            "type": "update/release_notes",
+            "entity_id": "update.home_assistant_yellow_firmware",
+            "language": "en",
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [
+            {
+                "severity": "warning",
+                "message": (
+                    "Do not interrupt the firmware flash. "
+                    "Power loss during the EEPROM update can render your device "
+                    "inoperable."
+                ),
+            },
+            {
+                "severity": "info",
+                "message": (
+                    "A reboot is required after install for the new firmware to "
+                    "take effect."
+                ),
+            },
+        ],
+    }

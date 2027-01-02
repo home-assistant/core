@@ -38,6 +38,9 @@
       }
     },
     "update": {
+      "release_notes_messages": {
+        "os_update_reboot": "A reboot is required after install for the update to take effect."
+      },
       "update": {
         "name": "[%key:component::update::title%]"
       }

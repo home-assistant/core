@@ -2511,11 +2511,17 @@ async def test_os_release_notes(
         }
     )
     result = await client.receive_json()
-    assert (
-        result["result"]["release_notes"] == "<ha-alert alert-type='info'>"
-        "A reboot is required after install for the update to take effect."
-        "</ha-alert>\n"
-    )
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [
+            {
+                "severity": "info",
+                "message": (
+                    "A reboot is required after install for the update to take effect."
+                ),
+            }
+        ],
+    }
 
 
 async def test_not_release_notes(

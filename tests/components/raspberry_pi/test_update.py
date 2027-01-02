@@ -14,6 +14,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     mock_integration,
 )
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.hassio import DOMAIN as HASSIO_DOMAIN, HassioNotReadyError
 from homeassistant.components.raspberry_pi.const import DOMAIN
@@ -58,7 +59,9 @@ async def _setup_rpi(hass: HomeAssistant, board: str) -> None:
 
 
 async def test_rpi_firmware_update_entity(
-    hass: HomeAssistant, supervisor_client: AsyncMock
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    hass_ws_client: WebSocketGenerator,
 ) -> None:
     """The firmware update entity is created on its own RPi board device."""
     supervisor_client.os.raspberry_pi_firmware_info.return_value = (
@@ -82,6 +85,36 @@ async def test_rpi_firmware_update_entity(
         state.attributes["release_url"]
         == "https://github.com/raspberrypi/rpi-eeprom/blob/master/firmware-2712/release-notes.md"
     )
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {
+            "type": "update/release_notes",
+            "entity_id": RPI_FIRMWARE_ENTITY_ID,
+            "language": "en",
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [
+            {
+                "severity": "warning",
+                "message": (
+                    "Do not interrupt the firmware flash. "
+                    "Power loss during the EEPROM update can render your device "
+                    "inoperable."
+                ),
+            },
+            {
+                "severity": "info",
+                "message": (
+                    "A reboot is required after install for the new firmware to "
+                    "take effect."
+                ),
+            },
+        ],
+    }
 
 
 async def test_rpi_firmware_entity_absent_on_older_supervisor(

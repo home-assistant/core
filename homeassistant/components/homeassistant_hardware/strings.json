@@ -1,4 +1,12 @@
 {
+  "entity": {
+    "update": {
+      "release_notes_messages": {
+        "rpi_firmware_do_not_interrupt": "Do not interrupt the firmware flash. Power loss during the EEPROM update can render your device inoperable.",
+        "rpi_firmware_reboot": "A reboot is required after install for the new firmware to take effect."
+      }
+    }
+  },
   "firmware_picker": {
     "options": {
       "abort": {

@@ -768,12 +768,13 @@ def gen_ha_hardware_schema(
     """Generate ha_hardware schema."""
     schema = probatio.Schema(
         {
+            probatio.Optional("entity"): ENTITY_SCHEMA,
             str: {
                 probatio.Optional("options"): gen_data_entry_schema(
                     flow_title=UNDEFINED,
                     require_step_title=False,
                 )
-            }
+            },
         }
     )
     return _with_integration(schema, config, integration)

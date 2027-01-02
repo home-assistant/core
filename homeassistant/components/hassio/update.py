@@ -12,6 +12,7 @@ from homeassistant.components.update import (
     UpdateEntityDescription,
     UpdateEntityFeature,
     UpdateEntityStateAttribute,
+    UpdateReleaseNotesMessage,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import (
@@ -47,10 +48,6 @@ from .update_helper import update_addon, update_core, update_os
 ENTITY_DESCRIPTION = UpdateEntityDescription(
     translation_key="update",
     key=ATTR_VERSION_LATEST,
-)
-
-OS_UPDATE_REBOOT_NOTICE = (
-    "A reboot is required after install for the update to take effect."
 )
 
 
@@ -261,6 +258,11 @@ class SupervisorOSUpdateEntity(HassioOSEntity, UpdateEntity):
         | UpdateEntityFeature.RELEASE_NOTES
     )
     _attr_title = "Home Assistant Operating System"
+    _attr_release_notes_messages = (
+        UpdateReleaseNotesMessage(
+            translation_domain=DOMAIN, translation_key="os_update_reboot"
+        ),
+    )
 
     @property
     @override
@@ -305,8 +307,8 @@ class SupervisorOSUpdateEntity(HassioOSEntity, UpdateEntity):
 
     @override
     async def async_release_notes(self) -> str | None:
-        """Return reboot notice as an ha-alert box."""
-        return f"<ha-alert alert-type='info'>{OS_UPDATE_REBOOT_NOTICE}</ha-alert>\n"
+        """Return full release notes."""
+        return None
 
 
 class SupervisorSupervisorUpdateEntity(HassioSupervisorEntity, UpdateEntity):
