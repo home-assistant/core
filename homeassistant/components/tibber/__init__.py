@@ -24,7 +24,12 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util, ssl as ssl_util
 
-from .const import DOMAIN, TibberConfigEntry
+from .const import (
+    DATA_API_METERS_SCOPE,
+    DATA_API_PRICES_SCOPE,
+    DOMAIN,
+    TibberConfigEntry,
+)
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
@@ -194,6 +199,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     session = OAuth2Session(hass, entry, implementation)
     await session.async_ensure_token_valid()
 
+    # Tokens without a scope list are left alone, as their scopes are unknown.
+    scope: str | None = session.token.get("scope")
+    if scope is not None and DATA_API_PRICES_SCOPE not in scope.split():
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="data_api_reauth_required",
+        )
+
     entry.runtime_data = TibberRuntimeData(
         session=session,
     )
@@ -243,6 +256,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     _migrate_data_api_registry_entries(hass, entry, coordinator, home_ids)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Only the live data needs this scope, so its absence does not fail the setup.
+    if (
+        scope is not None
+        and DATA_API_METERS_SCOPE not in scope.split()
+        and any(home.has_real_time_consumption for home in homes)
+    ):
+        entry.async_start_reauth(hass)
 
 
 async def async_unload_entry(
