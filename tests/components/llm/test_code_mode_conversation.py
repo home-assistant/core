@@ -9,6 +9,7 @@ from homeassistant.components.conversation import (
     ConversationInput,
     SystemContent,
     async_get_chat_log,
+    trace,
 )
 from homeassistant.components.llm.code_mode import MAX_DIRECT_TOOLS
 from homeassistant.core import Context, HomeAssistant
@@ -201,3 +202,16 @@ async def test_date_time_prompt(
         )
         if text in prompt
     ] == [expected]
+
+
+async def test_conversation_trace(hass: HomeAssistant) -> None:
+    """Test that the trace of a conversation has the tools of code mode."""
+    with trace.async_conversation_trace() as conversation_trace:
+        await _llm_data(hass, "large")
+
+    (tools,) = [
+        event["data"]["tools"]
+        for event in conversation_trace.as_dict()["events"]
+        if "tools" in event["data"]
+    ]
+    assert [tool.name for tool in tools] == ["search", "execute"]

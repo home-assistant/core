@@ -8,7 +8,7 @@ from functools import partial
 import json
 import keyword
 import re
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Self, override
 
 import probatio
 from pydantic_monty import AsyncMonty, CollectString, MontyError, ResourceLimits
@@ -253,6 +253,13 @@ class ToolFunction:
             )
             self.declaration = f"{signature}\n{docstring}"
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
+        """Return this object, because a conversation trace copies its tools.
+
+        A copy would also copy Home Assistant, which fails.
+        """
+        return self
+
     def create(
         self, tasks: set[asyncio.Task[Any]]
     ) -> Callable[..., Coroutine[Any, Any, JsonObjectType]]:
@@ -443,6 +450,13 @@ class ExecuteTool(Tool):
         """Init the class."""
         self._api_instance = api_instance
         self._functions = functions
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
+        """Return this object, because a conversation trace copies its tools.
+
+        A copy would also copy Home Assistant, which fails.
+        """
+        return self
 
     @override
     async def async_call(
