@@ -1571,6 +1571,21 @@
     },
     "thermostat_setpoint_hold_not_supported": {
       "message": "The thermostat does not support setpoint holds."
+    },
+    "thread_border_router_unavailable": {
+      "message": "The border router is not available."
+    },
+    "thread_dataset_pending": {
+      "message": "Another change to the Thread network is still in progress. Wait for it to complete, then try again."
+    },
+    "thread_dataset_read_failed": {
+      "message": "Could not read the Thread dataset of the border router."
+    },
+    "thread_dataset_write_failed": {
+      "message": "Could not write the Thread dataset to the border router."
+    },
+    "thread_pending_dataset_unsupported": {
+      "message": "The border router can't change the Thread network it is part of."
     }
   },
   "issues": {

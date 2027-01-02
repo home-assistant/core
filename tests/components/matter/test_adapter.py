@@ -1719,7 +1719,8 @@ async def test_node_added_subscription(
     matter_client: MagicMock,
 ) -> None:
     """Test subscription to new devices work."""
-    assert matter_client.subscribe_events.call_count == 5
+    # Five by the adapter, five for the Thread border routers
+    assert matter_client.subscribe_events.call_count == 10
     assert (
         matter_client.subscribe_events.call_args.kwargs["event_filter"]
         == EventType.NODE_UPDATED
@@ -2758,7 +2759,8 @@ async def test_bad_node_not_crash_integration(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert matter_client.get_nodes.call_count == 1
+    # Once by the adapter, once for the Thread border routers
+    assert matter_client.get_nodes.call_count == 2
     assert hass.states.get("light.mock_onoff_light") is not None
     assert len(hass.states.async_all("light")) == 1
     assert "Error setting up node" in caplog.text

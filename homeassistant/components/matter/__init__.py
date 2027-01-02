@@ -55,6 +55,7 @@ from .helpers import (
 )
 from .models import MatterDeviceInfo
 from .services import async_setup_services
+from .thread_border_router import async_setup_border_routers
 
 if TYPE_CHECKING:
     from matter_ble_proxy import MatterBleProxy
@@ -236,6 +237,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
     setup_error: BaseException | None = None
     try:
         await hass.config_entries.async_forward_entry_setups(entry, SUPPORTED_PLATFORMS)
+        async_setup_border_routers(hass, matter_client, entry)
         await matter.setup_nodes()
     except Exception as err:  # noqa: BLE001
         # Platform/node setup raised. Cancel the listen task so the cleanup
