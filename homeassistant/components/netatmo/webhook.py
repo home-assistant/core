@@ -321,6 +321,8 @@ class NetatmoWebhookManager:
         self._cancel_attempt: CALLBACK_TYPE | None = None
         self._cancel_rearm: CALLBACK_TYPE | None = None
         self._rearm_used = False
+        self._cancel_pause: CALLBACK_TYPE | None = None
+        self._register_after_pause = False
 
     @callback
     def cancel_pending_attempt(self) -> None:
@@ -329,6 +331,10 @@ class NetatmoWebhookManager:
         if self._cancel_rearm is not None:
             self._cancel_rearm()
             self._cancel_rearm = None
+        if self._cancel_pause is not None:
+            self._cancel_pause()
+            self._cancel_pause = None
+        self._register_after_pause = False
 
     @callback
     def _cancel_retry(self) -> None:
@@ -345,11 +351,31 @@ class NetatmoWebhookManager:
             self.hass, self._attempt_delay, self.async_ensure_registered
         )
 
+    @callback
+    def _start_pause(self) -> None:
+        """Hold back registrations that would follow a drop too closely."""
+        if self._cancel_pause is not None:
+            self._cancel_pause()
+        self._cancel_pause = async_call_later(
+            self.hass, WEBHOOK_REARM_PAUSE, self._async_end_pause
+        )
+
+    async def _async_end_pause(self, _: Any = None) -> None:
+        """Make the registration that was held back, if there was one."""
+        self._cancel_pause = None
+        if self._register_after_pause:
+            self._register_after_pause = False
+            await self.async_ensure_registered()
+
     async def async_ensure_registered(self, _: Any = None) -> None:
         """Register the webhook, and keep trying until it sticks."""
         async with self._register_lock:
             self._cancel_retry()
             if self._registered:
+                return
+
+            if self._cancel_pause is not None:
+                self._register_after_pause = True
                 return
 
             # Registering while the cloud is down points Netatmo at an endpoint
@@ -410,9 +436,9 @@ class NetatmoWebhookManager:
                 _LOGGER.debug("The webhook could not be dropped to register again")
 
             self._registered = False
-            self._attempt_delay = WEBHOOK_REARM_PAUSE
-            self._schedule_attempt()
             self._attempt_delay = WEBHOOK_RETRY_DELAY
+            self._start_pause()
+            self._register_after_pause = True
 
     async def async_unregister(self, _: Any = None) -> None:
         """Drop the webhook, waiting out a registration still in flight."""
@@ -430,4 +456,5 @@ class NetatmoWebhookManager:
 
         if state is cloud.CloudConnectionState.CLOUD_DISCONNECTED:
             await self.async_unregister()
+            self._start_pause()
             self._schedule_attempt()

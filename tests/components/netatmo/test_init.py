@@ -2243,7 +2243,7 @@ async def test_a_reconnect_without_a_disconnect_keeps_the_registration(
 
 
 async def test_a_disconnect_waits_for_a_registration_in_flight(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test that a drop cannot overtake the registration it has to undo."""
     calls: list[str] = []
@@ -2295,6 +2295,11 @@ async def test_a_disconnect_waits_for_a_registration_in_flight(
             SIGNAL_CLOUD_CONNECTION_STATE,
             cloud.CloudConnectionState.CLOUD_CONNECTED,
         )
+        await hass.async_block_till_done()
+
+        # The registration is held back for a while after the drop
+        freezer.tick(timedelta(seconds=netatmo.webhook.WEBHOOK_REARM_PAUSE + 1))
+        async_fire_time_changed(hass)
         async with asyncio.timeout(10):
             await registering.wait()
 
@@ -2888,6 +2893,87 @@ async def test_a_foreign_webhook_is_warned_about(
     assert auth.async_addwebhook.call_count == 3
     assert caplog.text.count("Another webhook is registered") == 3
     assert FOREIGN_WEBHOOK_URL not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("states", "remaining_pause"),
+    [
+        pytest.param(
+            [cloud.CloudConnectionState.CLOUD_CONNECTED],
+            TEST_REARM_PAUSE - 5,
+            id="connect",
+        ),
+        # The disconnect drops the webhook again, which restarts the pause
+        pytest.param(
+            [
+                cloud.CloudConnectionState.CLOUD_DISCONNECTED,
+                cloud.CloudConnectionState.CLOUD_CONNECTED,
+            ],
+            TEST_REARM_PAUSE,
+            id="disconnect_and_connect",
+        ),
+    ],
+)
+async def test_a_reconnect_waits_out_the_re_arm_pause(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    states: list[cloud.CloudConnectionState],
+    remaining_pause: int,
+) -> None:
+    """Test that the cloud coming back does not cut the pause of a re-arm short."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        auth.async_addwebhook.side_effect = [
+            pyatmo.WebhookRegistration.ALREADY_REGISTERED,
+            pyatmo.WebhookRegistration.REGISTERED,
+        ]
+
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await _advance(hass, freezer, TEST_REARM_GRACE + 1)
+        auth.async_dropwebhook.assert_called_once()
+
+        await _advance(hass, freezer, 5)
+        for state in states:
+            async_dispatcher_send(hass, SIGNAL_CLOUD_CONNECTION_STATE, state)
+            await hass.async_block_till_done()
+        assert auth.async_addwebhook.call_count == 1
+
+        await _advance(hass, freezer, remaining_pause - 2)
+        assert auth.async_addwebhook.call_count == 1
+
+        await _advance(hass, freezer, 3)
+        assert auth.async_addwebhook.call_count == 2
+
+        await _advance(hass, freezer, TEST_RETRY_DELAY * 2)
+        assert auth.async_addwebhook.call_count == 2
+
+
+async def test_a_quick_cloud_reconnect_waits_after_the_drop(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that a short cloud outage does not register right after the drop."""
+    with _patched_retry_delays(), _cloud_subscribed(hass), _webhook_mocks(hass) as auth:
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert auth.async_addwebhook.call_count == 1
+
+        for state in (
+            cloud.CloudConnectionState.CLOUD_DISCONNECTED,
+            cloud.CloudConnectionState.CLOUD_CONNECTED,
+        ):
+            async_dispatcher_send(hass, SIGNAL_CLOUD_CONNECTION_STATE, state)
+            await hass.async_block_till_done()
+
+        auth.async_dropwebhook.assert_called_once()
+        assert auth.async_addwebhook.call_count == 1
+
+        await _advance(hass, freezer, TEST_REARM_PAUSE + 1)
+        assert auth.async_addwebhook.call_count == 2
+
+        await _advance(hass, freezer, TEST_RETRY_DELAY * 2)
+        assert auth.async_addwebhook.call_count == 2
 
 
 async def _drive_scheduled_updates(
