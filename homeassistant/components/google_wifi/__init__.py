@@ -11,7 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .const import DOMAIN
 from .coordinator import GoogleWifiCoordinator
 
-_PLATFORMS = [Platform.SENSOR]
+_PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 type GoogleWifiConfigEntry = ConfigEntry[GoogleWifiCoordinator]
 
