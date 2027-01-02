@@ -12,7 +12,12 @@
   "documentation": "https://www.home-assistant.io/integrations/xiaomi_miio",
   "integration_type": "hub",
   "iot_class": "local_polling",
-  "loggers": ["micloud", "miio"],
-  "requirements": ["construct==2.10.68", "micloud==0.5", "python-miio==0.5.12"],
+  "loggers": ["micloud", "miio", "xiaomi_cloud_qr"],
+  "requirements": [
+    "construct==2.10.68",
+    "micloud==0.5",
+    "python-miio==0.5.12",
+    "xiaomi-cloud-qr==0.1.0"
+  ],
   "zeroconf": ["_miio._udp.local."]
 }

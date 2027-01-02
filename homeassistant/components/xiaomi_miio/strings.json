@@ -12,6 +12,10 @@
       "cloud_credentials_incomplete": "Credentials incomplete, please fill in username, password and server region",
       "cloud_login_error": "Could not log in to Xiaomi Home, check the credentials.",
       "cloud_no_devices": "No devices found in this Xiaomi Home account.",
+      "qr_device_not_found": "The device was not found in this account. Scan the new QR code with the Xiaomi Home account that the device belongs to.",
+      "qr_expired": "The QR code expired. Scan the new one.",
+      "qr_login_error": "Xiaomi did not complete the login. Scan the new QR code.",
+      "qr_not_approved": "The login has not been approved yet. Scan the QR code and approve the login, then submit again.",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "unknown_device": "The device model is not known, not able to set up the device using config flow.",
       "wrong_token": "Checksum error, wrong token"
@@ -32,12 +36,31 @@
           "model": "Device model"
         }
       },
+      "login_method": {
+        "description": "The token of the device is read from your Xiaomi Home account.",
+        "menu_options": {
+          "cloud": "Xiaomi account credentials or manual setup",
+          "qr": "QR code"
+        },
+        "title": "Choose how to log in"
+      },
       "manual": {
         "data": {
           "host": "[%key:common::config_flow::data::ip%]",
           "token": "[%key:common::config_flow::data::api_token%]"
         },
         "description": "You will need the 32 character API token, see {retrieving_token_url} for instructions. Please note that this API token is different from the key used by the Xiaomi Aqara integration."
+      },
+      "qr": {
+        "data": {
+          "qr_code": "QR code"
+        },
+        "description": "Scan the QR code with the Xiaomi Home app and approve the login, or [log in on the Xiaomi website]({login_url}). Then submit this form.",
+        "title": "Log in with a QR code"
+      },
+      "qr_unavailable": {
+        "description": "Submit to request a new QR code.",
+        "title": "[%key:component::xiaomi_miio::config::step::qr::title%]"
       },
       "reauth_confirm": {
         "description": "The Xiaomi Home integration needs to re-authenticate your account in order to update the tokens or add missing credentials.",

@@ -3593,6 +3593,9 @@ wyoming==1.11.0
 # homeassistant.components.xiaomi_ble
 xiaomi-ble==1.28.0
 
+# homeassistant.components.xiaomi_miio
+xiaomi-cloud-qr==0.1.0
+
 # homeassistant.components.xiaomi_weather
 xiaomi-weather==0.3.0
 

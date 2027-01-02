@@ -1,19 +1,35 @@
 """Test the Xiaomi Miio config flow."""
 
+import asyncio
+from collections.abc import Generator
+from dataclasses import replace
 from ipaddress import ip_address
-from unittest.mock import Mock, patch
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
 from construct.core import ChecksumError
 from micloud.micloudexception import MiCloudAccessDenied
 from miio import DeviceException
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from xiaomi_cloud_qr import (
+    Account,
+    CannotConnect,
+    Device,
+    QrCode,
+    QrExpired,
+    QrRejected,
+    QrUnavailable,
+    XiaomiCloudError,
+)
 
 from homeassistant import config_entries
 from homeassistant.components.xiaomi_miio import const
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MAC, CONF_MODEL, CONF_TOKEN
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from . import TEST_MAC
@@ -112,11 +128,24 @@ def get_mock_info(
     return gateway_info
 
 
+async def async_choose_credentials(
+    hass: HomeAssistant, result: ConfigFlowResult
+) -> ConfigFlowResult:
+    """Choose the credentials in the menu of login methods."""
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "login_method"
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "cloud"}
+    )
+
+
 async def test_config_flow_step_gateway_connect_error(hass: HomeAssistant) -> None:
     """Test config flow, gateway connection error."""
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -158,6 +187,8 @@ async def test_config_flow_gateway_success(hass: HomeAssistant) -> None:
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
+    result = await async_choose_credentials(hass, result)
+
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
     assert result["errors"] == {}
@@ -197,6 +228,8 @@ async def test_config_flow_gateway_cloud_success(hass: HomeAssistant) -> None:
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
+    result = await async_choose_credentials(hass, result)
+
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
     assert result["errors"] == {}
@@ -230,6 +263,8 @@ async def test_config_flow_gateway_cloud_multiple_success(hass: HomeAssistant) -
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -278,6 +313,8 @@ async def test_config_flow_gateway_cloud_incomplete(hass: HomeAssistant) -> None
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
+    result = await async_choose_credentials(hass, result)
+
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
     assert result["errors"] == {}
@@ -311,6 +348,8 @@ async def test_config_flow_gateway_cloud_login_error(hass: HomeAssistant) -> Non
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -374,6 +413,8 @@ async def test_config_flow_gateway_cloud_no_devices(hass: HomeAssistant) -> None
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
+    result = await async_choose_credentials(hass, result)
+
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
     assert result["errors"] == {}
@@ -418,6 +459,8 @@ async def test_config_flow_gateway_cloud_missing_token(hass: HomeAssistant) -> N
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -561,6 +604,8 @@ async def test_config_flow_step_device_connect_error(hass: HomeAssistant) -> Non
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
+    result = await async_choose_credentials(hass, result)
+
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
     assert result["errors"] == {}
@@ -600,6 +645,8 @@ async def test_config_flow_step_unknown_device(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -642,6 +689,8 @@ async def test_config_flow_step_device_manual_model_error(hass: HomeAssistant) -
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -688,6 +737,8 @@ async def test_config_flow_step_device_manual_model_succes(hass: HomeAssistant) 
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -748,6 +799,8 @@ async def config_flow_device_success(hass: HomeAssistant, model_to_test: str) ->
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
+    result = await async_choose_credentials(hass, result)
+
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
     assert result["errors"] == {}
@@ -793,6 +846,8 @@ async def config_flow_generic_roborock(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         const.DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -849,6 +904,8 @@ async def zeroconf_device_success(
             type="mock_type",
         ),
     )
+
+    result = await async_choose_credentials(hass, result)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "cloud"
@@ -1236,3 +1293,524 @@ async def test_reconfigure_entry_without_unique_id_already_configured(
     assert result["reason"] == "already_configured"
     assert config_entry.data[CONF_HOST] == TEST_HOST2
     assert config_entry.unique_id is None
+
+
+TEST_QR_ACCOUNT = Account("user", "ssecurity", "token")
+TEST_QR_DEVICE = Device(
+    did="1",
+    name=TEST_NAME,
+    model=const.MODELS_VACUUM[0],
+    host=TEST_HOST,
+    mac=TEST_MAC_DEVICE,
+    token=TEST_TOKEN,
+    parent_id=None,
+    is_online=True,
+    region="de",
+)
+
+
+@pytest.fixture(name="qr_login")
+def qr_login_fixture() -> Generator[Mock]:
+    """Mock the QR code login; the code is approved from the start."""
+    sessions: list[Mock] = []
+
+    def create_session(*args: Any, **kwargs: Any) -> Mock:
+        sessions.append(Mock())
+        return sessions[-1]
+
+    with (
+        patch(
+            "homeassistant.components.xiaomi_miio.config_flow.async_create_clientsession",
+            side_effect=create_session,
+        ),
+        patch("homeassistant.components.xiaomi_miio.config_flow.QrLogin") as mock_login,
+        patch(
+            "homeassistant.components.xiaomi_miio.config_flow.get_devices",
+            return_value=[TEST_QR_DEVICE],
+        ) as mock_devices,
+        patch(
+            "homeassistant.components.xiaomi_miio.config_flow.QR_APPROVAL_TIMEOUT", 0.01
+        ),
+    ):
+        login = mock_login.return_value
+        login.get_code = AsyncMock(
+            return_value=QrCode("https://qr", b"", "https://login", 300)
+        )
+        login.wait = AsyncMock(return_value=TEST_QR_ACCOUNT)
+        login.get_devices = mock_devices
+        yield login
+        # Every test ends its flow
+        assert sessions
+        for session in sessions:
+            session.detach.assert_called_once()
+
+
+async def async_start_qr(hass: HomeAssistant) -> ConfigFlowResult:
+    """Start a flow and choose the QR code."""
+    result = await hass.config_entries.flow.async_init(
+        const.DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "qr"}
+    )
+
+
+async def async_submit_qr(hass: HomeAssistant, flow_id: str) -> ConfigFlowResult:
+    """Submit an approved QR code and select the only device."""
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select"
+    [option] = result["data_schema"].schema["select_device"].container
+    return await hass.config_entries.flow.async_configure(
+        flow_id, {"select_device": option}
+    )
+
+
+async def test_qr_login(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test a device is set up with a QR code, without storing credentials."""
+    result = await async_start_qr(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "qr"
+    assert result["errors"] == {}
+    assert result["description_placeholders"] == {"login_url": "https://login"}
+    assert result["data_schema"].schema["qr_code"].config["data"] == "https://qr"
+
+    result = await async_submit_qr(hass, result["flow_id"])
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+    assert result["title"] == TEST_NAME
+    assert result["data"] == {
+        const.CONF_FLOW_TYPE: CONF_DEVICE,
+        const.CONF_CLOUD_USERNAME: None,
+        const.CONF_CLOUD_PASSWORD: None,
+        const.CONF_CLOUD_COUNTRY: None,
+        CONF_HOST: TEST_HOST,
+        CONF_TOKEN: TEST_TOKEN,
+        CONF_MODEL: const.MODELS_VACUUM[0],
+        CONF_MAC: format_mac(TEST_MAC_DEVICE),
+    }
+
+
+async def test_qr_login_select_device(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test only usable devices are offered."""
+    qr_login.get_devices.return_value = [
+        TEST_QR_DEVICE,
+        replace(TEST_QR_DEVICE, did="2", name=TEST_NAME2, host=TEST_HOST2),
+        replace(TEST_QR_DEVICE, did="3", name="No token", token=None),
+        replace(TEST_QR_DEVICE, did="4", name="No address", host=None),
+        replace(TEST_QR_DEVICE, did="5", name="Unsupported", model="other.device"),
+        replace(TEST_QR_DEVICE, did="6", name="Subdevice", parent_id="1"),
+        replace(TEST_QR_DEVICE, did="7", name="Gateway", model=TEST_MODEL),
+    ]
+    result = await async_start_qr(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["step_id"] == "select"
+    options = result["data_schema"].schema["select_device"].container
+    assert options == [
+        f"{name} - {const.MODELS_VACUUM[0]}" for name in (TEST_NAME, TEST_NAME2)
+    ]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"select_device": options[1]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+    assert result["data"][CONF_HOST] == TEST_HOST2
+
+
+async def test_qr_login_not_approved_yet(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the same QR code stays until it is approved."""
+    approved = asyncio.Event()
+
+    async def wait() -> Account:
+        await approved.wait()
+        return TEST_QR_ACCOUNT
+
+    qr_login.wait.side_effect = wait
+    result = await async_start_qr(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["step_id"] == "qr"
+    assert result["errors"] == {"base": "qr_not_approved"}
+    qr_login.get_code.assert_awaited_once()
+
+    approved.set()
+    result = await async_submit_qr(hass, result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+@pytest.mark.parametrize(
+    ("login_error", "devices", "error"),
+    [
+        (QrExpired, None, "qr_expired"),
+        (QrRejected, None, "qr_login_error"),
+        (CannotConnect, None, "cannot_connect"),
+        (None, [], "cloud_no_devices"),
+        (None, CannotConnect, "cannot_connect"),
+    ],
+)
+async def test_qr_login_errors(
+    hass: HomeAssistant,
+    qr_login: Mock,
+    login_error: type[XiaomiCloudError] | None,
+    devices: list[Device] | type[XiaomiCloudError] | None,
+    error: str,
+) -> None:
+    """Test a new QR code is offered after an error."""
+    # The new code is waited for right away
+    qr_login.wait.side_effect = [login_error or TEST_QR_ACCOUNT, TEST_QR_ACCOUNT]
+    qr_login.get_devices.side_effect = [devices]
+    result = await async_start_qr(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["step_id"] == "qr"
+    assert result["errors"] == {"base": error}
+    assert qr_login.get_code.await_count == 2
+
+    qr_login.get_devices.side_effect = None
+    result = await async_submit_qr(hass, result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+async def test_qr_login_unexpected_error(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the flow is aborted on an unexpected error."""
+    qr_login.get_devices.side_effect = ValueError
+    result = await async_start_qr(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unknown"
+
+
+async def test_qr_code_unavailable(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test a QR code can be requested again."""
+    qr_login.get_code.side_effect = QrUnavailable
+    result = await async_start_qr(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "qr_unavailable"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    qr_login.get_code.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "qr"
+    assert result["errors"] == {}
+    result = await async_submit_qr(hass, result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+async def async_start_qr_reauth(
+    hass: HomeAssistant, mac: str | None
+) -> tuple[MockConfigEntry, ConfigFlowResult]:
+    """Start the reauthentication of a device and choose the QR code."""
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id=mac,
+        data={
+            const.CONF_FLOW_TYPE: CONF_DEVICE,
+            CONF_HOST: TEST_HOST,
+            CONF_TOKEN: "0" * 32,
+            CONF_MODEL: const.MODELS_VACUUM[0],
+            CONF_MAC: mac,
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "login_method"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "qr"}
+    )
+    return entry, result
+
+
+async def test_qr_login_reauth(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the device is found by its MAC address, not by its IP address."""
+    qr_login.get_devices.return_value = [
+        replace(TEST_QR_DEVICE, did="2", mac=TEST_MAC_DEVICE2, token="1" * 32),
+        replace(TEST_QR_DEVICE, host=TEST_HOST2),
+    ]
+    entry, result = await async_start_qr_reauth(hass, format_mac(TEST_MAC_DEVICE))
+    result = await async_submit_qr(hass, result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_TOKEN] == TEST_TOKEN
+    assert entry.data[CONF_HOST] == TEST_HOST
+
+
+async def test_qr_login_reauth_other_account(
+    hass: HomeAssistant, qr_login: Mock
+) -> None:
+    """Test the token of another device is not used."""
+    entry, result = await async_start_qr_reauth(hass, format_mac(TEST_MAC_DEVICE2))
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "qr"
+    assert result["errors"] == {"base": "qr_device_not_found"}
+    assert entry.data[CONF_TOKEN] == "0" * 32
+
+    qr_login.get_devices.return_value = [replace(TEST_QR_DEVICE, mac=TEST_MAC_DEVICE2)]
+    result = await async_submit_qr(hass, result["flow_id"])
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_TOKEN] == TEST_TOKEN
+
+
+@pytest.mark.parametrize(
+    ("flow_type", "model", "mac"),
+    [
+        (const.CONF_GATEWAY, TEST_MODEL, TEST_MAC),
+        (CONF_DEVICE, const.MODELS_VACUUM[0], None),
+    ],
+)
+async def test_qr_login_reauth_not_offered(
+    hass: HomeAssistant, flow_type: str, model: str, mac: str | None
+) -> None:
+    """Test gateways and devices without a MAC address use the credentials."""
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id=mac,
+        data={
+            const.CONF_FLOW_TYPE: flow_type,
+            CONF_HOST: TEST_HOST,
+            CONF_TOKEN: TEST_TOKEN,
+            CONF_MODEL: model,
+            CONF_MAC: mac,
+        },
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "cloud"
+
+
+async def test_qr_login_stops_with_flow(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test closing the flow stops waiting for the approval."""
+    cancelled = asyncio.Event()
+
+    async def wait() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    qr_login.wait.side_effect = wait
+    result = await async_start_qr(hass)
+    submission = hass.async_create_task(
+        hass.config_entries.flow.async_configure(result["flow_id"], {})
+    )
+    await asyncio.sleep(0)
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    async with asyncio.timeout(1):
+        await cancelled.wait()
+        result = await submission
+
+    assert result["type"] is FlowResultType.ABORT
+    qr_login.get_devices.assert_not_called()
+
+
+@pytest.mark.parametrize("devices", [[TEST_QR_DEVICE], CannotConnect])
+async def test_qr_login_flow_ended_during_lookup(
+    hass: HomeAssistant,
+    qr_login: Mock,
+    devices: list[Device] | type[XiaomiCloudError],
+) -> None:
+    """Test nothing is set up or requested when the flow ended meanwhile."""
+    requested = asyncio.Event()
+    answer = asyncio.Event()
+
+    async def get_devices(*args: Any) -> list[Device]:
+        requested.set()
+        await answer.wait()
+        if isinstance(devices, list):
+            return devices
+        raise devices
+
+    qr_login.get_devices.side_effect = get_devices
+    result = await async_start_qr(hass)
+    submission = hass.async_create_task(
+        hass.config_entries.flow.async_configure(result["flow_id"], {})
+    )
+    async with asyncio.timeout(1):
+        await requested.wait()
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        answer.set()
+        result = await submission
+
+    assert result["type"] is FlowResultType.ABORT
+    qr_login.get_code.assert_awaited_once()
+    assert not hass.config_entries.async_entries(const.DOMAIN)
+
+
+async def test_qr_code_requested_after_flow_ended(
+    hass: HomeAssistant, qr_login: Mock
+) -> None:
+    """Test the approval is not waited for when the flow ended meanwhile."""
+    requested = asyncio.Event()
+    code = asyncio.Event()
+
+    async def get_code() -> QrCode:
+        requested.set()
+        await code.wait()
+        return QrCode("https://qr", b"", "https://login", 300)
+
+    qr_login.get_code.side_effect = get_code
+    start = hass.async_create_task(async_start_qr(hass))
+    async with asyncio.timeout(1):
+        await requested.wait()
+        [flow] = hass.config_entries.flow.async_progress()
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+        code.set()
+        result = await start
+
+    assert result["type"] is FlowResultType.ABORT
+    qr_login.wait.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        [TEST_QR_DEVICE],
+        [
+            TEST_QR_DEVICE,
+            replace(TEST_QR_DEVICE, did="2", name=TEST_NAME2, mac=TEST_MAC_DEVICE2),
+        ],
+    ],
+)
+async def test_qr_login_concurrent_submissions(
+    hass: HomeAssistant, qr_login: Mock, devices: list[Device]
+) -> None:
+    """Test only one submission uses the QR code."""
+    qr_login.get_devices.return_value = devices
+    result = await async_start_qr(hass)
+    flow_id = result["flow_id"]
+    result, error = await asyncio.gather(
+        hass.config_entries.flow.async_configure(flow_id, {}),
+        hass.config_entries.flow.async_configure(flow_id, {}),
+        return_exceptions=True,
+    )
+
+    assert result["step_id"] == "select"
+    assert isinstance(error, UnknownFlow)
+    qr_login.get_devices.assert_awaited_once()
+    qr_login.get_code.assert_awaited_once()
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"select_device": f"{TEST_NAME} - {const.MODELS_VACUUM[0]}"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+async def test_qr_login_lookup_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test a new QR code is offered after the client disconnected."""
+    requested = asyncio.Event()
+
+    async def get_devices(*args: Any) -> None:
+        requested.set()
+        await asyncio.Event().wait()
+
+    qr_login.get_devices.side_effect = get_devices
+    result = await async_start_qr(hass)
+    submission = hass.async_create_task(
+        hass.config_entries.flow.async_configure(result["flow_id"], {})
+    )
+    async with asyncio.timeout(1):
+        await requested.wait()
+        submission.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await submission
+
+    qr_login.get_devices.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "qr"
+    assert qr_login.get_code.await_count == 2
+
+    result = await async_submit_qr(hass, result["flow_id"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+
+
+async def test_qr_login_select_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the device can be selected again after the client disconnected."""
+    adding = asyncio.Event()
+
+    async def async_add(*args: Any) -> None:
+        adding.set()
+        await asyncio.Event().wait()
+
+    result = await async_start_qr(hass)
+    flow_id = result["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, {})
+    assert result["step_id"] == "select"
+    [option] = result["data_schema"].schema["select_device"].container
+
+    with patch.object(hass.config_entries, "async_add", side_effect=async_add):
+        submission = hass.async_create_task(
+            hass.config_entries.flow.async_configure(flow_id, {"select_device": option})
+        )
+        async with asyncio.timeout(1):
+            await adding.wait()
+            submission.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await submission
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"select_device": option}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE)
+    qr_login.get_code.assert_awaited_once()
+
+
+async def test_qr_code_request_cancelled(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test the session is released when the client disconnected."""
+    requested = asyncio.Event()
+
+    async def get_code() -> None:
+        requested.set()
+        await asyncio.Event().wait()
+
+    qr_login.get_code.side_effect = get_code
+    start = hass.async_create_task(async_start_qr(hass))
+    async with asyncio.timeout(1):
+        await requested.wait()
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    # The fixture checks that the session was released
+    qr_login.wait.assert_not_called()
+
+
+async def test_qr_login_same_name(hass: HomeAssistant, qr_login: Mock) -> None:
+    """Test devices with the same name and model can be told apart."""
+    qr_login.get_devices.return_value = [
+        TEST_QR_DEVICE,
+        replace(TEST_QR_DEVICE, did="2", host=TEST_HOST2, mac=TEST_MAC_DEVICE2),
+    ]
+    result = await async_start_qr(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    options = result["data_schema"].schema["select_device"].container
+    assert options == [
+        f"{TEST_NAME} - {const.MODELS_VACUUM[0]} ({mac})"
+        for mac in (TEST_MAC_DEVICE, TEST_MAC_DEVICE2)
+    ]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"select_device": options[1]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == format_mac(TEST_MAC_DEVICE2)
+    assert result["data"][CONF_HOST] == TEST_HOST2
