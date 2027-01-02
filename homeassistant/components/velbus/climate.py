@@ -1,8 +1,10 @@
 """Support for Velbus thermostat."""
 
+import logging
 from typing import Any, override
 
 from velbusaio.channels import Temperature as VelbusTemp
+from velbusaio.exceptions import VelbusConnectionTerminated, VelbusMemoryTimeout
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -11,7 +13,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import Platform, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -19,6 +21,8 @@ from . import VelbusConfigEntry
 from .const import DOMAIN, PRESET_MODES
 from .entity import VelbusEntity, api_call
 from .entity_discovery import async_setup_platform_discovery, discover_climate_entities
+
+_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
@@ -44,6 +48,76 @@ class VelbusClimate(VelbusEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.COOL]
     _attr_preset_modes = list(PRESET_MODES)
+
+    def __init__(self, channel: VelbusTemp, *, read_temperature_settings: bool) -> None:
+        """Initialize a Velbus thermostat."""
+        super().__init__(channel)
+        self._read_temperature_settings = read_temperature_settings
+        self._temperature_limits: dict[HVACMode, tuple[float, float]] = {}
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to updates and start reading the temperature limits."""
+        await super().async_added_to_hass()
+        if not self._read_temperature_settings:
+            return
+
+        settings = self._channel.get_temp_settings()
+        # The classic layout uses placeholders for limits it does not report.
+        if settings is None or settings.layout == "classic":
+            return
+
+        task = self.hass.async_create_background_task(
+            self._async_read_temperature_limits(),
+            f"Read Velbus temperature limits for {self.entity_id}",
+            eager_start=False,
+        )
+
+        @callback
+        def _cancel_temperature_limits_read() -> None:
+            task.cancel()
+
+        self.async_on_remove(_cancel_temperature_limits_read)
+
+    async def _async_read_temperature_limits(self) -> None:
+        """Read the thermostat's configured temperature limits."""
+        try:
+            values = await self._channel.refresh_temp_settings(force=False)
+        except OSError, VelbusConnectionTerminated, VelbusMemoryTimeout:
+            _LOGGER.debug(
+                "Could not read temperature limits for %s",
+                self.entity_id,
+                exc_info=True,
+            )
+            return
+
+        for mode, lower_key, upper_key in (
+            (HVACMode.HEAT, "heat_lower", "heat_upper"),
+            (HVACMode.COOL, "cool_lower", "cool_upper"),
+        ):
+            lower = values.get(lower_key)
+            upper = values.get(upper_key)
+            if lower is not None and upper is not None and lower < upper:
+                self._temperature_limits[mode] = (lower, upper)
+
+        if self._temperature_limits:
+            self.async_write_ha_state()
+
+    @property
+    @override
+    def min_temp(self) -> float:
+        """Return the minimum temperature for the current HVAC mode."""
+        if (limits := self._temperature_limits.get(self.hvac_mode)) is not None:
+            return limits[0]
+        return super().min_temp
+
+    @property
+    @override
+    def max_temp(self) -> float:
+        """Return the maximum temperature for the current HVAC mode."""
+        if (limits := self._temperature_limits.get(self.hvac_mode)) is not None:
+            return limits[1]
+        return super().max_temp
 
     @property
     @override
