@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from music_assistant_models.enums import MediaType, QueueOption, SleepTimerMode
+from music_assistant_models.media_items import BrowseFolder
 import probatio
 
 from homeassistant.components.media_player import (
@@ -12,7 +13,7 @@ from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
 )
 from homeassistant.components.tts import DOMAIN as TTS_DOMAIN
-from homeassistant.const import CommonServiceArgument
+from homeassistant.const import ATTR_NAME, CommonServiceArgument
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -27,6 +28,7 @@ from .const import (
     ATTR_ALBUMS,
     ATTR_ARTISTS,
     ATTR_AUDIOBOOKS,
+    ATTR_ITEM_ID,
     ATTR_ITEMS,
     ATTR_LIMIT,
     ATTR_MEDIA_TYPE,
@@ -34,7 +36,9 @@ from .const import (
     ATTR_ORDER_BY,
     ATTR_PLAYLISTS,
     ATTR_PODCASTS,
+    ATTR_PROVIDER,
     ATTR_RADIO,
+    ATTR_RECOMMENDATIONS,
     ATTR_TRACKS,
     DOMAIN,
 )
@@ -47,6 +51,8 @@ from .helpers import (
 from .schemas import (
     LIBRARY_RESULTS_SCHEMA,
     MEDIA_ITEM_SCHEMA,
+    RECOMMENDATION_ITEMS_SCHEMA,
+    RECOMMENDATIONS_SCHEMA,
     SEARCH_RESULT_SCHEMA,
     media_item_dict_from_mass_item,
 )
@@ -86,6 +92,8 @@ class MusicAssistantService(StrEnum):
     REMOVE_QUEUE_ITEM = "remove_queue_item"
     MOVE_QUEUE_ITEM = "move_queue_item"
     CREATE_PLAYLIST = "create_playlist"
+    GET_RECOMMENDATIONS = "get_recommendations"
+    GET_RECOMMENDATION_ITEMS = "get_recommendation_items"
 
 
 class MusicAssistantServiceArgument(StrEnum):
@@ -125,6 +133,7 @@ class MusicAssistantServiceArgument(StrEnum):
     SHIFT = "shift"
     PLAY_NEXT = "play_next"
     PROVIDER = "provider"
+    ITEM_ID = "item_id"
 
 
 @callback
@@ -193,6 +202,32 @@ def async_setup_services(hass: HomeAssistant) -> None:
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        MusicAssistantService.GET_RECOMMENDATIONS,
+        handle_get_recommendations,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        MusicAssistantService.GET_RECOMMENDATION_ITEMS,
+        handle_get_recommendation_items,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Required(MusicAssistantServiceArgument.PROVIDER): cv.string,
+                probatio.Required(MusicAssistantServiceArgument.ITEM_ID): cv.string,
+                probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
     )
 
     # Platform entity services
@@ -556,5 +591,57 @@ async def handle_create_playlist(call: ServiceCall) -> ServiceResponse:
         )
     response: ServiceResponse = MEDIA_ITEM_SCHEMA(
         media_item_dict_from_mass_item(mass, playlist)
+    )
+    return response
+
+
+@catch_musicassistant_error
+async def handle_get_recommendations(call: ServiceCall) -> ServiceResponse:
+    """Handle get_recommendations action."""
+    mass = get_music_assistant_client(
+        call.hass, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+    )
+    username = call.data.get(MusicAssistantServiceArgument.USERNAME)
+    with catch_user_not_found(username):
+        rows = await mass.music.recommendations(
+            user=username if username is not None else user_from_context(call.context)
+        )
+    response: ServiceResponse = RECOMMENDATIONS_SCHEMA(
+        {
+            ATTR_RECOMMENDATIONS: [
+                {
+                    ATTR_NAME: row.name,
+                    ATTR_PROVIDER: row.provider,
+                    ATTR_ITEM_ID: row.item_id,
+                }
+                for row in rows
+            ]
+        }
+    )
+    return response
+
+
+@catch_musicassistant_error
+async def handle_get_recommendation_items(call: ServiceCall) -> ServiceResponse:
+    """Handle get_recommendation_items action."""
+    mass = get_music_assistant_client(
+        call.hass, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+    )
+    username = call.data.get(MusicAssistantServiceArgument.USERNAME)
+    with catch_user_not_found(username):
+        items = await mass.music.recommendation_items(
+            call.data[MusicAssistantServiceArgument.PROVIDER],
+            call.data[MusicAssistantServiceArgument.ITEM_ID],
+            user=username if username is not None else user_from_context(call.context),
+        )
+    response: ServiceResponse = RECOMMENDATION_ITEMS_SCHEMA(
+        {
+            ATTR_ITEMS: [
+                media_item_dict_from_mass_item(mass, item)
+                for item in items
+                # nested folders are browse paths, not playable items
+                if not isinstance(item, BrowseFolder)
+            ]
+        }
     )
     return response
