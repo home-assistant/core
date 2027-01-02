@@ -7,6 +7,12 @@
     }
   },
   "services": {
+    "get_heating_schedule": {
+      "service": "mdi:calendar-clock"
+    },
+    "get_hot_water_schedule": {
+      "service": "mdi:calendar-clock"
+    },
     "set_heating_schedule": {
       "service": "mdi:calendar-clock"
     },

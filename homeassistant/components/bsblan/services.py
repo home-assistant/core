@@ -5,11 +5,25 @@ from enum import StrEnum
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
-from bsblan import BSBLANError, DaySchedule, DHWSchedule, HeatingSchedule, TimeSlot
+from bsblan import (
+    BSBLANError,
+    BSBLANScheduleMappingError,
+    BSBLANUnsupportedFeatureError,
+    DaySchedule,
+    ScheduleSnapshot,
+    ScheduleUpdate,
+    TimeSlot,
+)
 import probatio
 
 from homeassistant.const import CommonServiceArgument
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
@@ -30,6 +44,8 @@ class BSBLanService(StrEnum):
     """Store keys for BSB-LAN services."""
 
     SYNC_TIME = "sync_time"
+    GET_HOT_WATER_SCHEDULE = "get_hot_water_schedule"
+    GET_HEATING_SCHEDULE = "get_heating_schedule"
     SET_HOT_WATER_SCHEDULE = "set_hot_water_schedule"
     SET_HEATING_SCHEDULE = "set_heating_schedule"
 
@@ -113,7 +129,7 @@ def _convert_time_slots_to_day_schedule(
         return None
 
     if not slots:
-        return DaySchedule(slots=[])
+        return DaySchedule()
 
     time_slots = []
     for slot in slots:
@@ -139,7 +155,7 @@ def _convert_time_slots_to_day_schedule(
         )
 
     LOGGER.debug("Created DaySchedule with %d slots", len(time_slots))
-    return DaySchedule(slots=time_slots)
+    return DaySchedule(slots=tuple(time_slots))
 
 
 def _build_weekly_schedule_days(
@@ -150,10 +166,18 @@ def _build_weekly_schedule_days(
     Days omitted from the service call map to None, which tells python-bsblan not to
     modify that day.
     """
-    return {
-        day_name: _convert_time_slots_to_day_schedule(service_call.data.get(attr_name))
-        for day_name, attr_name in _DAY_NAME_SLOT_ATTR_PAIRS
-    }
+    try:
+        return {
+            day_name: _convert_time_slots_to_day_schedule(
+                service_call.data.get(attr_name)
+            )
+            for day_name, attr_name in _DAY_NAME_SLOT_ATTR_PAIRS
+        }
+    except ValueError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_schedule",
+        ) from err
 
 
 def _resolve_config_entry(
@@ -187,6 +211,20 @@ def _circuit_from_device(device_entry: dr.AnyDeviceEntry) -> int:
     )
 
 
+def _validated_circuit(
+    entry: BSBLanConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> int:
+    """Resolve an available heating circuit from its device."""
+    circuit = _circuit_from_device(device_entry)
+    if circuit not in entry.runtime_data.available_circuits:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="not_a_heating_circuit_device",
+            translation_placeholders={"device_name": _device_name(device_entry)},
+        )
+    return circuit
+
+
 def _ensure_water_heater_device(device_entry: dr.AnyDeviceEntry) -> None:
     """Validate the service targets the water heater sub-device."""
     for domain, identifier in device_entry.identifiers:
@@ -199,6 +237,64 @@ def _ensure_water_heater_device(device_entry: dr.AnyDeviceEntry) -> None:
     )
 
 
+def _schedule_response(snapshot: ScheduleSnapshot) -> ServiceResponse:
+    """Convert a fresh schedule observation to an action response."""
+    return {
+        "schedule": {
+            str(slot_attr): (
+                [
+                    {
+                        "start_time": slot.start.isoformat(),
+                        "end_time": slot.end.isoformat(),
+                    }
+                    for slot in day.schedule.slots
+                ]
+                if day.schedule is not None
+                else None
+            )
+            for day, (_, slot_attr) in zip(
+                snapshot.days, _DAY_NAME_SLOT_ATTR_PAIRS, strict=True
+            )
+        },
+        "day_status": {day.weekday: day.status for day in snapshot.days},
+        "received_at": snapshot.received_at.isoformat(),
+    }
+
+
+async def async_get_hot_water_schedule(service_call: ServiceCall) -> ServiceResponse:
+    """Read the current hot-water schedule."""
+    entry, device_entry = _resolve_config_entry(service_call)
+    _ensure_water_heater_device(device_entry)
+    try:
+        snapshot = await entry.runtime_data.client.hot_water_schedule()
+    except (BSBLANUnsupportedFeatureError, BSBLANScheduleMappingError) as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="schedule_unavailable"
+        ) from err
+    except (BSBLANError, TimeoutError) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="get_schedule_failed"
+        ) from err
+    return _schedule_response(snapshot)
+
+
+async def async_get_heating_schedule(service_call: ServiceCall) -> ServiceResponse:
+    """Read the current heating circuit schedule."""
+    entry, device_entry = _resolve_config_entry(service_call)
+    circuit = _validated_circuit(entry, device_entry)
+    try:
+        snapshot = await entry.runtime_data.client.heating_schedule(circuit=circuit)
+    except (BSBLANUnsupportedFeatureError, BSBLANScheduleMappingError) as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="schedule_unavailable"
+        ) from err
+    except (BSBLANError, TimeoutError) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="get_schedule_failed"
+        ) from err
+    return _schedule_response(snapshot)
+
+
 async def set_hot_water_schedule(service_call: ServiceCall) -> None:
     """Set hot water heating schedule."""
     entry, device_entry = _resolve_config_entry(service_call)
@@ -206,7 +302,7 @@ async def set_hot_water_schedule(service_call: ServiceCall) -> None:
     client = entry.runtime_data.client
 
     days = _build_weekly_schedule_days(service_call)
-    dhw_schedule = DHWSchedule(**days)
+    dhw_schedule = ScheduleUpdate(**days)
 
     LOGGER.debug("Setting hot water schedule: %s", dhw_schedule)
 
@@ -227,15 +323,9 @@ async def set_heating_schedule(service_call: ServiceCall) -> None:
     entry, device_entry = _resolve_config_entry(service_call)
     client = entry.runtime_data.client
 
-    circuit = _circuit_from_device(device_entry)
-    if circuit not in entry.runtime_data.available_circuits:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="not_a_heating_circuit_device",
-            translation_placeholders={"device_name": _device_name(device_entry)},
-        )
+    circuit = _validated_circuit(entry, device_entry)
     days = _build_weekly_schedule_days(service_call)
-    heating_schedule = HeatingSchedule(**days)
+    heating_schedule = ScheduleUpdate(**days)
 
     LOGGER.debug(
         "Setting heating schedule for circuit %d: %s", circuit, heating_schedule
@@ -274,6 +364,20 @@ SYNC_TIME_SCHEMA = probatio.Schema(
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the BSB-LAN services."""
+    hass.services.async_register(
+        DOMAIN,
+        BSBLanService.GET_HEATING_SCHEDULE,
+        async_get_heating_schedule,
+        schema=SYNC_TIME_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        BSBLanService.GET_HOT_WATER_SCHEDULE,
+        async_get_hot_water_schedule,
+        schema=SYNC_TIME_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(
         DOMAIN,
         BSBLanService.SET_HOT_WATER_SCHEDULE,

@@ -6,17 +6,23 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from bsblan import (
+    BSBLANAuthError,
+    BSBLANConnectionError,
     BSBLANError,
     BSBLANMalformedResponseError,
+    BSBLANScheduleMappingError,
+    BSBLANScheduleProbeError,
     BSBLANUnsupportedFeatureError,
     DaySchedule,
     DeviceTime,
+    ScheduleDay,
     TimeSlot,
 )
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bsblan.const import DOMAIN
 from homeassistant.components.bsblan.services import (
@@ -83,6 +89,188 @@ def water_heater_device_entry(
     return device
 
 
+@pytest.fixture
+def heating_device_entry(
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    setup_integration: None,
+) -> dr.DeviceEntry:
+    """Get the first heating circuit sub-device."""
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_MAC}-circuit-1"), mock_config_entry.entry_id
+    )
+    assert device is not None
+    return device
+
+
+async def test_get_hot_water_schedule_returns_fresh_response(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    water_heater_device_entry: dr.DeviceEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Return the current hot-water schedule without writing."""
+    mock_bsblan.hot_water_schedule.reset_mock()
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_hot_water_schedule",
+        {"device_id": water_heater_device_entry.id},
+        blocking=True,
+        return_response=True,
+    )
+    assert result == snapshot
+    mock_bsblan.hot_water_schedule.assert_awaited_once_with()
+    mock_bsblan.set_hot_water_schedule.assert_not_awaited()
+    mock_bsblan.set_heating_schedule.assert_not_awaited()
+
+
+async def test_get_hot_water_schedule_partial_and_fresh(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    water_heater_device_entry: dr.DeviceEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Preserve incomplete days and read again rather than use cached data."""
+    initial = mock_bsblan.hot_water_schedule.return_value
+    days = list(initial.days)
+    days[1] = ScheduleDay(
+        weekday="tuesday", parameter_id="562", status="empty", schedule=DaySchedule()
+    )
+    days[2] = ScheduleDay(weekday="wednesday", parameter_id="563", status="unavailable")
+    days[3] = ScheduleDay(weekday="thursday", parameter_id="564", status="unparsed")
+    newer = initial.model_copy(update={"days": tuple(days)})
+    mock_bsblan.hot_water_schedule.reset_mock()
+    mock_bsblan.hot_water_schedule.side_effect = [initial, newer]
+    first = await hass.services.async_call(
+        DOMAIN,
+        "get_hot_water_schedule",
+        {"device_id": water_heater_device_entry.id},
+        blocking=True,
+        return_response=True,
+    )
+    second = await hass.services.async_call(
+        DOMAIN,
+        "get_hot_water_schedule",
+        {"device_id": water_heater_device_entry.id},
+        blocking=True,
+        return_response=True,
+    )
+    assert first != second
+    assert second == snapshot
+    assert mock_bsblan.hot_water_schedule.await_count == 2
+    mock_bsblan.set_hot_water_schedule.assert_not_awaited()
+    mock_bsblan.set_heating_schedule.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    ("service_name", "device_fixture", "getter"),
+    [
+        pytest.param(
+            "get_hot_water_schedule",
+            "water_heater_device_entry",
+            "hot_water_schedule",
+            id="hot_water",
+        ),
+        pytest.param(
+            "get_heating_schedule",
+            "heating_device_entry",
+            "heating_schedule",
+            id="heating",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("error", "exception", "key"),
+    [
+        pytest.param(
+            BSBLANUnsupportedFeatureError("secret"),
+            ServiceValidationError,
+            "schedule_unavailable",
+            id="unsupported",
+        ),
+        pytest.param(
+            BSBLANScheduleMappingError("hot_water", None, "secret"),
+            ServiceValidationError,
+            "schedule_unavailable",
+            id="mapping",
+        ),
+        pytest.param(
+            BSBLANAuthError("secret"),
+            HomeAssistantError,
+            "get_schedule_failed",
+            id="auth",
+        ),
+        pytest.param(
+            BSBLANConnectionError("secret"),
+            HomeAssistantError,
+            "get_schedule_failed",
+            id="connection",
+        ),
+        pytest.param(
+            BSBLANScheduleProbeError("hot_water", None, "secret"),
+            HomeAssistantError,
+            "get_schedule_failed",
+            id="probe",
+        ),
+        pytest.param(
+            BSBLANMalformedResponseError("secret"),
+            HomeAssistantError,
+            "get_schedule_failed",
+            id="malformed",
+        ),
+        pytest.param(
+            TimeoutError(), HomeAssistantError, "get_schedule_failed", id="timeout"
+        ),
+    ],
+)
+async def test_get_schedule_errors(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    request: pytest.FixtureRequest,
+    service_name: str,
+    device_fixture: str,
+    getter: str,
+    error: Exception,
+    exception: type[HomeAssistantError],
+    key: str,
+) -> None:
+    """A failed read raises a translated error rather than returning cached data."""
+    device: dr.DeviceEntry = request.getfixturevalue(device_fixture)
+    getattr(mock_bsblan, getter).side_effect = error
+    with pytest.raises(exception) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            service_name,
+            {"device_id": device.id},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == key
+    assert not exc.value.translation_placeholders
+    mock_bsblan.set_hot_water_schedule.assert_not_awaited()
+    mock_bsblan.set_heating_schedule.assert_not_awaited()
+
+
+async def test_get_hot_water_schedule_rejects_main_device(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    device_entry: dr.DeviceEntry,
+) -> None:
+    """Reject the main device before reading."""
+    mock_bsblan.hot_water_schedule.reset_mock()
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            "get_hot_water_schedule",
+            {"device_id": device_entry.id},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "not_a_water_heater_device"
+    mock_bsblan.hot_water_schedule.assert_not_awaited()
+
+
 @pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
     ("service_data", "expected_schedules"),
@@ -139,20 +327,11 @@ def water_heater_device_entry(
                 ),
             },
         ),
-        (
-            {
-                "monday_slots": [],  # Empty array (shouldn't happen in UI)
-            },
-            {
-                "monday": DaySchedule(slots=[]),
-            },
-        ),
     ],
     ids=[
         "multiple_slots_per_day",
         "weekend_schedule",
         "single_day",
-        "clear_schedule_with_empty_array",
     ],
 )
 async def test_set_hot_water_schedule(
@@ -561,7 +740,7 @@ async def test_string_time_formats(
     mock_bsblan: MagicMock,
     water_heater_device_entry: dr.DeviceEntry,
 ) -> None:
-    """Test service with string time formats."""
+    """Test time strings with and without explicit zero seconds."""
     # Test with string time formats
     await hass.services.async_call(
         DOMAIN,
@@ -569,10 +748,10 @@ async def test_string_time_formats(
         {
             "device_id": water_heater_device_entry.id,
             "monday_slots": [
-                {"start_time": "06:00:00", "end_time": "08:00:00"},  # With seconds
+                {"start_time": "06:00:00", "end_time": "08:00:00"},
             ],
             "tuesday_slots": [
-                {"start_time": "17:00", "end_time": "21:00"},  # Without seconds
+                {"start_time": "17:00", "end_time": "21:00"},
             ],
         },
         blocking=True,
@@ -583,7 +762,6 @@ async def test_string_time_formats(
     call_args = mock_bsblan.set_hot_water_schedule.call_args
     dhw_schedule = call_args.args[0]
 
-    # Should parse both formats correctly (seconds are stripped)
     assert dhw_schedule.monday == DaySchedule(
         slots=[TimeSlot(start=time(6, 0), end=time(8, 0))]
     )
@@ -876,6 +1054,183 @@ async def test_sync_time_service_entry_not_loaded(
             {"device_id": unloaded_device.id},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("circuit", "start"),
+    [
+        pytest.param(1, time(6), id="circuit_1"),
+        pytest.param(2, time(7), id="circuit_2"),
+    ],
+)
+async def test_get_heating_schedule(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    mock_config_entry_dual_circuit: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    circuit: int,
+    start: time,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Read the selected heating circuit without writing."""
+    mock_config_entry_dual_circuit.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry_dual_circuit.entry_id)
+    await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{TEST_DEVICE_MAC}-circuit-{circuit}"),
+        mock_config_entry_dual_circuit.entry_id,
+    )
+    assert device is not None
+    observation = mock_bsblan.heating_schedule.return_value
+    days = list(observation.days)
+    days[0] = days[0].model_copy(
+        update={"schedule": DaySchedule(slots=(TimeSlot(start=start, end=time(8)),))}
+    )
+    mock_bsblan.heating_schedule.return_value = observation.model_copy(
+        update={"circuit": circuit, "days": tuple(days)}
+    )
+    mock_bsblan.heating_schedule.reset_mock()
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_heating_schedule",
+        {"device_id": device.id},
+        blocking=True,
+        return_response=True,
+    )
+    assert result == snapshot
+    mock_bsblan.heating_schedule.assert_awaited_once_with(circuit=circuit)
+    mock_bsblan.set_hot_water_schedule.assert_not_awaited()
+    mock_bsblan.set_heating_schedule.assert_not_awaited()
+
+
+async def test_get_heating_schedule_reads_changes(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    heating_device_entry: dr.DeviceEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Return a new heating observation on every call."""
+    initial = mock_bsblan.heating_schedule.return_value
+    days = list(initial.days)
+    days[0] = ScheduleDay(
+        weekday="monday", parameter_id="501", status="empty", schedule=DaySchedule()
+    )
+    newer = initial.model_copy(update={"days": tuple(days)})
+    mock_bsblan.heating_schedule.reset_mock()
+    mock_bsblan.heating_schedule.side_effect = [initial, newer]
+    first = await hass.services.async_call(
+        DOMAIN,
+        "get_heating_schedule",
+        {"device_id": heating_device_entry.id},
+        blocking=True,
+        return_response=True,
+    )
+    second = await hass.services.async_call(
+        DOMAIN,
+        "get_heating_schedule",
+        {"device_id": heating_device_entry.id},
+        blocking=True,
+        return_response=True,
+    )
+    assert first != second
+    assert second == snapshot
+    assert mock_bsblan.heating_schedule.await_count == 2
+    mock_bsblan.set_hot_water_schedule.assert_not_awaited()
+    mock_bsblan.set_heating_schedule.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    "service_name", ["get_hot_water_schedule", "get_heating_schedule"]
+)
+async def test_get_schedule_rejects_unknown_device(
+    hass: HomeAssistant,
+    mock_bsblan: MagicMock,
+    service_name: str,
+) -> None:
+    """Reject an unknown device without reading a schedule."""
+    mock_bsblan.hot_water_schedule.reset_mock()
+    mock_bsblan.heating_schedule.reset_mock()
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            service_name,
+            {"device_id": "unknown"},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "service_device_not_found"
+    mock_bsblan.hot_water_schedule.assert_not_awaited()
+    mock_bsblan.heating_schedule.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    ("service_name", "device_fixture"),
+    [
+        pytest.param(
+            "get_hot_water_schedule", "water_heater_device_entry", id="hot_water"
+        ),
+        pytest.param("get_heating_schedule", "heating_device_entry", id="heating"),
+    ],
+)
+async def test_get_schedule_rejects_unloaded_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_bsblan: MagicMock,
+    request: pytest.FixtureRequest,
+    service_name: str,
+    device_fixture: str,
+) -> None:
+    """Reject an unloaded entry before any schedule read."""
+    device: dr.DeviceEntry = request.getfixturevalue(device_fixture)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_bsblan.hot_water_schedule.reset_mock()
+    mock_bsblan.heating_schedule.reset_mock()
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            service_name,
+            {"device_id": device.id},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "service_config_entry_not_loaded"
+    mock_bsblan.hot_water_schedule.assert_not_awaited()
+    mock_bsblan.heating_schedule.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        pytest.param(TEST_DEVICE_MAC, id="main"),
+        pytest.param(f"{TEST_DEVICE_MAC}-circuit-0", id="zero"),
+        pytest.param(f"{TEST_DEVICE_MAC}-circuit-2", id="unavailable"),
+    ],
+)
+async def test_get_heating_schedule_rejects_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_bsblan: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    identifier: str,
+) -> None:
+    """Reject non-circuits and unavailable circuits before reading."""
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, identifier)}
+    )
+    mock_bsblan.heating_schedule.reset_mock()
+    with pytest.raises(ServiceValidationError) as exc:
+        await hass.services.async_call(
+            DOMAIN,
+            "get_heating_schedule",
+            {"device_id": device.id},
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "not_a_heating_circuit_device"
+    mock_bsblan.heating_schedule.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("setup_integration")

@@ -9,6 +9,26 @@ sync_time:
           entity:
             - domain: button
 
+get_heating_schedule:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: bsblan
+          entity:
+            - domain: climate
+
+get_hot_water_schedule:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: bsblan
+          entity:
+            - domain: water_heater
+
 set_hot_water_schedule:
   fields:
     device_id:

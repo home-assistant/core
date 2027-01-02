@@ -1,0 +1,365 @@
+# serializer version: 1
+# name: test_get_heating_schedule[circuit_1]
+  dict({
+    'day_status': dict({
+      'friday': 'readable',
+      'monday': 'readable',
+      'saturday': 'readable',
+      'sunday': 'readable',
+      'thursday': 'readable',
+      'tuesday': 'readable',
+      'wednesday': 'readable',
+    }),
+    'received_at': '2026-11-17T12:00:00+00:00',
+    'schedule': dict({
+      'friday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'monday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+      ]),
+      'saturday_slots': list([
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'sunday_slots': list([
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'thursday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'tuesday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'wednesday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+    }),
+  })
+# ---
+# name: test_get_heating_schedule[circuit_2]
+  dict({
+    'day_status': dict({
+      'friday': 'readable',
+      'monday': 'readable',
+      'saturday': 'readable',
+      'sunday': 'readable',
+      'thursday': 'readable',
+      'tuesday': 'readable',
+      'wednesday': 'readable',
+    }),
+    'received_at': '2026-11-17T12:00:00+00:00',
+    'schedule': dict({
+      'friday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'monday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'saturday_slots': list([
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'sunday_slots': list([
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'thursday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'tuesday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'wednesday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+    }),
+  })
+# ---
+# name: test_get_heating_schedule_reads_changes
+  dict({
+    'day_status': dict({
+      'friday': 'readable',
+      'monday': 'empty',
+      'saturday': 'readable',
+      'sunday': 'readable',
+      'thursday': 'readable',
+      'tuesday': 'readable',
+      'wednesday': 'readable',
+    }),
+    'received_at': '2026-11-17T12:00:00+00:00',
+    'schedule': dict({
+      'friday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'monday_slots': list([
+      ]),
+      'saturday_slots': list([
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'sunday_slots': list([
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '07:00:00',
+        }),
+      ]),
+      'thursday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'tuesday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+      'wednesday_slots': list([
+        dict({
+          'end_time': '08:00:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '21:00:00',
+          'start_time': '17:00:00',
+        }),
+      ]),
+    }),
+  })
+# ---
+# name: test_get_hot_water_schedule_partial_and_fresh
+  dict({
+    'day_status': dict({
+      'friday': 'readable',
+      'monday': 'readable',
+      'saturday': 'readable',
+      'sunday': 'readable',
+      'thursday': 'unparsed',
+      'tuesday': 'empty',
+      'wednesday': 'unavailable',
+    }),
+    'received_at': '2026-11-17T12:00:00+00:00',
+    'schedule': dict({
+      'friday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+      'monday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+      'saturday_slots': list([
+        dict({
+          'end_time': '09:00:00',
+          'start_time': '08:00:00',
+        }),
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '19:00:00',
+        }),
+      ]),
+      'sunday_slots': list([
+        dict({
+          'end_time': '09:00:00',
+          'start_time': '08:00:00',
+        }),
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '19:00:00',
+        }),
+      ]),
+      'thursday_slots': None,
+      'tuesday_slots': list([
+      ]),
+      'wednesday_slots': None,
+    }),
+  })
+# ---
+# name: test_get_hot_water_schedule_returns_fresh_response
+  dict({
+    'day_status': dict({
+      'friday': 'readable',
+      'monday': 'readable',
+      'saturday': 'readable',
+      'sunday': 'readable',
+      'thursday': 'readable',
+      'tuesday': 'readable',
+      'wednesday': 'readable',
+    }),
+    'received_at': '2026-11-17T12:00:00+00:00',
+    'schedule': dict({
+      'friday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+      'monday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+      'saturday_slots': list([
+        dict({
+          'end_time': '09:00:00',
+          'start_time': '08:00:00',
+        }),
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '19:00:00',
+        }),
+      ]),
+      'sunday_slots': list([
+        dict({
+          'end_time': '09:00:00',
+          'start_time': '08:00:00',
+        }),
+        dict({
+          'end_time': '23:00:00',
+          'start_time': '19:00:00',
+        }),
+      ]),
+      'thursday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+      'tuesday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+      'wednesday_slots': list([
+        dict({
+          'end_time': '07:30:00',
+          'start_time': '06:00:00',
+        }),
+        dict({
+          'end_time': '22:00:00',
+          'start_time': '18:00:00',
+        }),
+      ]),
+    }),
+  })
+# ---
