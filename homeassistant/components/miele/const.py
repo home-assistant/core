@@ -5,6 +5,7 @@ from enum import IntEnum
 from pymiele import MieleEnum
 
 DOMAIN = "miele"
+CONF_DEVICE_SPECIFIC = "device_specific"
 MANUFACTURER = "Miele"
 
 ACTIONS = "actions"
