@@ -111,10 +111,12 @@ async def test_gateway_energy_api_error(
             EnergyHistoryMixin,
             "async_update_measures",
             side_effect=pyatmo.ApiError("429"),
-        ),
+        ) as update,
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
+
+    update.assert_called()
 
     assert not await _stored(hass, dt_util.utcnow() - timedelta(days=40))
 

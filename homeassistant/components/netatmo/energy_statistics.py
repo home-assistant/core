@@ -82,6 +82,8 @@ async def _async_window(
     )
     before = rows.get(statistic_id)
     if not before:
+        # Nothing stored just before the window: derive the earlier sum from its
+        # first hour.
         rows = await get_instance(hass).async_add_executor_job(
             statistics_during_period,
             hass,
@@ -94,10 +96,10 @@ async def _async_window(
         )
         in_window = rows.get(statistic_id)
         if not in_window:
-            return start, 0.0
+            return start, last_row["sum"] or 0.0
         first_row = in_window[0]
         return start, (first_row["sum"] or 0.0) - (first_row["state"] or 0.0)
-    return start, (before[-1]["sum"] or 0.0) if before else 0.0
+    return start, before[-1]["sum"] or 0.0
 
 
 async def _async_stored(
