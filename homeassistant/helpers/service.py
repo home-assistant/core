@@ -66,6 +66,8 @@ from .typing import ConfigType, TemplateVarsType, VolDictType, VolSchemaType
 if TYPE_CHECKING:
     from .entity import Entity
 
+type RequiredFeatures = Iterable[int] | Callable[[Entity], Iterable[int]]
+
 CONF_SERVICE_ENTITY_ID = "entity_id"
 
 _LOGGER = logging.getLogger(__name__)
@@ -711,7 +713,7 @@ async def _resolve_entity_service_call_entities(
     hass: HomeAssistant,
     registered_entities: Mapping[str, Entity] | Callable[[], Mapping[str, Entity]],
     call: ServiceCall,
-    required_features: Iterable[int] | None = None,
+    required_features: RequiredFeatures | None = None,
     entity_device_classes: Iterable[str | None] | None = None,
     admin_only: bool = False,
 ) -> list[Entity] | None:
@@ -787,11 +789,16 @@ async def _resolve_entity_service_call_entities(
             continue
 
         # Skip entities that don't have the required feature.
-        if required_features is not None and (
+        feature_sets = (
+            required_features(entity)
+            if callable(required_features)
+            else required_features
+        )
+        if feature_sets is not None and (
             entity.supported_features is None
             or not any(
                 entity.supported_features & feature_set == feature_set
-                for feature_set in required_features
+                for feature_set in feature_sets
             )
         ):
             # If entity explicitly referenced, raise an error
@@ -943,7 +950,7 @@ async def entity_service_call(
     registered_entities: Mapping[str, Entity] | Callable[[], Mapping[str, Entity]],
     func: str | HassJob,
     call: ServiceCall,
-    required_features: Iterable[int] | None = None,
+    required_features: RequiredFeatures | None = None,
     *,
     admin_only: bool = False,
     entity_device_classes: Iterable[str | None] | None = None,
@@ -1237,7 +1244,7 @@ def async_register_entity_service(
     entities: Mapping[str, Entity],
     func: str | Callable[..., Any],
     job_type: HassJobType | None,
-    required_features: Iterable[int] | None = None,
+    required_features: RequiredFeatures | None = None,
     schema: VolDictType | VolSchemaType | None,
     supports_response: SupportsResponse = SupportsResponse.NONE,
 ) -> None:

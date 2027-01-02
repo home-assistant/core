@@ -28,8 +28,10 @@ from homeassistant.const import (
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
+from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.helpers.event import async_track_state_change_event
@@ -948,6 +950,33 @@ async def test_overrides(hass: HomeAssistant, config_children_and_attr) -> None:
         blocking=True,
     )
     assert len(service) == 19
+
+
+async def test_play_only_rejects_toggle(hass: HomeAssistant) -> None:
+    """A standalone play command cannot serve as a native toggle."""
+    config = {
+        "name": "Play only",
+        "platform": "universal",
+        "commands": {"media_play": {"action": "test.play"}},
+    }
+    play = async_mock_service(hass, "test", "play")
+    assert await async_setup_component(
+        hass, media_player.DOMAIN, {media_player.DOMAIN: config}
+    )
+    await hass.async_block_till_done()
+
+    target = {TargetKey.ENTITY_ID: "media_player.play_only"}
+    await hass.services.async_call(
+        media_player.DOMAIN, MediaPlayerService.MEDIA_PLAY, target, blocking=True
+    )
+    assert len(play) == 1
+    with pytest.raises(ServiceNotSupported):
+        await hass.services.async_call(
+            media_player.DOMAIN,
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            target,
+            blocking=True,
+        )
 
 
 async def test_supported_features_play_pause(

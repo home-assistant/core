@@ -55,7 +55,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
@@ -672,6 +672,99 @@ async def test_attributes(
         attrs = await get_attrs(hass, mock_entity_id)
         assert MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE not in attrs
         assert MediaPlayerEntityStateAttribute.MEDIA_REPEAT not in attrs
+
+
+@pytest.mark.parametrize(
+    ("state", "can_play", "can_pause"),
+    [
+        pytest.param(TransportState.PLAYING, False, False, id="no-actions"),
+        pytest.param(TransportState.PLAYING, True, False, id="cannot-pause"),
+        pytest.param(TransportState.PAUSED_PLAYBACK, False, True, id="cannot-play"),
+    ],
+)
+async def test_play_pause_unavailable(
+    hass: HomeAssistant,
+    dmr_device_mock: Mock,
+    mock_entity_id: str,
+    state: TransportState,
+    can_play: bool,
+    can_pause: bool,
+) -> None:
+    """Reject a toggle if the next action is unavailable."""
+    dmr_device_mock.transport_state = state
+    dmr_device_mock.can_play = can_play
+    dmr_device_mock.can_pause = can_pause
+    await async_update_entity(hass, mock_entity_id)
+
+    with pytest.raises(ServiceNotSupported):
+        await hass.services.async_call(
+            mp.DOMAIN,
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            {TargetKey.ENTITY_ID: mock_entity_id},
+            blocking=True,
+        )
+
+    dmr_device_mock.async_play.assert_not_awaited()
+    dmr_device_mock.async_pause.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("state", "can_play", "can_pause", "expected_action", "unavailable"),
+    [
+        pytest.param(
+            TransportState.PLAYING,
+            False,
+            True,
+            "async_pause",
+            MediaPlayerService.MEDIA_PLAY,
+            id="playing",
+        ),
+        pytest.param(
+            TransportState.PAUSED_PLAYBACK,
+            True,
+            False,
+            "async_play",
+            MediaPlayerService.MEDIA_PAUSE,
+            id="paused",
+        ),
+        pytest.param(
+            TransportState.STOPPED,
+            True,
+            False,
+            "async_play",
+            MediaPlayerService.MEDIA_PAUSE,
+            id="stopped",
+        ),
+    ],
+)
+async def test_play_pause(
+    hass: HomeAssistant,
+    dmr_device_mock: Mock,
+    mock_entity_id: str,
+    state: TransportState,
+    can_play: bool,
+    can_pause: bool,
+    expected_action: str,
+    unavailable: MediaPlayerService,
+) -> None:
+    """Test toggling a renderer that advertises only the currently valid action."""
+    dmr_device_mock.transport_state = state
+    dmr_device_mock.can_play = can_play
+    dmr_device_mock.can_pause = can_pause
+    await async_update_entity(hass, mock_entity_id)
+
+    await hass.services.async_call(
+        mp.DOMAIN,
+        MediaPlayerService.MEDIA_PLAY_PAUSE,
+        {TargetKey.ENTITY_ID: mock_entity_id},
+        blocking=True,
+    )
+    getattr(dmr_device_mock, expected_action).assert_awaited_once_with()
+
+    with pytest.raises(ServiceNotSupported):
+        await hass.services.async_call(
+            mp.DOMAIN, unavailable, {TargetKey.ENTITY_ID: mock_entity_id}, blocking=True
+        )
 
 
 async def test_services(

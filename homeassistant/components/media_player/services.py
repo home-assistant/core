@@ -7,6 +7,7 @@ import probatio
 
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity import Entity
 
 from .const import (
     DATA_COMPONENT,
@@ -15,8 +16,10 @@ from .const import (
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
     RepeatMode,
 )
+from .entity import MediaPlayerEntity
 
 
 def _promote_media_fields(data: dict[str, Any]) -> dict[str, Any]:
@@ -65,6 +68,21 @@ def _rename_keys(**keys: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return rename
 
 
+def _play_pause_features(player: Entity) -> tuple[MediaPlayerEntityFeature]:
+    """Only the default toggle chooses between play and pause based on state."""
+    if (
+        not isinstance(player, MediaPlayerEntity)
+        or type(player).async_media_play_pause
+        is not MediaPlayerEntity.async_media_play_pause
+        or hasattr(player, "media_play_pause")
+    ):
+        return (MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE,)
+
+    if player.state == MediaPlayerState.PLAYING:
+        return (MediaPlayerEntityFeature.PAUSE,)
+    return (MediaPlayerEntityFeature.PLAY,)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the media_player services."""
@@ -104,7 +122,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         MediaPlayerService.MEDIA_PLAY_PAUSE,
         None,
         "async_media_play_pause",
-        [MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE],
+        _play_pause_features,
     )
     component.async_register_entity_service(
         MediaPlayerService.MEDIA_PLAY,

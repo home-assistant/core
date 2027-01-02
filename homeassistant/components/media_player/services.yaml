@@ -68,9 +68,14 @@ volume_set:
 media_play_pause:
   target:
     entity:
-      domain: media_player
-      supported_features:
-        - - media_player.MediaPlayerEntityFeature.PAUSE
+      - domain: media_player
+        supported_features:
+          - - media_player.MediaPlayerEntityFeature.PAUSE
+            - media_player.MediaPlayerEntityFeature.PLAY
+      - domain: media_player
+        integration: dlna_dmr
+        supported_features:
+          - media_player.MediaPlayerEntityFeature.PAUSE
           - media_player.MediaPlayerEntityFeature.PLAY
 
 media_play:
