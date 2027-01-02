@@ -9,7 +9,12 @@ from unittest.mock import patch
 import py
 import pytest
 
-from homeassistant.util.file import WriteError, write_utf8_file, write_utf8_file_atomic
+from homeassistant.util.file import (
+    WriteError,
+    safe_join_path,
+    write_utf8_file,
+    write_utf8_file_atomic,
+)
 
 
 @pytest.mark.parametrize("func", [write_utf8_file, write_utf8_file_atomic])
@@ -137,3 +142,135 @@ def test_write_utf8_file_atomic_fails(tmpdir: py.path.local) -> None:
         write_utf8_file_atomic(test_file, '{"some":"data"}', False)
 
     assert not os.path.exists(test_file)
+
+
+ODD_NAMES = ("...", "%2e%2e", "..\\x", "~", " .. ", "..a", "a" * 300, "a\nb", "\u202e")
+
+
+@pytest.mark.parametrize("allow_symlinks_outside", [False, True])
+@pytest.mark.parametrize(
+    ("base", "parts", "expected"),
+    [
+        ("/base", ("a", "b/c"), "/base/a/b/c"),
+        ("/base", ("a//b/./c/../d",), "/base/a/b/d"),
+        ("/base", ("../base/x",), "/base/x"),
+        ("/base", ("/base/x",), "/base/x"),
+        (Path("/x/../base//"), ("a",), "/base/a"),
+        ("/base", ("", "."), "/base"),
+        ("/base", ODD_NAMES, "/base/" + "/".join(ODD_NAMES)),
+    ],
+)
+def test_safe_join_path(
+    base: str | Path,
+    parts: tuple[str, ...],
+    expected: str,
+    allow_symlinks_outside: bool,
+) -> None:
+    """Test that safe_join_path returns the path in the base folder."""
+    path = safe_join_path(base, *parts, allow_symlinks_outside=allow_symlinks_outside)
+    assert path == Path(expected)
+
+
+@pytest.mark.parametrize("allow_symlinks_outside", [False, True])
+@pytest.mark.parametrize(
+    ("base", "parts", "error"),
+    [
+        ("/base", ("a/../../x",), "outside the base folder"),
+        ("/base", ("a", "/etc", "b"), "outside the base folder"),
+        ("/base", ("../base2/x",), "outside the base folder"),
+        ("", ("x",), "must be an absolute path"),
+        (Path("base"), ("x",), "must be an absolute path"),
+        ("/base", ("bad\0/../x",), "NUL character"),
+        ("/ba\0se", ("x",), "NUL character"),
+    ],
+)
+def test_safe_join_path_rejected(
+    base: str | Path,
+    parts: tuple[str, ...],
+    error: str,
+    allow_symlinks_outside: bool,
+) -> None:
+    """Test that safe_join_path raises ValueError for a path it must not return."""
+    with pytest.raises(ValueError, match=error):
+        safe_join_path(base, *parts, allow_symlinks_outside=allow_symlinks_outside)
+
+
+@pytest.fixture
+def symlink_tree(tmp_path: Path) -> Path:
+    """Create a base folder with symlinks inside and outside of it."""
+    root = tmp_path.resolve()
+    (root / "base" / "sub").mkdir(parents=True)
+    (root / "base2").mkdir()
+    (root / "outside").mkdir()
+    (root / "outside" / "secret").write_text("secret", encoding="utf8")
+    links = {
+        "base/out_dir": root / "outside",
+        "base/out_file": root / "outside" / "secret",
+        "base/dangling": root / "outside" / "new",
+        "base/out_rel": Path("../outside"),
+        "base/chain": Path("out_rel"),
+        "base/sibling": root / "base2",
+        "base/sub/up2": Path("../.."),
+        "base/sub/back": Path(".."),
+        "base/in_link": Path("sub"),
+        "base/loop1": Path("loop2"),
+        "base/loop2": Path("loop1"),
+        "linked_base": root / "base",
+    }
+    for link, target in links.items():
+        (root / link).symlink_to(target)
+    return root
+
+
+@pytest.mark.parametrize(
+    ("base", "part", "resolved", "unresolved"),
+    [
+        # Symlinks that point outside base
+        ("base", "out_dir/secret", None, "base/out_dir/secret"),
+        ("base", "out_file", None, "base/out_file"),
+        ("base", "dangling", None, "base/dangling"),
+        ("base", "chain/secret", None, "base/chain/secret"),
+        ("base", "sibling/x", None, "base/sibling/x"),
+        ("base", "sub/up2/../up2", None, "base/sub/up2"),
+        # Paths whose real location is in base
+        ("base", "in_link/x", "base/sub/x", "base/in_link/x"),
+        ("base", "out_dir/../base/sub", "base/sub", "base/base/sub"),
+        ("base", "sub/back", "base", "base/sub/back"),
+        ("base", "{root}/linked_base/sub", "base/sub", None),
+        ("linked_base", "sub", "base/sub", "linked_base/sub"),
+        ("base", "new/dir/file", "base/new/dir/file", "base/new/dir/file"),
+        # A symlink loop stays in base
+        ("base", "loop1/x", "base/loop1/x", "base/loop1/x"),
+    ],
+)
+def test_safe_join_path_symlinks(
+    symlink_tree: Path,
+    base: str,
+    part: str,
+    resolved: str | None,
+    unresolved: str | None,
+) -> None:
+    """Test symlinks are resolved, unless allow_symlinks_outside is set."""
+    base_path = symlink_tree / base
+    part = part.format(root=symlink_tree)
+
+    if resolved is None:
+        with pytest.raises(ValueError, match="outside the base folder"):
+            safe_join_path(base_path, part)
+    else:
+        path = safe_join_path(base_path, part)
+        assert path == symlink_tree / resolved
+        assert safe_join_path(base_path, str(path)) == path
+
+    # allow_symlinks_outside does no I/O, so it can run in the event loop
+    with (
+        patch("os.lstat", side_effect=AssertionError("lstat")),
+        patch("os.stat", side_effect=AssertionError("stat")),
+        patch("os.readlink", side_effect=AssertionError("readlink")),
+    ):
+        if unresolved is None:
+            with pytest.raises(ValueError, match="outside the base folder"):
+                safe_join_path(base_path, part, allow_symlinks_outside=True)
+        else:
+            path = safe_join_path(base_path, part, allow_symlinks_outside=True)
+            assert path == symlink_tree / unresolved
