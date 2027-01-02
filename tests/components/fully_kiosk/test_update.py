@@ -308,14 +308,22 @@ async def test_release_notes(
 )
 async def test_manual_action(
     hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
     setup_integration: Callable[[], Awaitable[None]],
     manual_action: dict[str, Any] | None,
 ) -> None:
     """Test the confirmation on the device is announced before the install."""
+    # A release newer than 62, so that the rooted device has an update too
+    feed = await async_load_fixture(hass, "feed_media.xml", DOMAIN)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RELEASES_URL, text=feed.replace("v1.61.4", "v63"))
+
     await setup_integration()
 
-    attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[UpdateEntityStateAttribute.MANUAL_ACTION] == manual_action
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & UpdateEntityFeature.INSTALL
+    assert state.attributes[UpdateEntityStateAttribute.MANUAL_ACTION] == manual_action
 
 
 @pytest.mark.parametrize(
